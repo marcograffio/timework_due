@@ -280,7 +280,7 @@ service cloud.firestore {
           'source', 'note', 'geoStatus', 'latitude', 'longitude', 'distanceMeters',
           'totpVerified', 'offlineSynced', 'validationStatus', 'anomalyReason',
           'approvedBy', 'clockOffsetMs', 'companyId',
-          'isDeleted', 'deletedAtMs', 'deletedBy', 'createdAt'
+          'isDeleted', 'deletedAtMs', 'deletedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.employeeId) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -308,6 +308,7 @@ service cloud.firestore {
         (!('isDeleted' in data) || data.isDeleted is bool) &&
         (!('deletedAtMs' in data) || (data.deletedAtMs is number && data.deletedAtMs >= 0)) &&
         (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 150)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
         data.createdAt is timestamp;
     }
 

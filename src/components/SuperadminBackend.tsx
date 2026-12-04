@@ -37,6 +37,7 @@ import {
   Menu,
   Palette,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Plus,
   QrCode,
@@ -336,6 +337,19 @@ export function SuperadminBackend({
   });
   const [manualLogError, setManualLogError] = useState('');
   const [savingManualLog, setSavingManualLog] = useState(false);
+
+  // Edit attendance log modal state (Superadmin / Company Admin only)
+  const [editingLog, setEditingLog] = useState<AttendanceLog | null>(null);
+  const [editLogForm, setEditLogForm] = useState({
+    date: todayIso,
+    time: '09:00',
+    type: 'IN' as PunchType,
+    terminalId: '',
+    note: '',
+    validationStatus: 'valid' as 'valid' | 'approved' | 'anomalous',
+  });
+  const [editLogError, setEditLogError] = useState('');
+  const [savingEditLog, setSavingEditLog] = useState(false);
 
   // Direct Admin Leave entry modal
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
@@ -1592,6 +1606,106 @@ export function SuperadminBackend({
     }
   };
 
+  const openEditLog = (log: AttendanceLog) => {
+    setEditingLog(log);
+    const d = new Date(log.timestampMs);
+    const hours = String(d.getHours()).padStart(2, '0');
+    const minutes = String(d.getMinutes()).padStart(2, '0');
+    setEditLogForm({
+      date: log.date || formatIsoDate(d),
+      time: `${hours}:${minutes}`,
+      type: log.type,
+      terminalId: log.terminalId || terminals[0]?.id || '',
+      note: log.note || '',
+      validationStatus:
+        (log.validationStatus as 'valid' | 'approved' | 'anomalous') || 'valid',
+    });
+    setEditLogError('');
+  };
+
+  const handleSaveEditLog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLog) return;
+    setEditLogError('');
+
+    if (!editLogForm.date || !editLogForm.time) {
+      setEditLogError('Inserisci data e orario validi.');
+      return;
+    }
+
+    const newTimestampMs = new Date(`${editLogForm.date}T${editLogForm.time}:00`).getTime();
+    if (Number.isNaN(newTimestampMs) || newTimestampMs <= 0) {
+      setEditLogError('Orario non valido. Verifica data e ora.');
+      return;
+    }
+
+    const term = terminals.find((t) => t.id === editLogForm.terminalId);
+    const terminalId = term ? term.id : editingLog.terminalId;
+    const terminalName = term ? term.name : editingLog.terminalName;
+
+    const rawNote = editLogForm.note.trim();
+    const timeChanged =
+      editingLog.date !== editLogForm.date ||
+      formatTimeIT(editingLog.timestampMs) !== editLogForm.time;
+    const typeChanged = editingLog.type !== editLogForm.type;
+
+    let finalNote = rawNote;
+    if (timeChanged || typeChanged) {
+      const editTag = `[Corretto da ${currentUserEmail} alle ${formatTimeIT(Date.now())}]`;
+      if (!finalNote.includes(editTag)) {
+        finalNote = [finalNote, editTag].filter(Boolean).join(' ').slice(0, 200);
+      }
+    }
+
+    setSavingEditLog(true);
+    const updates: Record<string, unknown> = {
+      date: editLogForm.date,
+      timestampMs: newTimestampMs,
+      type: editLogForm.type,
+      terminalId,
+      terminalName,
+      note: finalNote.slice(0, 200),
+      validationStatus: editLogForm.validationStatus,
+      updatedAt: serverTimestamp(),
+    };
+    if (editLogForm.validationStatus === 'approved') {
+      updates.approvedBy = currentUserEmail;
+    }
+
+    try {
+      try {
+        await updateDoc(doc(db, 'attendanceLogs', editingLog.id), updates);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('permission')) {
+          const { updatedAt, ...fallbackUpdates } = updates;
+          await updateDoc(doc(db, 'attendanceLogs', editingLog.id), fallbackUpdates);
+        } else {
+          throw err;
+        }
+      }
+
+      void recordAuditLog({
+        action: 'ATTENDANCE_LOG_EDITED',
+        severity: 'WARNING',
+        resource: `attendanceLogs/${editingLog.id}`,
+        details: `Timbratura modificata per ${editingLog.employeeName} (${editingLog.badgeCode}): da ${formatDateIT(editingLog.date)} ${formatTimeIT(editingLog.timestampMs)} a ${formatDateIT(editLogForm.date)} ${editLogForm.time} (${editLogForm.type}) su ${terminalName}`,
+        actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
+        companyId: activeCompanyId,
+      });
+
+      setBanner({
+        kind: 'success',
+        text: `Timbratura di ${editingLog.employeeName} aggiornata con successo alle ore ${editLogForm.time} del ${formatDateIT(editLogForm.date)}.`,
+      });
+      setEditingLog(null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `attendanceLogs/${editingLog.id}`);
+    } finally {
+      setSavingEditLog(false);
+    }
+  };
+
   const handleMoveLogToTrash = async (log: AttendanceLog) => {
     try {
       await updateDoc(doc(db, 'attendanceLogs', log.id), {
@@ -2715,19 +2829,36 @@ export function SuperadminBackend({
                           su {s.inTerminal}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openCloseForgottenPunch({
-                            employeeId: s.employeeId,
-                            date: s.date,
-                            terminalId: s.inTerminalId,
-                          })
-                        }
-                        className="px-3 py-1.5 font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg whitespace-nowrap shrink-0"
-                      >
-                        Chiudi uscita dimenticata
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {(() => {
+                          const inLog = logs.find((l) => l.id === s.inLogId);
+                          if (!inLog) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openEditLog(inLog)}
+                              title="Modifica orario timbratura di entrata"
+                              className="px-2.5 py-1.5 font-semibold text-xs text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#26221E] rounded-lg inline-flex items-center gap-1"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Modifica entrata
+                            </button>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCloseForgottenPunch({
+                              employeeId: s.employeeId,
+                              date: s.date,
+                              terminalId: s.inTerminalId,
+                            })
+                          }
+                          className="px-3 py-1.5 font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg whitespace-nowrap shrink-0"
+                        >
+                          Chiudi uscita dimenticata
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -2776,37 +2907,53 @@ export function SuperadminBackend({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
-                        {currentlyClockedIn.map((s) => (
-                          <tr key={s.id}>
-                            <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
-                              {s.employeeName}
-                            </td>
-                            <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
-                              {s.department}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-xs text-emerald-700 dark:text-emerald-400 tabular-nums">
-                              {formatTimeIT(s.inTimeMs)}
-                            </td>
-                            <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
-                              {s.inTerminal}
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openCloseForgottenPunch({
-                                    employeeId: s.employeeId,
-                                    date: s.date,
-                                    terminalId: s.inTerminalId,
-                                  })
-                                }
-                                className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-md"
-                              >
-                                Chiudi uscita
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                        {currentlyClockedIn.map((s) => {
+                          const inLog = logs.find((l) => l.id === s.inLogId);
+                          return (
+                            <tr key={s.id}>
+                              <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
+                                {s.employeeName}
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
+                                {s.department}
+                              </td>
+                              <td className="py-2.5 px-4 font-mono text-xs text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                {formatTimeIT(s.inTimeMs)}
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
+                                {s.inTerminal}
+                              </td>
+                              <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {inLog && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditLog(inLog)}
+                                      title="Modifica orario di entrata in corso"
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 border border-blue-200 dark:border-blue-800/50 rounded-md inline-flex items-center gap-1"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                      Modifica entrata
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openCloseForgottenPunch({
+                                        employeeId: s.employeeId,
+                                        date: s.date,
+                                        terminalId: s.inTerminalId,
+                                      })
+                                    }
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-md"
+                                  >
+                                    Chiudi uscita
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -3562,15 +3709,23 @@ export function SuperadminBackend({
                                 </span>
                               </td>
                               <td className="py-2.5 px-4 text-xs font-semibold">
-                                <span
-                                  className={
-                                    log.type === 'IN'
-                                      ? 'text-emerald-700 dark:text-emerald-400'
-                                      : 'text-slate-800 dark:text-[#F5F3EE]'
-                                  }
-                                >
-                                  {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={
+                                      log.type === 'IN'
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-slate-800 dark:text-[#F5F3EE]'
+                                    }
+                                  >
+                                    {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
+                                  </span>
+                                  {log.type === 'IN' &&
+                                    currentlyClockedIn.some((s) => s.inLogId === log.id) && (
+                                      <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
+                                        In corso
+                                      </span>
+                                    )}
+                                </div>
                               </td>
                               <td className="py-2.5 px-4 text-xs text-slate-700 dark:text-[#B8B0A6]">
                                 {log.terminalName}
@@ -3653,6 +3808,15 @@ export function SuperadminBackend({
                                       Approva
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditLog(log)}
+                                    title="Modifica orario, data, tipo o dettagli timbratura"
+                                    className="px-2 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200 dark:border-blue-800/50 rounded-md inline-flex items-center gap-1"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    Modifica
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => void handleMoveLogToTrash(log)}
@@ -6324,6 +6488,236 @@ export function SuperadminBackend({
                       : manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
                         ? 'Chiudi Uscita Dimenticata'
                         : 'Registra Timbratura'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* EDIT ATTENDANCE LOG MODAL (Superadmin / Company Admin only) */}
+      {editingLog && (() => {
+        const isOpenInCourse =
+          editingLog.type === 'IN' &&
+          currentlyClockedIn.some((s) => s.inLogId === editingLog.id);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-log-modal-title"
+          >
+            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
+                <div>
+                  <h3
+                    id="edit-log-modal-title"
+                    className="text-base font-bold text-slate-900 dark:text-[#F5F3EE] flex items-center gap-2"
+                  >
+                    <Pencil className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    Modifica Timbratura
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
+                    {editingLog.employeeName} · Badge {editingLog.badgeCode}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingLog(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-[#F5F3EE]"
+                  aria-label="Chiudi finestra modifica timbratura"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleSaveEditLog}
+                className="p-5 space-y-4 max-h-[85vh] overflow-y-auto"
+              >
+                {isOpenInCourse && (
+                  <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 p-3 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
+                    <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block font-semibold">
+                        Timbratura di entrata in corso (Turno attivo)
+                      </strong>
+                      <span className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                        La modifica dell’orario correggerà immediatamente l’orario reale di inizio turno e il calcolo complessivo delle ore lavorate.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-xl bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] p-3 text-xs space-y-1">
+                  <div className="text-slate-600 dark:text-[#B8B0A6]">
+                    Dipendente:{' '}
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {editingLog.employeeName}
+                    </strong>{' '}
+                    ({editingLog.badgeCode})
+                  </div>
+                  <div className="text-slate-600 dark:text-[#B8B0A6]">
+                    Reparto:{' '}
+                    <strong className="text-slate-800 dark:text-[#F5F3EE]">
+                      {editingLog.department}
+                    </strong>{' '}
+                    · Origine:{' '}
+                    {editingLog.source === 'admin_manual'
+                      ? 'Manuale Admin'
+                      : editingLog.source === 'qr_camera'
+                        ? 'Scansione QR Camera'
+                        : editingLog.source === 'qr_file'
+                          ? 'Immagine QR caricata'
+                          : 'Codice terminale'}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-[#B8B0A6]">
+                    Valore registrato in origine: {formatDateIT(editingLog.date)} alle{' '}
+                    {formatTimeIT(editingLog.timestampMs)} (
+                    {editingLog.type === 'IN' ? 'ENTRATA' : 'USCITA'})
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Data Timbratura
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editLogForm.date}
+                      onChange={(e) => {
+                        setEditLogError('');
+                        setEditLogForm((prev) => ({ ...prev, date: e.target.value }));
+                      }}
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Orario Corretto (HH:MM)
+                    </label>
+                    <input
+                      type="time"
+                      required
+                      value={editLogForm.time}
+                      onChange={(e) => {
+                        setEditLogError('');
+                        setEditLogForm((prev) => ({ ...prev, time: e.target.value }));
+                      }}
+                      className="w-full px-3 py-2 text-sm font-mono font-bold border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Verso Timbratura
+                    </label>
+                    <select
+                      value={editLogForm.type}
+                      onChange={(e) => {
+                        setEditLogError('');
+                        setEditLogForm((prev) => ({
+                          ...prev,
+                          type: e.target.value as PunchType,
+                        }));
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    >
+                      <option value="IN">ENTRATA (Ingresso)</option>
+                      <option value="OUT">USCITA (Chiusura)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Stato Validazione
+                    </label>
+                    <select
+                      value={editLogForm.validationStatus}
+                      onChange={(e) =>
+                        setEditLogForm((prev) => ({
+                          ...prev,
+                          validationStatus: e.target.value as
+                            | 'valid'
+                            | 'approved'
+                            | 'anomalous',
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    >
+                      <option value="valid">Valida (automatica)</option>
+                      <option value="approved">Approvata da Responsabile</option>
+                      <option value="anomalous">Anomala / Da verificare</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                    Terminale / Sede di Timbratura
+                  </label>
+                  <select
+                    value={editLogForm.terminalId}
+                    onChange={(e) =>
+                      setEditLogForm((prev) => ({
+                        ...prev,
+                        terminalId: e.target.value,
+                      }))
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  >
+                    {terminals.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} — {t.location}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                    Motivazione Correzione / Nota
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={150}
+                    value={editLogForm.note}
+                    onChange={(e) =>
+                      setEditLogForm((prev) => ({ ...prev, note: e.target.value }))
+                    }
+                    placeholder="Es. Ingresso reale alle 19:00 (mancata lettura QR risolta)"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+                  <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
+                    La modifica viene tracciata nel registro di audit aziendale a norma di legge.
+                  </p>
+                </div>
+
+                {editLogError && (
+                  <div className="text-xs text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-xl p-3 font-medium">
+                    {editLogError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-[#332D27]">
+                  <button
+                    type="button"
+                    onClick={() => setEditingLog(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl hover:bg-slate-50 dark:hover:bg-[#332D27]"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEditLog}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-xl disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {savingEditLog ? 'Salvataggio...' : 'Salva Correzione'}
                   </button>
                 </div>
               </form>
