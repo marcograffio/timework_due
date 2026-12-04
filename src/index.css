@@ -49,6 +49,31 @@
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
   }
+
+  .mac-titlebar-spacer {
+    display: none;
+  }
+
+  html.mac-inline-titlebar .mac-titlebar-spacer {
+    display: block;
+    height: 38px;
+    width: 100%;
+    flex-shrink: 0;
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+
+  header,
+  header button,
+  header a,
+  header select,
+  header input,
+  header nav,
+  [role="button"] {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 /* Prevent iPhone/iOS Safari from auto-zooming viewport on focus of <16px inputs */

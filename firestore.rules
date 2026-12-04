@@ -321,7 +321,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'employeeId', 'uid', 'employeeName', 'department', 'type',
           'startDate', 'endDate', 'hours', 'status', 'protocolCode',
-          'notes', 'reviewedBy', 'linkedLogIds', 'companyId', 'createdAt', 'updatedAt'
+          'notes', 'reviewedBy', 'linkedLogIds', 'companyId', 'hiddenByEmployee', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.employeeId) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -337,6 +337,7 @@ service cloud.firestore {
         data.reviewedBy is string && data.reviewedBy.size() <= 150 &&
         (!('linkedLogIds' in data) || (data.linkedLogIds is list && data.linkedLogIds.size() <= 20 && (data.linkedLogIds.size() == 0 || data.linkedLogIds[0] is string))) &&
         (!('companyId' in data) || isValidId(data.companyId)) &&
+        (!('hiddenByEmployee' in data) || data.hiddenByEmployee is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -563,12 +564,18 @@ service cloud.firestore {
             get(/databases/$(database)/documents/employees/$(incoming().employeeId)).data.status == 'active'
           )
         );
-      allow update: if isValidId(requestId) && isAdmin() &&
+      allow update: if isValidId(requestId) && isVerifiedUser() &&
         isValidLeaveRequest(incoming()) &&
         incoming().employeeId == existing().employeeId &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByEmployee', 'updatedAt']) &&
+            incoming().hiddenByEmployee is bool
+          )
+        );
       allow delete: if isValidId(requestId) && isAdmin();
     }
 

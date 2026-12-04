@@ -114,7 +114,7 @@ import {
   writeDevSecurityBypassState,
   type DevSecurityBypassState,
 } from './utils/devSecurityBypass';
-import { useTheme } from './utils/theme';
+import { useMacInlineTitlebarSync, useTheme } from './utils/theme';
 import { generateTotpSeed } from './utils/totp';
 
 type PortalRoute = 'employee' | 'company_admin' | 'superadmin';
@@ -405,6 +405,7 @@ const DEFAULT_COMPANY: CompanySettings = {
 
 function AppContent() {
   const { theme, toggleTheme } = useTheme();
+  useMacInlineTitlebarSync();
   const [portalRoute, setPortalRoute] = useState<PortalRoute>(() =>
     typeof window !== 'undefined' ? parsePortalRoute(window.location.pathname) : 'employee'
   );
@@ -2480,6 +2481,7 @@ function AppContent() {
       return (
         <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
           <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+            <div className="mac-titlebar-spacer" aria-hidden="true" />
             <OfflineIndicator />
             <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-4">
               <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] min-w-0">
@@ -2689,6 +2691,7 @@ function AppContent() {
     return (
       <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+          <div className="mac-titlebar-spacer" aria-hidden="true" />
           <OfflineIndicator />
           <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
             <div className="inline-flex items-center gap-2 text-base sm:text-lg font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
@@ -3169,6 +3172,7 @@ function AppContent() {
     return (
       <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+          <div className="mac-titlebar-spacer" aria-hidden="true" />
           <OfflineIndicator />
           <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
             <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
@@ -3249,6 +3253,7 @@ function AppContent() {
     return (
       <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+          <div className="mac-titlebar-spacer" aria-hidden="true" />
           <OfflineIndicator />
           <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
             <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
@@ -3338,6 +3343,7 @@ function AppContent() {
 
   const topBar = (
     <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+      <div className="mac-titlebar-spacer" aria-hidden="true" />
       <OfflineIndicator />
       {isBootstrapSuperadmin && devBypassState.disabled && (
         <div
@@ -3363,7 +3369,7 @@ function AppContent() {
           <button
             type="button"
             onClick={() => handleToggleDevSecurityBypass(false)}
-            className="px-2.5 py-1 text-[11px] font-bold bg-white text-[#9E261E] rounded-lg hover:bg-red-50 transition-colors shrink-0"
+            className="px-2.5 py-1 text-[11px] font-bold bg-white text-[#9E261E] rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer select-none touch-manipulation"
           >
             Riattiva sicurezza ora
           </button>
@@ -3378,7 +3384,7 @@ function AppContent() {
           <button
             type="button"
             onClick={() => setDevSecurityNotice('')}
-            className="text-[11px] underline shrink-0"
+            className="text-[11px] underline shrink-0 cursor-pointer select-none touch-manipulation"
           >
             Chiudi
           </button>
@@ -3401,43 +3407,41 @@ function AppContent() {
                   onClick={() =>
                     navigatePortal('superadmin', { clearSelectedCompany: true })
                   }
-                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer select-none touch-manipulation ${
                     portalRoute === 'superadmin' && !selectedCompany
                       ? 'bg-[#D63F34] text-white'
                       : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
                   }`}
                 >
-                  <Shield className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Superadmin</span>
+                  <Shield className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
+                  <span className="hidden sm:inline pointer-events-none">Superadmin</span>
+                </button>
+              )}
+              {!isBootstrapSuperadmin && (
+                <button
+                  type="button"
+                  onClick={() => navigatePortal('company_admin')}
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer select-none touch-manipulation ${
+                    portalRoute === 'company_admin'
+                      ? 'bg-[#E6A100] text-[#2D251F]'
+                      : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
+                  <span className="hidden sm:inline pointer-events-none">Backend Azienda</span>
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => {
-                  if (portalRoute === 'superadmin' && selectedCompany) return;
-                  navigatePortal('company_admin');
-                }}
-                className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                  portalRoute === 'company_admin' ||
-                  (portalRoute === 'superadmin' && Boolean(selectedCompany))
-                    ? 'bg-[#E6A100] text-[#2D251F]'
-                    : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">Backend Azienda</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => navigatePortal('employee')}
-                className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer select-none touch-manipulation ${
                   portalRoute === 'employee'
                     ? 'bg-[#2D251F] dark:bg-[#F5F3EE] text-white dark:text-[#141210]'
                     : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
                 }`}
               >
-                <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">App Utenti</span>
+                <Smartphone className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
+                <span className="hidden sm:inline pointer-events-none">App Utenti</span>
               </button>
             </nav>
           )}
@@ -3445,8 +3449,8 @@ function AppContent() {
             (portalRoute === 'company_admin' ||
               (portalRoute === 'superadmin' && Boolean(selectedCompany))) &&
             companies.length > 0 && (
-              <div className="inline-flex items-center gap-1.5 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-2.5 py-1 shrink-0 max-w-[200px] sm:max-w-[240px]">
-                <Building2 className="w-3.5 h-3.5 text-[#D63F34] shrink-0" />
+              <div className="inline-flex items-center gap-1.5 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-2.5 py-1.5 min-h-[36px] shrink-0 max-w-[200px] sm:max-w-[240px]">
+                <Building2 className="w-3.5 h-3.5 text-[#D63F34] shrink-0 pointer-events-none" />
                 <select
                   aria-label="Seleziona azienda"
                   value={activeTenant?.id || companies[0]?.id || ''}
@@ -3474,10 +3478,10 @@ function AppContent() {
             <button
               type="button"
               onClick={() => setSelectedCompany(null)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] shrink-0"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] shrink-0 cursor-pointer select-none touch-manipulation"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Master Aziende</span>
+              <ArrowLeft className="w-3.5 h-3.5 pointer-events-none" />
+              <span className="hidden lg:inline pointer-events-none">Master Aziende</span>
             </button>
           )}
         </div>
@@ -3498,19 +3502,19 @@ function AppContent() {
               }}
               title="Blocca con Face ID / Impronta"
               aria-label="Blocca con Face ID o Impronta"
-              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#E6A100] bg-[#E6A100]/20 rounded-xl hover:bg-[#E6A100]/30 transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#E6A100] bg-[#E6A100]/20 rounded-xl hover:bg-[#E6A100]/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Blocca</span>
+              <Lock className="w-3.5 h-3.5 pointer-events-none" />
+              <span className="hidden sm:inline pointer-events-none">Blocca</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => void handleSignOut()}
-            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
           >
-            <LogOut className="w-3.5 h-3.5 shrink-0" />
-            <span>Esci</span>
+            <LogOut className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
+            <span className="pointer-events-none">Esci</span>
           </button>
         </div>
       </header>

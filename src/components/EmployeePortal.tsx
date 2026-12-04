@@ -31,6 +31,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   User as UserIcon,
   WifiOff,
   XCircle,
@@ -281,6 +282,19 @@ export function EmployeePortal({
   const [notes, setNotes] = useState('');
   const [submittingLeave, setSubmittingLeave] = useState(false);
   const [leaveFormError, setLeaveFormError] = useState<string | null>(null);
+  const [dismissedLeaveIds, setDismissedLeaveIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`presenzaqr_dismissed_leaves_${employee.id}`);
+      if (!raw) return [];
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((v): v is string => typeof v === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dismissingLeaveIds, setDismissingLeaveIds] = useState<string[]>([]);
 
   const leaveRequestsEnabled = company?.leaveRequestsEnabled !== false;
 
@@ -464,6 +478,71 @@ export function EmployeePortal({
         .sort((a, b) => b.startDate.localeCompare(a.startDate)),
     [leaves, employee.id]
   );
+
+  const visibleLeaves = useMemo(
+    () =>
+      myLeaves.filter(
+        (l) => !l.hiddenByEmployee && !dismissedLeaveIds.includes(l.id)
+      ),
+    [myLeaves, dismissedLeaveIds]
+  );
+
+  const viewedVisibleLeaves = useMemo(
+    () => visibleLeaves.filter((l) => l.status !== 'pending'),
+    [visibleLeaves]
+  );
+
+  const persistDismissedLeaveIds = (idsToAdd: string[]) => {
+    setDismissedLeaveIds((prev) => {
+      const next = Array.from(new Set([...prev, ...idsToAdd]));
+      try {
+        localStorage.setItem(
+          `presenzaqr_dismissed_leaves_${employee.id}`,
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const handleDismissLeave = async (req: LeaveRequest) => {
+    if (dismissingLeaveIds.includes(req.id)) return;
+    setDismissingLeaveIds((prev) => [...prev, req.id]);
+    persistDismissedLeaveIds([req.id]);
+    try {
+      await updateDoc(doc(db, 'leaveRequests', req.id), {
+        hiddenByEmployee: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Kept hidden locally even if offline
+    } finally {
+      setDismissingLeaveIds((prev) => prev.filter((id) => id !== req.id));
+    }
+  };
+
+  const handleDismissAllViewedLeaves = async () => {
+    if (viewedVisibleLeaves.length === 0) return;
+    const ids = viewedVisibleLeaves.map((l) => l.id);
+    setDismissingLeaveIds((prev) => Array.from(new Set([...prev, ...ids])));
+    persistDismissedLeaveIds(ids);
+    try {
+      await Promise.all(
+        ids.map((id) =>
+          updateDoc(doc(db, 'leaveRequests', id), {
+            hiddenByEmployee: true,
+            updatedAt: serverTimestamp(),
+          })
+        )
+      );
+    } catch {
+      // Kept hidden locally even if offline
+    } finally {
+      setDismissingLeaveIds((prev) => prev.filter((id) => !ids.includes(id)));
+    }
+  };
 
   const weekDays = useMemo(() => {
     const base = new Date();
@@ -1438,7 +1517,7 @@ export function EmployeePortal({
               {/* Interactive Current Week Strip + Selected Day Feed */}
               <section
                 className={`${
-                  leaveRequestsEnabled || myLeaves.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+                  leaveRequestsEnabled ? 'lg:col-span-7' : 'lg:col-span-12'
                 } bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden min-w-0`}
               >
                 <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-2 sm:gap-4">
@@ -1626,14 +1705,25 @@ export function EmployeePortal({
                 </div>
               </section>
 
-              {/* Recent Leave Requests Summary Card */}
-              {(leaveRequestsEnabled || myLeaves.length > 0) && (
+              {/* Recent Leave Requests Summary Card (visible only when online leave requests are enabled) */}
+              {leaveRequestsEnabled && (
                 <section className="lg:col-span-5 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-4">
+                  <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3">
                     <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                      {leaveRequestsEnabled ? 'Ultime Richieste' : 'Giustificativi & Assenze'}
+                      Ultime Richieste
                     </h2>
-                    {leaveRequestsEnabled && (
+                    <div className="flex items-center gap-3 shrink-0">
+                      {viewedVisibleLeaves.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDismissAllViewedLeaves()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] dark:hover:text-[#FFB4AC] whitespace-nowrap"
+                          title="Nascondi tutte le richieste già valutate per liberare spazio"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Pulisci viste
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setActiveTab('requests')}
@@ -1642,66 +1732,76 @@ export function EmployeePortal({
                         Nuova richiesta
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
-                    )}
+                    </div>
                   </div>
 
-                  {myLeaves.length === 0 ? (
+                  {visibleLeaves.length === 0 ? (
                     <div className="px-5 py-8 text-center space-y-3">
                       <p className="text-sm font-medium text-[#2D251F] dark:text-[#F5F3EE]">
-                        Nessuna richiesta inviata
+                        Nessuna richiesta visibile
                       </p>
                       <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
                         Ferie, permessi ROL e certificati di malattia appariranno qui.
                       </p>
-                      {leaveRequestsEnabled && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('requests')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90"
-                        >
-                          <CalendarPlus className="w-3.5 h-3.5" />
-                          Invia richiesta
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('requests')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5" />
+                        Invia richiesta
+                      </button>
                     </div>
                   ) : (
-                  <ul className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
-                    {myLeaves.slice(0, 4).map((req) => (
-                      <li
-                        key={req.id}
-                        className="px-5 py-3.5 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
-                            {leaveTypeLabel(req.type)} ·{' '}
-                            <span className="font-mono tabular-nums">
-                              {req.hours} h
-                            </span>
-                          </div>
-                          <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
-                            {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}
-                          </div>
-                        </div>
-                        <span
-                          className={`text-xs font-semibold shrink-0 ${
-                            req.status === 'approved'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : req.status === 'rejected'
-                                ? 'text-[#D63F34]'
-                                : 'text-[#B57B00] dark:text-[#E6A100]'
-                          }`}
+                    <ul className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
+                      {visibleLeaves.slice(0, 4).map((req) => (
+                        <li
+                          key={req.id}
+                          className="px-5 py-3.5 flex items-center justify-between gap-3"
                         >
-                          {req.status === 'approved'
-                            ? 'Approvato'
-                            : req.status === 'rejected'
-                              ? 'Rifiutato'
-                              : 'In attesa'}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
+                              {leaveTypeLabel(req.type)} ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {req.hours} h
+                              </span>
+                            </div>
+                            <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
+                              {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`text-xs font-semibold ${
+                                req.status === 'approved'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : req.status === 'rejected'
+                                    ? 'text-[#D63F34]'
+                                    : 'text-[#B57B00] dark:text-[#E6A100]'
+                              }`}
+                            >
+                              {req.status === 'approved'
+                                ? 'Approvato'
+                                : req.status === 'rejected'
+                                  ? 'Rifiutato'
+                                  : 'In attesa'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleDismissLeave(req)}
+                              disabled={dismissingLeaveIds.includes(req.id)}
+                              title="Cancella voce dalla vista"
+                              aria-label="Cancella voce dalla vista"
+                              className="p-1.5 rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] hover:bg-[#D63F34]/10 dark:hover:text-[#FFB4AC] transition-colors disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               )}
             </div>
           </div>
@@ -2200,22 +2300,35 @@ export function EmployeePortal({
             </section>
 
             <section className="lg:col-span-7 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6]" />
-                  <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+              <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] shrink-0" />
+                  <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE] truncate">
                     Storico Richieste &amp; Giustificativi
                   </h2>
                 </div>
-                <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums">
-                  {myLeaves.length} totali
-                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  {viewedVisibleLeaves.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDismissAllViewedLeaves()}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] dark:hover:text-[#FFB4AC] whitespace-nowrap"
+                      title="Cancella dalla vista tutte le voci già valutate"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Pulisci viste
+                    </button>
+                  )}
+                  <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums">
+                    {visibleLeaves.length} visibili
+                  </span>
+                </div>
               </div>
 
-              {myLeaves.length === 0 ? (
+              {visibleLeaves.length === 0 ? (
                 <div className="p-10 text-center space-y-2">
                   <p className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                    Nessuna richiesta inviata finora
+                    Nessuna richiesta visibile
                   </p>
                   <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
                     Compila il modulo per richiedere ferie, permessi ROL o comunicare una malattia.
@@ -2223,7 +2336,7 @@ export function EmployeePortal({
                 </div>
               ) : (
                 <ul className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
-                  {myLeaves.map((req) => (
+                  {visibleLeaves.map((req) => (
                     <li key={req.id} className="px-5 py-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
@@ -2232,21 +2345,33 @@ export function EmployeePortal({
                             {req.hours} h
                           </span>
                         </span>
-                        <span
-                          className={`text-xs font-semibold ${
-                            req.status === 'approved'
-                              ? 'text-emerald-700 dark:text-emerald-400'
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-semibold ${
+                              req.status === 'approved'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : req.status === 'rejected'
+                                  ? 'text-[#D63F34]'
+                                  : 'text-[#B57B00] dark:text-[#E6A100]'
+                            }`}
+                          >
+                            {req.status === 'approved'
+                              ? 'Approvato'
                               : req.status === 'rejected'
-                                ? 'text-[#D63F34]'
-                                : 'text-[#B57B00] dark:text-[#E6A100]'
-                          }`}
-                        >
-                          {req.status === 'approved'
-                            ? 'Approvato'
-                            : req.status === 'rejected'
-                              ? 'Rifiutato'
-                              : 'In attesa'}
-                        </span>
+                                ? 'Rifiutato'
+                                : 'In attesa'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDismissLeave(req)}
+                            disabled={dismissingLeaveIds.includes(req.id)}
+                            title="Cancella voce dalla vista"
+                            aria-label="Cancella voce dalla vista"
+                            className="p-1.5 rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] hover:bg-[#D63F34]/10 dark:hover:text-[#FFB4AC] transition-colors disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                       <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
                         {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}

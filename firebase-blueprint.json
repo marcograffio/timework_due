@@ -258,6 +258,7 @@
         "notes": { "type": "string", "maxLength": 300 },
         "reviewedBy": { "type": "string", "maxLength": 150 },
         "linkedLogIds": { "type": "array" },
+        "hiddenByEmployee": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

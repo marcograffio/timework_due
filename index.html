@@ -22,10 +22,36 @@
           var meta = document.querySelector('meta[name="theme-color"]');
           if (t === 'light') {
             document.documentElement.classList.remove('dark');
+            document.documentElement.style.colorScheme = 'light';
             if (meta) meta.setAttribute('content', '#FFFFFF');
           } else {
             document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
             if (meta) meta.setAttribute('content', '#1D1A17');
+          }
+          var ua = navigator.userAgent || '';
+          var platform = navigator.platform || '';
+          var isIOS =
+            /iPad|iPhone|iPod/.test(ua) ||
+            (platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          var isMacDesktop = /Mac/i.test(platform || ua) && !isIOS;
+          var isStandalone =
+            (window.matchMedia &&
+              (window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: window-controls-overlay)').matches)) ||
+            navigator.standalone === true;
+          var isSafariMac =
+            /Safari/i.test(ua) &&
+            !/Chrome|CriOS|Chromium|Edg|OPR|Comet|Firefox/i.test(ua);
+          var wcoVisible = Boolean(
+            navigator.windowControlsOverlay && navigator.windowControlsOverlay.visible
+          );
+          var hasInlineChrome =
+            (window.outerHeight > 0 && window.outerHeight - window.innerHeight <= 24) ||
+            isSafariMac ||
+            wcoVisible;
+          if (isMacDesktop && isStandalone && hasInlineChrome) {
+            document.documentElement.classList.add('mac-inline-titlebar');
           }
         } catch (e) {}
       })();

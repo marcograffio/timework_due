@@ -210,6 +210,7 @@ export interface LeaveRequest {
   notes: string;
   reviewedBy: string;
   linkedLogIds?: string[];
+  hiddenByEmployee?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

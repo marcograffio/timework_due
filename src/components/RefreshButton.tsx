@@ -34,14 +34,14 @@ export function RefreshButton({ compact: _compact = false }: RefreshButtonProps)
       disabled={refreshing}
       aria-label="Aggiorna app e dati"
       title="Aggiorna pagina e sincronizza versione più recente"
-      className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+      className="min-h-[38px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
     >
       <RefreshCw
-        className={`w-3.5 h-3.5 text-[#2D251F] dark:text-[#E6A100] ${
+        className={`w-3.5 h-3.5 text-[#2D251F] dark:text-[#E6A100] pointer-events-none ${
           refreshing ? 'animate-spin' : ''
         }`}
       />
-      <span className="hidden sm:inline">Aggiorna</span>
+      <span className="hidden sm:inline pointer-events-none">Aggiorna</span>
     </button>
   );
 }
