@@ -3410,6 +3410,35 @@ function AppContent() {
               </button>
             </nav>
           )}
+          {isBootstrapSuperadmin &&
+            (portalRoute === 'company_admin' ||
+              (portalRoute === 'superadmin' && Boolean(selectedCompany))) &&
+            companies.length > 0 && (
+              <div className="inline-flex items-center gap-1.5 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-2.5 py-1 shrink-0 max-w-[200px] sm:max-w-[240px]">
+                <Building2 className="w-3.5 h-3.5 text-[#D63F34] shrink-0" />
+                <select
+                  aria-label="Seleziona azienda"
+                  value={activeTenant?.id || companies[0]?.id || ''}
+                  onChange={(e) => {
+                    const target = companies.find((c) => c.id === e.target.value);
+                    if (target) {
+                      setSelectedCompany(target);
+                    }
+                  }}
+                  className="bg-transparent text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none cursor-pointer truncate pr-1 w-full"
+                >
+                  {companies.map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      className="bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
+                    >
+                      {c.companyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           {portalRoute === 'superadmin' && selectedCompany && (
             <button
               type="button"

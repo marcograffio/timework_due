@@ -81,6 +81,10 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+          const distChatAssets = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distChatAssets)) {
+            fs.rmSync(distChatAssets, { recursive: true, force: true });
+          }
         },
       },
     ],
