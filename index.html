@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="it" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>PresenzeQR — Gestione Presenze, QR e Contratti</title>
+    <meta
+      name="description"
+      content="Sistema aziendale per timbratura entrate e uscite tramite QR code, gestione contratti dipendenti, maturazione ferie/permessi/malattia/infortuni ed esportazione report in CSV, Excel e PDF."
+    />
+    <meta property="og:title" content="PresenzeQR — Gestione Presenze, QR e Contratti" />
+    <meta
+      property="og:description"
+      content="Sistema aziendale per timbratura entrate e uscite tramite QR code, gestione contratti dipendenti, maturazione ferie/permessi/malattia/infortuni ed esportazione report in CSV, Excel e PDF."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#1D1A17" />
+    <script>
+      (function () {
+        try {
+          var t = window.localStorage.getItem('presenzaqr_theme_v1');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (t === 'light') {
+            document.documentElement.classList.remove('dark');
+            if (meta) meta.setAttribute('content', '#FFFFFF');
+          } else {
+            document.documentElement.classList.add('dark');
+            if (meta) meta.setAttribute('content', '#1D1A17');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="PresenzeQR" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="PresenzeQR" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#F7F7F5] dark:bg-[#141210] text-[#2D251F] dark:text-[#F5F3EE] antialiased selection:bg-[#E6A100]/25 selection:text-[#2D251F] dark:selection:text-[#F5F3EE]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

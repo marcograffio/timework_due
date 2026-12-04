@@ -1,0 +1,6 @@
+{
+  "name": "PresenzaQR — Gestione Presenze e Contratti",
+  "description": "Sistema aziendale per timbratura entrate e uscite tramite QR code, gestione contratti dipendenti, maturazione ferie/permessi/malattia/infortuni ed esportazione report in CSV, Excel e PDF.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
