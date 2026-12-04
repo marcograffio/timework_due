@@ -158,6 +158,8 @@ interface SuperadminBackendProps {
   currentUserUid: string;
   company: CompanySettings;
   companyTenant?: CompanyTenant | null;
+  availableCompanies?: CompanyTenant[];
+  onSelectCompany?: (company: CompanyTenant) => void;
   isSuperadminAssistMode?: boolean;
   onExitAssistMode?: () => void;
   employees: Employee[];
@@ -184,6 +186,8 @@ export function SuperadminBackend({
   currentUserUid,
   company,
   companyTenant = null,
+  availableCompanies,
+  onSelectCompany,
   isSuperadminAssistMode = false,
   onExitAssistMode,
   employees,
@@ -196,6 +200,11 @@ export function SuperadminBackend({
   onOpenLegalModal,
 }: SuperadminBackendProps) {
   const activeCompanyId = companyTenant?.id || company.companyId || 'main';
+  const showCompanySelector = Boolean(
+    availableCompanies && availableCompanies.length > 0 && onSelectCompany
+  );
+  const selectedCompanyDropdownId =
+    companyTenant?.id || availableCompanies?.[0]?.id || '';
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [banner, setBanner] = useState<{
@@ -2400,7 +2409,40 @@ export function SuperadminBackend({
               </div>
             </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {showCompanySelector && availableCompanies && onSelectCompany && (
+              <div className="flex items-center gap-2 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-1.5 shadow-2xs">
+                <Building2 className="w-4 h-4 text-[#D63F34] shrink-0" />
+                <label
+                  htmlFor="backend-company-selector"
+                  className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] whitespace-nowrap"
+                >
+                  Azienda:
+                </label>
+                <select
+                  id="backend-company-selector"
+                  value={selectedCompanyDropdownId}
+                  onChange={(e) => {
+                    const target = availableCompanies.find((c) => c.id === e.target.value);
+                    if (target) {
+                      onSelectCompany(target);
+                    }
+                  }}
+                  className="bg-transparent text-xs sm:text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none cursor-pointer pr-1 max-w-[220px]"
+                >
+                  {availableCompanies.map((c) => (
+                    <option
+                      key={c.id}
+                      value={c.id}
+                      className="bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
+                    >
+                      {c.companyName}
+                      {c.status !== 'active' ? ` (${c.status === 'suspended' ? 'Sospesa' : 'Scaduta'})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {activeTab === 'employees' && (
               <div className="flex items-center gap-2">
                 <button

@@ -3558,6 +3558,8 @@ function AppContent() {
             currentUserUid={user.uid}
             company={effectiveCompanySettings}
             companyTenant={currentSelectedCompany}
+            availableCompanies={companies}
+            onSelectCompany={(comp) => setSelectedCompany(comp)}
             isSuperadminAssistMode
             onExitAssistMode={() => setSelectedCompany(null)}
             employees={scopedEmployees}
@@ -3641,6 +3643,10 @@ function AppContent() {
           currentUserUid={user.uid}
           company={effectiveCompanySettings}
           companyTenant={activeTenant}
+          availableCompanies={isBootstrapSuperadmin ? companies : undefined}
+          onSelectCompany={
+            isBootstrapSuperadmin ? (comp) => setSelectedCompany(comp) : undefined
+          }
           employees={scopedEmployees}
           terminals={scopedTerminals}
           logs={scopedLogs}
