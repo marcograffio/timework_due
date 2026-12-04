@@ -1343,7 +1343,7 @@ function AppContent() {
 
     let unsubCompanies = () => {};
     const adminCompanyId = resolvedAdminCompany?.id;
-    if (isBootstrapSuperadmin && portalRoute !== 'employee') {
+    if (isBootstrapSuperadmin) {
       unsubCompanies = onSnapshot(
         collection(db, 'companies'),
         (snap) => {
@@ -1693,15 +1693,46 @@ function AppContent() {
   }, [savedReports, activeTenant, companies]);
 
   const employeeScopedTerminals = useMemo(() => {
+    // Superadmin testing App Utenti can scan active terminals across any managed company
+    if (isBootstrapSuperadmin) return terminals;
     if (!myEmployee) return terminals;
-    const empCompId = myEmployee.companyId;
-    const isPrimary = !empCompId || empCompId === 'main' || (companies.length > 0 && companies[0].id === empCompId);
-    return terminals.filter(
-      (t) =>
-        (empCompId && t.companyId === empCompId) ||
-        (isPrimary && (!t.companyId || t.companyId === 'main'))
+
+    const empCompId = myEmployee.companyId || resolvedAdminCompany?.id;
+    const isPrimary =
+      !empCompId ||
+      empCompId === 'main' ||
+      (companies.length > 0 && companies[0].id === empCompId);
+
+    if (empCompId && empCompId !== 'main') {
+      const exactMatches = terminals.filter((t) => t.companyId === empCompId);
+      const legacyMainMatches = terminals.filter(
+        (t) => !t.companyId || t.companyId === 'main'
+      );
+      if (isPrimary || exactMatches.length === 0) {
+        const seen = new Set<string>();
+        return [...exactMatches, ...legacyMainMatches].filter((t) => {
+          if (seen.has(t.id)) return false;
+          seen.add(t.id);
+          return true;
+        });
+      }
+      return exactMatches;
+    }
+
+    const mainMatches = terminals.filter(
+      (t) => !t.companyId || t.companyId === 'main'
     );
-  }, [terminals, myEmployee, companies]);
+    if (mainMatches.length > 0) return mainMatches;
+
+    // Self-registered employee in a single-company environment: allow that company's terminals
+    const distinctCompanyIds = new Set(
+      terminals.map((t) => t.companyId).filter((id): id is string => Boolean(id))
+    );
+    if (distinctCompanyIds.size <= 1) {
+      return terminals;
+    }
+    return mainMatches;
+  }, [terminals, myEmployee, companies, isBootstrapSuperadmin, resolvedAdminCompany]);
 
   // Helper to update local savedReports immediately + sync local cache
   const handleUpsertSavedReportLocal = (report: SavedReport) => {

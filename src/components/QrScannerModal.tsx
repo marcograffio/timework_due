@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -22,6 +22,7 @@ import {
   requestBrowserPosition,
 } from '../utils/geo';
 import { getAnchoredNow, syncServerTime, type AnchoredClockSnapshot } from '../utils/offlineQueue';
+import { decodeQrFromImageFile, parseQrPayload } from '../utils/qrImageDecoder';
 import {
   getCachedEmployeeTotpSeed,
   getCachedTerminals,
@@ -104,6 +105,7 @@ export function QrScannerModal({
   const [totpCode, setTotpCode] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [scanningFile, setScanningFile] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [totpExpiredNotice, setTotpExpiredNotice] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
@@ -123,11 +125,15 @@ export function QrScannerModal({
   const requireDisplayTotp = Boolean(totpCheckEnabled);
   const requireGpsRandomCode = !requireDisplayTotp && Boolean(gpsRandomCodeEnabled);
 
-  // Merge live terminals with cached offline terminals so QR scanning works offline too
+  // Merge live terminals with cached offline terminals so QR scanning works offline too,
+  // while preferring live Firestore terminals whenever available online.
   const activeTerminals = (() => {
     const live = terminals.filter((t) => t.active);
     if (live.length > 0) return live;
-    return getCachedTerminals().filter((t) => t.active);
+    if (!isOnline || terminals.length === 0) {
+      return getCachedTerminals().filter((t) => t.active);
+    }
+    return live;
   })();
 
   useEffect(() => {
@@ -247,21 +253,81 @@ export function QrScannerModal({
     []
   );
 
-  const resolveTerminalFromPayload = (decodedText: string): Terminal | null => {
-    const trimmed = decodedText.trim();
-    if (trimmed.startsWith('PRESENZA_QR:')) {
-      const parts = trimmed.split(':');
-      const tid = parts[1];
-      const secret = parts[2];
-      return (
-        activeTerminals.find((t) => t.id === tid && t.qrSecret === secret) ?? null
-      );
+  type TerminalResolution =
+    | { terminal: Terminal; error?: undefined }
+    | { terminal?: undefined; error: string };
+
+  const resolveTerminalFromPayload = (
+    decodedText: string,
+    source: PunchSource
+  ): TerminalResolution => {
+    const parsed = parseQrPayload(decodedText);
+    const inactiveTerminals = terminals.filter((t) => !t.active);
+
+    if (parsed.kind === 'presenza_qr') {
+      const tid = parsed.terminalId || '';
+      const secret = parsed.qrSecret || '';
+      const secretLower = secret.toLowerCase();
+
+      const exactActive =
+        activeTerminals.find(
+          (t) => t.id === tid && t.qrSecret.trim().toLowerCase() === secretLower
+        ) ?? null;
+      if (exactActive) return { terminal: exactActive };
+
+      const inactiveMatch =
+        inactiveTerminals.find(
+          (t) =>
+            t.id === tid ||
+            (secretLower && t.qrSecret.trim().toLowerCase() === secretLower)
+        ) ?? null;
+      if (inactiveMatch) {
+        return {
+          error: `Terminale "${inactiveMatch.name}" riconosciuto dal QR, ma risulta attualmente disattivato nel backend.`,
+        };
+      }
+
+      if (secretLower) {
+        const secretMatches = activeTerminals.filter(
+          (t) => t.qrSecret.trim().toLowerCase() === secretLower
+        );
+        if (secretMatches.length === 1) {
+          return { terminal: secretMatches[0] };
+        }
+      }
+
+      return {
+        error: `QR Code letto (${secret || tid || 'PresenzeQR'}), ma il terminale è stato eliminato o appartiene a un’altra azienda non abilitata.`,
+      };
     }
-    return (
+
+    const token = (parsed.qrSecret || parsed.raw).trim().toLowerCase();
+    if (!token) {
+      return { error: 'QR Code vuoto o non valido.' };
+    }
+
+    const bySecret =
       activeTerminals.find(
-        (t) => t.qrSecret.toLowerCase() === trimmed.toLowerCase()
-      ) ?? null
-    );
+        (t) => t.qrSecret.trim().toLowerCase() === token || t.id.toLowerCase() === token
+      ) ?? null;
+    if (bySecret) return { terminal: bySecret };
+
+    const inactiveSecret =
+      inactiveTerminals.find(
+        (t) => t.qrSecret.trim().toLowerCase() === token || t.id.toLowerCase() === token
+      ) ?? null;
+    if (inactiveSecret) {
+      return {
+        error: `Terminale "${inactiveSecret.name}" riconosciuto, ma risulta attualmente disattivato nel backend.`,
+      };
+    }
+
+    return {
+      error:
+        source === 'qr_code_manual'
+          ? `Codice terminale "${parsed.raw}" non trovato tra quelli attivi (es. QR-INGRESSO-01).`
+          : 'QR Code letto, ma non corrisponde a nessun terminale attivo di PresenzeQR.',
+    };
   };
 
   const stopCamera = async () => {
@@ -286,11 +352,23 @@ export function QrScannerModal({
     await stopCamera();
 
     try {
-      const html5Qr = new Html5Qrcode(readerId);
+      const html5Qr = new Html5Qrcode(readerId, {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        useBarCodeDetectorIfSupported: true,
+        verbose: false,
+      });
       scannerRef.current = html5Qr;
       await html5Qr.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 220, height: 220 } },
+        {
+          fps: 15,
+          qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+            const size = Math.max(180, Math.min(320, Math.floor(minEdge * 0.75)));
+            return { width: size, height: size };
+          },
+          disableFlip: false,
+        },
         (decodedText) => {
           void handleQrResolved(decodedText, 'qr_camera');
         },
@@ -317,16 +395,14 @@ export function QrScannerModal({
     setValidationError('');
     setTotpExpiredNotice(false);
     resetGpsRandomState();
-    const terminal = resolveTerminalFromPayload(text);
-    if (!terminal) {
-      setValidationError(
-        'QR Code o codice terminale non riconosciuto o disattivato.'
-      );
+    const resolved = resolveTerminalFromPayload(text, source);
+    if (!resolved.terminal) {
+      setValidationError(resolved.error);
       return;
     }
 
     await stopCamera();
-    setSelectedTerminal(terminal);
+    setSelectedTerminal(resolved.terminal);
     setDetectedSource(source);
     setTotpCode('');
     setStep('totp');
@@ -340,6 +416,7 @@ export function QrScannerModal({
       setTotpCode('');
       setManualCode('');
       setNote('');
+      setScanningFile(false);
       setValidationError('');
       setCameraError('');
       setTotpExpiredNotice(false);
@@ -411,22 +488,25 @@ export function QrScannerModal({
   const handleFileUpload = async (e: React.FormEvent<HTMLInputElement>) => {
     const target = e.currentTarget;
     const file = target.files?.[0];
-    if (!file) return;
+    if (!file || scanningFile) return;
+    setScanningFile(true);
     setValidationError('');
     try {
       await stopCamera();
-      const tempId = `${readerId}_file`;
-      const tempEl = document.getElementById(tempId);
-      if (!tempEl) return;
-      const fileScanner = new Html5Qrcode(tempId);
-      const result = await fileScanner.scanFile(file, false);
-      fileScanner.clear();
-      await handleQrResolved(result, 'qr_file');
+      const decoded = await decodeQrFromImageFile(file, `${readerId}_file`);
+      if (!decoded) {
+        setValidationError(
+          'Nessun QR Code rilevato nella foto. Inquadra il QR da vicino evitando riflessi e mantenendo visibile il bordo bianco attorno al codice.'
+        );
+        return;
+      }
+      await handleQrResolved(decoded, 'qr_file');
     } catch {
       setValidationError(
         'Impossibile leggere un QR Code valido dall’immagine selezionata.'
       );
     } finally {
+      setScanningFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -766,13 +846,27 @@ export function QrScannerModal({
                   <span className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">
                     Alternative al lettore camera
                   </span>
-                  <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl cursor-pointer transition-colors whitespace-nowrap shrink-0">
-                    <ImageUp className="w-3.5 h-3.5" />
-                    Carica immagine QR
+                  <label
+                    className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl transition-colors whitespace-nowrap shrink-0 ${
+                      scanningFile ? 'opacity-60 cursor-wait pointer-events-none' : 'cursor-pointer'
+                    }`}
+                  >
+                    {scanningFile ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Lettura foto QR...
+                      </>
+                    ) : (
+                      <>
+                        <ImageUp className="w-3.5 h-3.5" />
+                        Carica immagine QR
+                      </>
+                    )}
                     <input
                       ref={fileInputRef}
                       type="file"
                       accept="image/*"
+                      disabled={scanningFile}
                       onChange={handleFileUpload}
                       className="hidden"
                     />

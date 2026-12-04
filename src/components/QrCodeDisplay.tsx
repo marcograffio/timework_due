@@ -151,7 +151,7 @@ async function generateHdQrDataUrl(params: {
   const canvas = document.createElement('canvas');
   await QRCode.toCanvas(canvas, params.payload, {
     width: params.resolution,
-    margin: 3,
+    margin: 4,
     errorCorrectionLevel: 'H',
     color: {
       dark: params.darkColor,
@@ -165,8 +165,8 @@ async function generateHdQrDataUrl(params: {
       const img = await loadImage(safeLogo);
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        const boxSize = Math.round(params.resolution * 0.2);
-        const pad = Math.round(boxSize * 0.14);
+        const boxSize = Math.round(params.resolution * 0.15);
+        const pad = Math.round(boxSize * 0.16);
         const boxX = Math.round((params.resolution - boxSize) / 2);
         const boxY = Math.round((params.resolution - boxSize) / 2);
 
@@ -174,8 +174,8 @@ async function generateHdQrDataUrl(params: {
         drawRoundedRect(ctx, boxX, boxY, boxSize, boxSize, Math.round(boxSize * 0.22));
         ctx.fillStyle = '#FFFFFF';
         ctx.fill();
-        ctx.lineWidth = Math.max(3, Math.round(params.resolution * 0.004));
-        ctx.strokeStyle = params.darkColor;
+        ctx.lineWidth = Math.max(2, Math.round(params.resolution * 0.0025));
+        ctx.strokeStyle = '#E4E2DD';
         ctx.stroke();
 
         drawRoundedRect(
@@ -291,7 +291,7 @@ export function QrCodeDisplay({
       let svgStr = await QRCode.toString(payload, {
         type: 'svg',
         width: 1024,
-        margin: 3,
+        margin: 4,
         errorCorrectionLevel: 'H',
         color: {
           dark: palette.ink,
@@ -302,10 +302,10 @@ export function QrCodeDisplay({
       if (centerLogo && safeLogo) {
         const viewBoxMatch = svgStr.match(/viewBox="0 0 (\d+) (\d+)"/);
         const vb = viewBoxMatch ? Number(viewBoxMatch[1]) : 41;
-        const box = vb * 0.21;
+        const box = vb * 0.15;
         const pos = (vb - box) / 2;
-        const pad = box * 0.14;
-        const overlay = `<g><rect x="${pos.toFixed(2)}" y="${pos.toFixed(2)}" width="${box.toFixed(2)}" height="${box.toFixed(2)}" rx="${(box * 0.2).toFixed(2)}" fill="#FFFFFF" stroke="${palette.ink}" stroke-width="${(vb * 0.008).toFixed(2)}" /><image href="${safeLogo}" x="${(pos + pad).toFixed(2)}" y="${(pos + pad).toFixed(2)}" width="${(box - pad * 2).toFixed(2)}" height="${(box - pad * 2).toFixed(2)}" preserveAspectRatio="xMidYMid meet" /></g>`;
+        const pad = box * 0.16;
+        const overlay = `<g><rect x="${pos.toFixed(2)}" y="${pos.toFixed(2)}" width="${box.toFixed(2)}" height="${box.toFixed(2)}" rx="${(box * 0.2).toFixed(2)}" fill="#FFFFFF" stroke="#E4E2DD" stroke-width="${(vb * 0.004).toFixed(2)}" /><image href="${safeLogo}" x="${(pos + pad).toFixed(2)}" y="${(pos + pad).toFixed(2)}" width="${(box - pad * 2).toFixed(2)}" height="${(box - pad * 2).toFixed(2)}" preserveAspectRatio="xMidYMid meet" /></g>`;
         svgStr = svgStr.replace('</svg>', `${overlay}</svg>`);
       }
 
