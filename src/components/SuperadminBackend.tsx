@@ -182,6 +182,18 @@ function generateQrSecret(): string {
   return out;
 }
 
+function getCurrentWeekBounds(): { start: string; end: string } {
+  const now = new Date();
+  const day = now.getDay();
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon);
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  return {
+    start: formatIsoDate(mon),
+    end: formatIsoDate(sun),
+  };
+}
+
 function getPreviousMonthBounds(): { start: string; end: string } {
   const now = new Date();
   const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0);
@@ -190,6 +202,48 @@ function getPreviousMonthBounds(): { start: string; end: string } {
     start: formatIsoDate(prevStart),
     end: formatIsoDate(prevEnd),
   };
+}
+
+type ReportPeriodKind = 'giornaliero' | 'settimanale' | 'mensile' | 'personalizzato';
+
+function detectReportPeriodKind(start: string, end: string): ReportPeriodKind {
+  if (!start || !end) return 'personalizzato';
+  if (start === end) return 'giornaliero';
+  const sDate = new Date(`${start}T00:00:00`);
+  const eDate = new Date(`${end}T00:00:00`);
+  if (Number.isNaN(sDate.getTime()) || Number.isNaN(eDate.getTime())) {
+    return 'personalizzato';
+  }
+  const diffDays = Math.round((eDate.getTime() - sDate.getTime()) / (24 * 60 * 60 * 1000));
+  if (diffDays === 6) return 'settimanale';
+  const monthStart = new Date(sDate.getFullYear(), sDate.getMonth(), 1);
+  const monthEnd = new Date(sDate.getFullYear(), sDate.getMonth() + 1, 0);
+  if (start === formatIsoDate(monthStart) && end === formatIsoDate(monthEnd)) {
+    return 'mensile';
+  }
+  return 'personalizzato';
+}
+
+function formatReportPeriodKindLabel(kind: ReportPeriodKind): string {
+  switch (kind) {
+    case 'giornaliero':
+      return 'Giornaliero';
+    case 'settimanale':
+      return 'Settimanale';
+    case 'mensile':
+      return 'Mensile';
+    default:
+      return 'Personalizzato';
+  }
+}
+
+function buildAutoSnapshotTitle(start: string, end: string): string {
+  const kind = detectReportPeriodKind(start, end);
+  const label = formatReportPeriodKindLabel(kind);
+  if (!start || !end) return `Snapshot ${label}`;
+  return start === end
+    ? `Snapshot ${label} (${formatDateIT(start)})`
+    : `Snapshot ${label} (${formatDateIT(start)} - ${formatDateIT(end)})`;
 }
 
 function openNativeDatePicker(e: React.MouseEvent<HTMLInputElement>): void {
@@ -229,12 +283,21 @@ export function SuperadminBackend({
   const [termToDelete, setTermToDelete] = useState<Terminal | null>(null);
   const [deletingTerm, setDeletingTerm] = useState(false);
   const [togglingTerminalId, setTogglingTerminalId] = useState<string | null>(null);
+  const monthBounds = useMemo(() => getMonthBounds(), []);
+  const weekBounds = useMemo(() => getCurrentWeekBounds(), []);
+  const todayIso = formatIsoDate(new Date());
+
   const [terminalCardFeedback, setTerminalCardFeedback] = useState<{
     id: string;
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
   const [savingReport, setSavingReport] = useState(false);
+  const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
+  const [snapshotStart, setSnapshotStart] = useState(monthBounds.start);
+  const [snapshotEnd, setSnapshotEnd] = useState(monthBounds.end);
+  const [snapshotTitle, setSnapshotTitle] = useState('');
+  const [snapshotModalError, setSnapshotModalError] = useState('');
   const [confirmTrashAction, setConfirmTrashAction] = useState<
     | { kind: 'log'; log: AttendanceLog }
     | { kind: 'report'; report: SavedReport }
@@ -242,9 +305,6 @@ export function SuperadminBackend({
     | null
   >(null);
   const [executingTrashAction, setExecutingTrashAction] = useState(false);
-
-  const monthBounds = useMemo(() => getMonthBounds(), []);
-  const todayIso = formatIsoDate(new Date());
 
   // Filters
   const [empSearch, setEmpSearch] = useState('');
@@ -625,67 +685,70 @@ export function SuperadminBackend({
     });
   }, [employees, reportEmpId, reportDept]);
 
-  const reportSummaries = useMemo(
-    () =>
-      reportEmployees.map((emp) =>
-        computeEmployeeSummary(
-          emp,
-          activeLogs,
-          leaves,
-          reportStart,
-          reportEnd,
-          latePenaltyConfig
-        )
-      ),
-    [reportEmployees, activeLogs, leaves, reportStart, reportEnd, latePenaltyConfig]
-  );
-
   const reportEmpIds = useMemo(
     () => new Set(reportEmployees.map((e) => e.id)),
     [reportEmployees]
   );
 
-  const reportSessions = useMemo(
-    () =>
-      allSessions.filter(
-        (s) =>
-          reportEmpIds.has(s.employeeId) &&
-          s.date >= reportStart &&
-          s.date <= reportEnd &&
-          (reportTerminalId === 'all' ||
-            s.inTerminalId === reportTerminalId ||
-            s.outTerminalId === reportTerminalId)
-      ),
-    [allSessions, reportEmpIds, reportStart, reportEnd, reportTerminalId]
-  );
-
-  const reportLeaves = useMemo(
-    () =>
-      leaves.filter(
-        (l) =>
-          reportEmpIds.has(l.employeeId) &&
-          l.endDate >= reportStart &&
-          l.startDate <= reportEnd
-      ),
-    [leaves, reportEmpIds, reportStart, reportEnd]
-  );
-
-  const reportPayrollRows = useMemo(
-    () =>
-      buildDailyTimesheetRows(
-        reportEmployees,
+  const buildReportBundleForRange = (startDate: string, endDate: string) => {
+    const safeEnd = endDate >= startDate ? endDate : startDate;
+    const summaries = reportEmployees.map((emp) =>
+      computeEmployeeSummary(
+        emp,
         activeLogs,
         leaves,
-        reportStart,
-        reportEnd,
-        reportTerminalId,
-        Date.now(),
+        startDate,
+        safeEnd,
         latePenaltyConfig
-      ),
-    [
+      )
+    );
+    const sessions = allSessions.filter(
+      (s) =>
+        reportEmpIds.has(s.employeeId) &&
+        s.date >= startDate &&
+        s.date <= safeEnd &&
+        (reportTerminalId === 'all' ||
+          s.inTerminalId === reportTerminalId ||
+          s.outTerminalId === reportTerminalId)
+    );
+    const scopedLeaves = leaves.filter(
+      (l) =>
+        reportEmpIds.has(l.employeeId) &&
+        l.endDate >= startDate &&
+        l.startDate <= safeEnd
+    );
+    const payrollRows = buildDailyTimesheetRows(
       reportEmployees,
       activeLogs,
       leaves,
+      startDate,
+      safeEnd,
+      reportTerminalId,
+      Date.now(),
+      latePenaltyConfig
+    );
+    const cleanPayrollRows = getCleanPayrollRows(payrollRows);
+    const unresolvedAnomalies = payrollRows.filter((r) => !r.isClean);
+    return {
+      startDate,
+      endDate: safeEnd,
+      summaries,
+      sessions,
+      leaves: scopedLeaves,
+      payrollRows,
+      cleanPayrollRows,
+      unresolvedAnomalies,
+    };
+  };
+
+  const reportBundle = useMemo(
+    () => buildReportBundleForRange(reportStart, reportEnd),
+    [
+      reportEmployees,
+      reportEmpIds,
+      activeLogs,
+      leaves,
+      allSessions,
       reportStart,
       reportEnd,
       reportTerminalId,
@@ -693,14 +756,29 @@ export function SuperadminBackend({
     ]
   );
 
-  const cleanReportPayrollRows = useMemo(
-    () => getCleanPayrollRows(reportPayrollRows),
-    [reportPayrollRows]
-  );
+  const reportSummaries = reportBundle.summaries;
+  const reportSessions = reportBundle.sessions;
+  const reportLeaves = reportBundle.leaves;
+  const reportPayrollRows = reportBundle.payrollRows;
+  const cleanReportPayrollRows = reportBundle.cleanPayrollRows;
+  const unresolvedReportAnomalies = reportBundle.unresolvedAnomalies;
 
-  const unresolvedReportAnomalies = useMemo(
-    () => reportPayrollRows.filter((r) => !r.isClean),
-    [reportPayrollRows]
+  const snapshotBundle = useMemo(
+    () =>
+      snapshotStart && snapshotEnd && snapshotEnd >= snapshotStart
+        ? buildReportBundleForRange(snapshotStart, snapshotEnd)
+        : null,
+    [
+      snapshotStart,
+      snapshotEnd,
+      reportEmployees,
+      reportEmpIds,
+      activeLogs,
+      leaves,
+      allSessions,
+      reportTerminalId,
+      latePenaltyConfig,
+    ]
   );
 
   const currentMonthAnomalies = useMemo(() => {
@@ -1977,32 +2055,52 @@ export function SuperadminBackend({
   const handleSaveReportSnapshot = async (
     format: ReportFormatType,
     customTitle?: string,
-    silent = false
-  ) => {
+    silent = false,
+    overrideRange?: { start: string; end: string }
+  ): Promise<boolean> => {
+    const targetStart = overrideRange?.start || reportStart;
+    const targetEnd = overrideRange?.end || reportEnd;
+    if (!targetStart || !targetEnd || targetEnd < targetStart) {
+      setBanner({
+        kind: 'error',
+        text: 'Seleziona un intervallo di date valido prima di salvare lo snapshot.',
+      });
+      return false;
+    }
+
+    const targetBundle =
+      targetStart === reportStart && targetEnd === reportEnd
+        ? reportBundle
+        : buildReportBundleForRange(targetStart, targetEnd);
+
     setSavingReport(true);
     const totalWorkedHours = Number(
-      reportSummaries.reduce((acc, s) => acc + s.workedHours, 0).toFixed(2)
+      targetBundle.summaries.reduce((acc, s) => acc + s.workedHours, 0).toFixed(2)
     );
     const totalOvertimeHours = Number(
-      reportSummaries.reduce((acc, s) => acc + s.overtimeHours, 0).toFixed(2)
+      targetBundle.summaries.reduce((acc, s) => acc + s.overtimeHours, 0).toFixed(2)
+    );
+    const kindLabel = formatReportPeriodKindLabel(
+      detectReportPeriodKind(targetStart, targetEnd)
     );
     const title =
       customTitle?.trim() ||
-      `Report ${format.toUpperCase()} (${formatDateIT(reportStart)} - ${formatDateIT(reportEnd)})`;
+      `Report ${kindLabel} ${format.toUpperCase()} (${targetStart === targetEnd ? formatDateIT(targetStart) : `${formatDateIT(targetStart)} - ${formatDateIT(targetEnd)}`})`;
 
     const summarySnapshot = {
       companyName: companyTenant?.companyName || company.companyName,
-      periodStart: reportStart,
-      periodEnd: reportEnd,
+      periodKind: kindLabel,
+      periodStart: targetStart,
+      periodEnd: targetEnd,
       generatedAt: new Date().toISOString(),
       totals: {
-        employees: reportSummaries.length,
-        sessions: reportSessions.length,
-        cleanPayrollRows: cleanReportPayrollRows.length,
+        employees: targetBundle.summaries.length,
+        sessions: targetBundle.sessions.length,
+        cleanPayrollRows: targetBundle.cleanPayrollRows.length,
         totalWorkedHours,
         totalOvertimeHours,
       },
-      employees: reportSummaries.map((s) => ({
+      employees: targetBundle.summaries.map((s) => ({
         employeeId: s.employee.id,
         name: `${s.employee.firstName} ${s.employee.lastName}`.trim(),
         badgeCode: s.employee.badgeCode,
@@ -2020,13 +2118,13 @@ export function SuperadminBackend({
     const reportRecordPayload = {
       companyId: activeCompanyId,
       title: title.slice(0, 120),
-      startDate: reportStart,
-      endDate: reportEnd,
+      startDate: targetStart,
+      endDate: targetEnd,
       format,
       createdBy: currentUserEmail,
-      employeeCount: reportSummaries.length,
-      sessionCount: reportSessions.length,
-      cleanPayrollCount: cleanReportPayrollRows.length,
+      employeeCount: targetBundle.summaries.length,
+      sessionCount: targetBundle.sessions.length,
+      cleanPayrollCount: targetBundle.cleanPayrollRows.length,
       totalWorkedHours,
       totalOvertimeHours,
       summaryJson,
@@ -2063,10 +2161,118 @@ export function SuperadminBackend({
           text: `Report "${title}" salvato in archivio database.`,
         });
       }
+      return true;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'savedReports');
+      return false;
     } finally {
       setSavingReport(false);
+    }
+  };
+
+  const openSnapshotCreatorModal = () => {
+    setSnapshotStart(reportStart);
+    setSnapshotEnd(reportEnd);
+    setSnapshotTitle(buildAutoSnapshotTitle(reportStart, reportEnd));
+    setSnapshotModalError('');
+    setSnapshotModalOpen(true);
+  };
+
+  const applySnapshotDatePreset = (start: string, end: string) => {
+    setSnapshotStart(start);
+    setSnapshotEnd(end);
+    setSnapshotTitle(buildAutoSnapshotTitle(start, end));
+    setSnapshotModalError('');
+  };
+
+  const handleConfirmSnapshotAction = async (
+    downloadFormat: 'none' | 'xlsx' | 'pdf' | 'csv'
+  ) => {
+    if (!snapshotStart || !snapshotEnd || snapshotEnd < snapshotStart) {
+      setSnapshotModalError(
+        'La data di fine deve essere uguale o successiva alla data di inizio.'
+      );
+      return;
+    }
+    setSnapshotModalError('');
+    const chosenBundle = buildReportBundleForRange(snapshotStart, snapshotEnd);
+    const chosenTitle =
+      snapshotTitle.trim() || buildAutoSnapshotTitle(snapshotStart, snapshotEnd);
+    const savedFormat: ReportFormatType =
+      downloadFormat === 'none' ? 'snapshot' : downloadFormat;
+
+    const ok = await handleSaveReportSnapshot(savedFormat, chosenTitle, false, {
+      start: snapshotStart,
+      end: snapshotEnd,
+    });
+    if (!ok) return;
+
+    setReportStart(snapshotStart);
+    setReportEnd(snapshotEnd);
+
+    if (downloadFormat === 'xlsx') {
+      exportReportExcel(
+        chosenBundle.summaries,
+        chosenBundle.sessions,
+        chosenBundle.leaves,
+        chosenBundle.payrollRows,
+        snapshotStart,
+        snapshotEnd
+      );
+    } else if (downloadFormat === 'pdf') {
+      exportReportPDF(
+        company,
+        chosenBundle.summaries,
+        chosenBundle.sessions,
+        chosenBundle.leaves,
+        snapshotStart,
+        snapshotEnd
+      );
+    } else if (downloadFormat === 'csv') {
+      exportReportCSV(
+        chosenBundle.summaries,
+        chosenBundle.sessions,
+        chosenBundle.payrollRows,
+        snapshotStart,
+        snapshotEnd,
+        chosenBundle.leaves
+      );
+    }
+    setSnapshotModalOpen(false);
+  };
+
+  const handleDownloadArchivedReport = (
+    rep: SavedReport,
+    format: 'xlsx' | 'pdf' | 'csv'
+  ) => {
+    const bundle = buildReportBundleForRange(rep.startDate, rep.endDate);
+    if (format === 'xlsx') {
+      exportReportExcel(
+        bundle.summaries,
+        bundle.sessions,
+        bundle.leaves,
+        bundle.payrollRows,
+        rep.startDate,
+        rep.endDate
+      );
+    } else if (format === 'pdf') {
+      exportReportPDF(
+        company,
+        bundle.summaries,
+        bundle.sessions,
+        bundle.leaves,
+        rep.startDate,
+        rep.endDate
+      );
+    } else {
+      exportReportCSV(
+        bundle.summaries,
+        bundle.sessions,
+        bundle.payrollRows,
+        rep.startDate,
+        rep.endDate,
+        bundle.leaves
+      );
     }
   };
 
@@ -4273,13 +4479,45 @@ export function SuperadminBackend({
                   <button
                     type="button"
                     onClick={() => {
+                      setReportStart(todayIso);
+                      setReportEnd(todayIso);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      reportStart === todayIso && reportEnd === todayIso
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                    }`}
+                  >
+                    Giornaliero (Oggi)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportStart(weekBounds.start);
+                      setReportEnd(weekBounds.end);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      reportStart === weekBounds.start && reportEnd === weekBounds.end
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                    }`}
+                  >
+                    Settimanale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       const cur = getMonthBounds();
                       setReportStart(cur.start);
                       setReportEnd(cur.end);
                     }}
-                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-200 dark:hover:bg-[#332D27]"
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      reportStart === monthBounds.start && reportEnd === monthBounds.end
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                    }`}
                   >
-                    Mese corrente
+                    Mensile (Corrente)
                   </button>
                   <button
                     type="button"
@@ -4437,7 +4675,7 @@ export function SuperadminBackend({
                   <button
                     type="button"
                     disabled={savingReport}
-                    onClick={() => void handleSaveReportSnapshot('snapshot')}
+                    onClick={openSnapshotCreatorModal}
                     className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#E6A100]/20 dark:bg-[#E6A100]/15 border border-[#E6A100]/40 rounded-lg hover:bg-[#E6A100]/30 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     <Save className="w-4 h-4 text-[#B57D00] dark:text-[#E6A100]" />
@@ -4548,13 +4786,20 @@ export function SuperadminBackend({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {activeReports.map((rep) => (
+                      {activeReports.map((rep) => {
+                        const periodKind = detectReportPeriodKind(rep.startDate, rep.endDate);
+                        return (
                         <tr key={rep.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
                           <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                            {rep.title}
+                            <div>{rep.title}</div>
+                            <div className="text-[11px] font-normal text-slate-500 dark:text-[#B8B0A6]">
+                              {formatReportPeriodKindLabel(periodKind)}
+                            </div>
                           </td>
                           <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6] whitespace-nowrap">
-                            {formatDateIT(rep.startDate)} → {formatDateIT(rep.endDate)}
+                            {rep.startDate === rep.endDate
+                              ? formatDateIT(rep.startDate)
+                              : `${formatDateIT(rep.startDate)} → ${formatDateIT(rep.endDate)}`}
                           </td>
                           <td className="py-2.5 px-4">
                             <span className="inline-block px-2 py-0.5 rounded-md font-mono font-semibold uppercase bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#E6A100]">
@@ -4571,12 +4816,38 @@ export function SuperadminBackend({
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleDownloadReportJson(rep)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-md"
-                                title="Scarica snapshot dati JSON"
+                                onClick={() => handleDownloadArchivedReport(rep, 'xlsx')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
+                                title="Scarica report Excel (.xlsx) per questo periodo"
+                              >
+                                <FileSpreadsheet className="w-3 h-3" />
+                                Excel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadArchivedReport(rep, 'pdf')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-800 dark:bg-[#D63F34] hover:opacity-90 rounded-md"
+                                title="Scarica report PDF per questo periodo"
+                              >
+                                <FileText className="w-3 h-3" />
+                                PDF
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadArchivedReport(rep, 'csv')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] hover:bg-slate-100 dark:hover:bg-[#332D27] rounded-md"
+                                title="Scarica CSV per questo periodo"
                               >
                                 <Download className="w-3 h-3" />
-                                Dati
+                                CSV
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadReportJson(rep)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-[#B8B0A6] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-md"
+                                title="Scarica snapshot dati JSON"
+                              >
+                                JSON
                               </button>
                               <button
                                 type="button"
@@ -4590,7 +4861,8 @@ export function SuperadminBackend({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -7828,6 +8100,234 @@ export function SuperadminBackend({
                 className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-lg transition-colors"
               >
                 Chiudi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SNAPSHOT CREATOR & DOWNLOAD MODAL */}
+      {snapshotModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-2xl w-full max-h-[92vh] overflow-hidden flex flex-col shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#E6A100]/20 text-[#B57D00] dark:text-[#E6A100] flex items-center justify-center shrink-0">
+                  <CalendarClock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                    Crea Snapshot &amp; Scarica Report
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6]">
+                    Scegli un preset o seleziona le date dal calendario, salva lo snapshot e scarica subito il report.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSnapshotModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-[#F5F3EE]"
+                aria-label="Chiudi finestra snapshot"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              <div>
+                <div className="text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-2">
+                  Tipo di Report / Periodo Rapido
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applySnapshotDatePreset(todayIso, todayIso)}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      snapshotStart === todayIso && snapshotEnd === todayIso
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-50 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-100'
+                    }`}
+                  >
+                    Giornaliero
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applySnapshotDatePreset(weekBounds.start, weekBounds.end)
+                    }
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      snapshotStart === weekBounds.start &&
+                      snapshotEnd === weekBounds.end
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-50 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-100'
+                    }`}
+                  >
+                    Settimanale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applySnapshotDatePreset(monthBounds.start, monthBounds.end)
+                    }
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      snapshotStart === monthBounds.start &&
+                      snapshotEnd === monthBounds.end
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-50 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-100'
+                    }`}
+                  >
+                    Mensile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prev = getPreviousMonthBounds();
+                      applySnapshotDatePreset(prev.start, prev.end);
+                    }}
+                    className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 transition-colors"
+                  >
+                    Mese scorso
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                    Periodo Dal (Data Inizio)
+                  </label>
+                  <input
+                    type="date"
+                    value={snapshotStart}
+                    onClick={openNativeDatePicker}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSnapshotStart(val);
+                      setSnapshotTitle(buildAutoSnapshotTitle(val, snapshotEnd));
+                      setSnapshotModalError('');
+                    }}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                    Periodo Al (Data Fine)
+                  </label>
+                  <input
+                    type="date"
+                    value={snapshotEnd}
+                    onClick={openNativeDatePicker}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSnapshotEnd(val);
+                      setSnapshotTitle(buildAutoSnapshotTitle(snapshotStart, val));
+                      setSnapshotModalError('');
+                    }}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                  Titolo Snapshot (Archivio)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={snapshotTitle}
+                  onChange={(e) => setSnapshotTitle(e.target.value)}
+                  placeholder="Es. Snapshot Settimanale Reparto Sala"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                />
+              </div>
+
+              {snapshotModalError && (
+                <div className="text-xs text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl p-3 font-medium">
+                  {snapshotModalError}
+                </div>
+              )}
+
+              {snapshotBundle && (
+                <div className="bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl p-3.5 text-xs space-y-1">
+                  <div className="font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                    Anteprima {formatReportPeriodKindLabel(detectReportPeriodKind(snapshotBundle.startDate, snapshotBundle.endDate))}:{' '}
+                    {snapshotBundle.startDate === snapshotBundle.endDate
+                      ? formatDateIT(snapshotBundle.startDate)
+                      : `${formatDateIT(snapshotBundle.startDate)} → ${formatDateIT(snapshotBundle.endDate)}`}
+                  </div>
+                  <div className="text-slate-600 dark:text-[#B8B0A6] tabular-nums">
+                    <strong>{snapshotBundle.summaries.length}</strong> dipendenti ·{' '}
+                    <strong>{snapshotBundle.sessions.length}</strong> sessioni ·{' '}
+                    <strong>
+                      {snapshotBundle.summaries
+                        .reduce((acc, s) => acc + s.workedHours, 0)
+                        .toFixed(1)}
+                      h
+                    </strong>{' '}
+                    lavorate ·{' '}
+                    <strong>{snapshotBundle.cleanPayrollRows.length}</strong> giornate pulite
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 space-y-2">
+                <div className="text-xs font-semibold text-slate-700 dark:text-[#B8B0A6]">
+                  Salva Snapshot e Scarica Report
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={savingReport}
+                    onClick={() => void handleConfirmSnapshotAction('xlsx')}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 transition-colors"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    {savingReport ? 'Salvataggio...' : 'Salva e Scarica Excel (.xlsx)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingReport}
+                    onClick={() => void handleConfirmSnapshotAction('pdf')}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 dark:bg-[#D63F34] hover:opacity-90 rounded-lg disabled:opacity-50 transition-colors"
+                  >
+                    <FileText className="w-4 h-4" />
+                    {savingReport ? 'Salvataggio...' : 'Salva e Scarica PDF'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingReport}
+                    onClick={() => void handleConfirmSnapshotAction('csv')}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#332D27] rounded-lg disabled:opacity-50 transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    {savingReport ? 'Salvataggio...' : 'Salva e Scarica CSV'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingReport}
+                    onClick={() => void handleConfirmSnapshotAction('none')}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#E6A100]/20 dark:bg-[#E6A100]/15 border border-[#E6A100]/40 hover:bg-[#E6A100]/30 rounded-lg disabled:opacity-50 transition-colors"
+                  >
+                    <Save className="w-4 h-4 text-[#B57D00] dark:text-[#E6A100]" />
+                    {savingReport ? 'Salvataggio...' : 'Salva solo Snapshot'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-[#332D27] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSnapshotModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-lg transition-colors"
+              >
+                Annulla
               </button>
             </div>
           </div>
