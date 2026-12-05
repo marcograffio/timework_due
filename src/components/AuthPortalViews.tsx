@@ -125,6 +125,12 @@ interface AdminLoginViewProps {
   emailMode: 'signin' | 'signup';
   loginEmail: string;
   loginPassword: string;
+  showPassword: boolean;
+  onToggleShowPassword: () => void;
+  confirmPassword: string;
+  onSetConfirmPassword: (value: string) => void;
+  showConfirmPassword: boolean;
+  onToggleShowConfirmPassword: () => void;
   onSetEmailMode: (mode: 'signin' | 'signup') => void;
   onSetLoginEmail: (value: string) => void;
   onSetLoginPassword: (value: string) => void;
@@ -148,6 +154,12 @@ export function AdminLoginView({
   emailMode,
   loginEmail,
   loginPassword,
+  showPassword,
+  onToggleShowPassword,
+  confirmPassword,
+  onSetConfirmPassword,
+  showConfirmPassword,
+  onToggleShowConfirmPassword,
   onSetEmailMode,
   onSetLoginEmail,
   onSetLoginPassword,
@@ -301,26 +313,88 @@ export function AdminLoginView({
                   </button>
                 )}
               </div>
-              <input
-                id="admin-password"
-                type="password"
-                autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
-                required
-                value={loginPassword}
-                onChange={(e) => onSetLoginPassword(e.target.value)}
-                placeholder={
-                  emailMode === 'signup'
-                    ? 'Scegli una password sicura'
-                    : 'Inserisci la tua password'
-                }
-                className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-              />
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
+                  required
+                  value={loginPassword}
+                  onChange={(e) => onSetLoginPassword(e.target.value)}
+                  placeholder={
+                    emailMode === 'signup'
+                      ? 'Min. 8 caratteri, 1 Maiuscola, 1 Numero, 1 Speciale'
+                      : 'Inserisci la tua password'
+                  }
+                  className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                />
+                <button
+                  type="button"
+                  onClick={onToggleShowPassword}
+                  aria-label={showPassword ? 'Nascondi password' : 'Mostra password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               {emailMode === 'signup' && (
                 <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
                   Min. 8 caratteri, 1 maiuscola, 1 numero, 1 carattere speciale (es. !)
                 </p>
               )}
             </div>
+
+            {emailMode === 'signup' && (
+              <div>
+                <label
+                  htmlFor="admin-confirm-password"
+                  className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                >
+                  Conferma Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => onSetConfirmPassword(e.target.value)}
+                    placeholder="Digita di nuovo la password"
+                    className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                  />
+                  <button
+                    type="button"
+                    onClick={onToggleShowConfirmPassword}
+                    aria-label={showConfirmPassword ? 'Nascondi password' : 'Mostra password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {confirmPassword.length > 0 && (
+                  <div
+                    className={`flex items-center gap-1.5 mt-1 text-[11px] font-semibold ${
+                      loginPassword === confirmPassword
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {loginPassword === confirmPassword ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>Le password coincidono</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Le password non coincidono</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"
@@ -396,6 +470,10 @@ interface EmployeeLandingLoginViewProps {
   onSetLoginPassword: (value: string) => void;
   showPassword: boolean;
   onToggleShowPassword: () => void;
+  confirmPassword: string;
+  onSetConfirmPassword: (value: string) => void;
+  showConfirmPassword: boolean;
+  onToggleShowConfirmPassword: () => void;
   passwordRules: PasswordRuleStatus;
   consentPrivacy: boolean;
   onSetConsentPrivacy: (value: boolean) => void;
@@ -433,6 +511,10 @@ export function EmployeeLandingLoginView({
   onSetLoginPassword,
   showPassword,
   onToggleShowPassword,
+  confirmPassword,
+  onSetConfirmPassword,
+  showConfirmPassword,
+  onToggleShowConfirmPassword,
   passwordRules,
   consentPrivacy,
   onSetConsentPrivacy,
@@ -766,6 +848,62 @@ export function EmployeeLandingLoginView({
                           <span>1 Carattere Speciale</span>
                         </div>
                       </div>
+
+                      <div>
+                        <label
+                          htmlFor="signup-confirm-password"
+                          className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                        >
+                          Conferma Password
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="signup-confirm-password"
+                            type={showConfirmPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            required
+                            value={confirmPassword}
+                            onChange={(e) => onSetConfirmPassword(e.target.value)}
+                            placeholder="Digita di nuovo la password"
+                            className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                          />
+                          <button
+                            type="button"
+                            onClick={onToggleShowConfirmPassword}
+                            aria-label={
+                              showConfirmPassword ? 'Nascondi password' : 'Mostra password'
+                            }
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                          >
+                            {showConfirmPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        {confirmPassword.length > 0 && (
+                          <div
+                            className={`flex items-center gap-1.5 mt-1.5 text-[11px] font-semibold ${
+                              loginPassword === confirmPassword
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {loginPassword === confirmPassword ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span>Le password coincidono</span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              <span>Le password non coincidono</span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
                       <div className="space-y-2 pt-1 text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
                         <label className="flex items-start gap-2 cursor-pointer">

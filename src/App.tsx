@@ -26,6 +26,7 @@ import {
 } from 'firebase/firestore';
 import {
   Building2,
+  Fingerprint,
   Lock,
   LogOut,
   Shield,
@@ -100,6 +101,7 @@ import {
   writeCachedCompanyBackups,
 } from './utils/backupStorage';
 import {
+  enrollBiometricLock,
   getBiometricEnrollment,
   verifyBiometricUnlock,
   type BiometricEnrollment,
@@ -475,6 +477,8 @@ function AppContent() {
   const [loginEmail, setLoginEmail] = useState(() => initialAuthReturn.initialEmail);
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [consentPrivacy, setConsentPrivacy] = useState(false);
   const [consentGps, setConsentGps] = useState(false);
   const [pendingConsentAt, setPendingConsentAt] = useState<string | null>(null);
@@ -1959,6 +1963,18 @@ function AppContent() {
 
     const isEmployeeSignup = portalRoute === 'employee' && emailMode === 'signup';
     const isAdminSignup = (portalRoute === 'superadmin' || portalRoute === 'company_admin') && emailMode === 'signup';
+
+    if (emailMode === 'signup') {
+      if (!confirmPassword) {
+        setAuthError('Conferma la password digitandola una seconda volta.');
+        return;
+      }
+      if (loginPassword !== confirmPassword) {
+        setAuthError('Le password non coincidono. Verifica e riprova.');
+        return;
+      }
+    }
+
     const cleanFirst = regFirstName.trim().slice(0, 60);
     const cleanLast = regLastName.trim().slice(0, 60);
     const cleanDept = regDepartment.trim().slice(0, 60) || 'Operativo';
@@ -2230,6 +2246,28 @@ function AppContent() {
     }
   };
 
+  const handleEnrollBiometricsForCurrentUser = async () => {
+    if (!user || !user.email) return;
+    setBiometricBusy(true);
+    setBiometricError('');
+    try {
+      const enrollment = await enrollBiometricLock({
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName || user.email.split('@')[0],
+      });
+      setBioEnrollment(enrollment);
+    } catch (err) {
+      setBiometricError(
+        err instanceof Error
+          ? err.message
+          : 'Impossibile registrare Face ID / Impronta su questo dispositivo.'
+      );
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
   const handleSelfRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !user.email) return;
@@ -2491,7 +2529,17 @@ function AppContent() {
           emailMode={emailMode}
           loginEmail={loginEmail}
           loginPassword={loginPassword}
-          onSetEmailMode={setEmailMode}
+          showPassword={showPassword}
+          onToggleShowPassword={() => setShowPassword((prev) => !prev)}
+          confirmPassword={confirmPassword}
+          onSetConfirmPassword={setConfirmPassword}
+          showConfirmPassword={showConfirmPassword}
+          onToggleShowConfirmPassword={() => setShowConfirmPassword((prev) => !prev)}
+          onSetEmailMode={(mode) => {
+            setEmailMode(mode);
+            setConfirmPassword('');
+            setAuthError('');
+          }}
           onSetLoginEmail={setLoginEmail}
           onSetLoginPassword={setLoginPassword}
           onClearFeedback={() => {
@@ -2519,7 +2567,11 @@ function AppContent() {
         authTab={authTab}
         onSetAuthTab={setAuthTab}
         emailMode={emailMode}
-        onSetEmailMode={setEmailMode}
+        onSetEmailMode={(mode) => {
+          setEmailMode(mode);
+          setConfirmPassword('');
+          setAuthError('');
+        }}
         authError={authError}
         authErrorCode={authErrorCode}
         authNotice={authNotice}
@@ -2534,6 +2586,10 @@ function AppContent() {
         onSetLoginPassword={setLoginPassword}
         showPassword={showPassword}
         onToggleShowPassword={() => setShowPassword((prev) => !prev)}
+        confirmPassword={confirmPassword}
+        onSetConfirmPassword={setConfirmPassword}
+        showConfirmPassword={showConfirmPassword}
+        onToggleShowConfirmPassword={() => setShowConfirmPassword((prev) => !prev)}
         passwordRules={passwordRules}
         consentPrivacy={consentPrivacy}
         onSetConsentPrivacy={setConsentPrivacy}
@@ -2653,6 +2709,24 @@ function AppContent() {
           </button>
         </div>
       )}
+      {biometricError && (
+        <div
+          role="alert"
+          className="bg-[#D63F34] text-white px-3 sm:px-6 py-2 flex items-center justify-between gap-2 text-xs font-medium shadow-sm"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Fingerprint className="w-4 h-4 shrink-0" />
+            <span className="truncate">{biometricError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBiometricError('')}
+            className="text-[11px] underline shrink-0 cursor-pointer select-none touch-manipulation"
+          >
+            Chiudi
+          </button>
+        </div>
+      )}
       <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
@@ -2717,7 +2791,7 @@ function AppContent() {
           <PWAInstallButton />
           <RefreshButton />
           <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
-          {bioEnrollment && bioEnrollment.uid === user.uid && (
+          {bioEnrollment && bioEnrollment.uid === user.uid ? (
             <button
               type="button"
               onClick={() => {
@@ -2730,6 +2804,20 @@ function AppContent() {
             >
               <Lock className="w-3.5 h-3.5 pointer-events-none" />
               <span className="hidden sm:inline pointer-events-none">Blocca</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={biometricBusy}
+              onClick={() => void handleEnrollBiometricsForCurrentUser()}
+              title="Attiva Face ID / Impronta Digitale su questo dispositivo"
+              aria-label="Attiva Face ID o Impronta Digitale"
+              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#E4E2DD] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
+            >
+              <Fingerprint className="w-3.5 h-3.5 text-[#E6A100] shrink-0 pointer-events-none" />
+              <span className="hidden md:inline pointer-events-none">
+                {biometricBusy ? 'Attivazione...' : 'Attiva Face ID'}
+              </span>
             </button>
           )}
           <button

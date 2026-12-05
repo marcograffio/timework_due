@@ -232,6 +232,10 @@ export function EmployeePortal({
     return Boolean(existing && existing.uid === employee.uid);
   });
   const [bioBusy, setBioBusy] = useState(false);
+  const [bioPromptDismissed, setBioPromptDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return sessionStorage.getItem('presenzeqr_bio_prompt_dismissed') === '1';
+  });
   const [bioMessage, setBioMessage] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -1070,6 +1074,10 @@ export function EmployeePortal({
         kind: 'success',
         text: 'Face ID / Impronta attivati su questo dispositivo. Alla prossima apertura potrai sbloccare l’app con la biometria.',
       });
+      setFeedback({
+        kind: 'success',
+        text: 'Face ID / Impronta attivati! Dai prossimi accessi potrai sbloccare l’app con un tocco.',
+      });
     } catch (err) {
       setBioMessage({
         kind: 'error',
@@ -1290,6 +1298,47 @@ export function EmployeePortal({
         {/* TAB 1: OGGI (HOME) */}
         {activeTab === 'home' && (
           <div className="space-y-4 sm:space-y-6 min-w-0">
+            {/* Quick Face ID / Touch ID activation banner on mobile */}
+            {!bioEnrolledForMe && bioSupported && !bioBlockedInIframe && !bioPromptDismissed && (
+              <div className="bg-gradient-to-r from-[#E6A100]/20 via-white dark:via-[#1D1A17] to-white dark:to-[#1D1A17] border border-[#E6A100]/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
+                    <Fingerprint className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                      Attiva Face ID / Impronta Digitale
+                    </div>
+                    <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5 leading-relaxed">
+                      Accedi e sblocca l’app all’istante con un tocco senza dover digitare la password ogni volta.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={bioBusy}
+                    onClick={() => void handleEnableBiometrics()}
+                    className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 rounded-xl transition-all shadow-xs"
+                  >
+                    {bioBusy ? 'Attivazione...' : '⚡ Attiva Ora'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBioPromptDismissed(true);
+                      if (typeof window !== 'undefined') {
+                        sessionStorage.setItem('presenzeqr_bio_prompt_dismissed', '1');
+                      }
+                    }}
+                    className="min-h-[40px] px-2.5 py-2 text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                  >
+                    Più tardi
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Hero Clock & Action Card */}
             <section className="relative overflow-hidden bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-4 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
               {/* Subtle geometric accent block */}
