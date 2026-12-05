@@ -42,6 +42,7 @@ import {
   QrCode,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -104,7 +105,15 @@ import { DEFAULT_GEOFENCE_METERS } from './utils/geo';
 import { syncOfflineQueue, syncServerTime } from './utils/offlineQueue';
 import { evaluatePasswordPolicy, PASSWORD_POLICY_ERROR } from './utils/passwordPolicy';
 import { readCachedSavedReports, writeCachedSavedReports } from './utils/reportStorage';
-import { recordAuditLog } from './utils/audit';
+import { maskEmail, recordAuditLog } from './utils/audit';
+import {
+  bindDeviceToEmployee,
+  buildDeviceSwitchBlockedMessage,
+  doesAuthUserMatchBoundDevice,
+  doesEmployeeMatchBoundDevice,
+  getBoundEmployeeDevice,
+  type BoundEmployeeDevice,
+} from './utils/deviceLock';
 import { useTheme } from './utils/theme';
 import { generateTotpSeed } from './utils/totp';
 
@@ -489,8 +498,12 @@ function AppContent() {
   const [biometricLocked, setBiometricLocked] = useState(false);
   const [biometricError, setBiometricError] = useState('');
   const [biometricBusy, setBiometricBusy] = useState(false);
+  const [boundEmployeeDevice, setBoundEmployeeDevice] =
+    useState<BoundEmployeeDevice | null>(() => getBoundEmployeeDevice());
   const justSignedInRef = useRef(false);
   const pendingSignOutRef = useRef<Promise<void> | null>(null);
+  const deviceLockCheckInFlightRef = useRef(false);
+  const lastBlockedSwitchAuditKeyRef = useRef('');
 
   const isBootstrapSuperadmin =
     Boolean(user && isEmailVerified) && isBootstrapSuperadminEmail(user?.email);
@@ -510,45 +523,140 @@ function AppContent() {
     setLegalModalOpen(true);
   };
 
+  const applyAuthenticatedUser = (nextUser: User | null) => {
+    setUser(nextUser);
+    setIsEmailVerified(Boolean(nextUser?.emailVerified));
+    setAuthReady(true);
+    setSessionError(null);
+    const enrollment = getBiometricEnrollment();
+    setBioEnrollment(enrollment);
+    if (!nextUser) {
+      justSignedInRef.current = false;
+      setBiometricLocked(false);
+      setMyEmployee(null);
+      setEmployeeChecked(false);
+      setCompanyAdminResolved(false);
+      setCompanyAdminAllowed(false);
+      setResolvedAdminCompany(null);
+      setSelectedCompany(null);
+      setUserSecurity(null);
+      setTwoFactorVerifiedLocal(false);
+      setEmployees([]);
+      setTerminals([]);
+      setLogs([]);
+      setLeaves([]);
+      setCompanies([]);
+    } else {
+      setTwoFactorVerifiedLocal(getLocalUserTwoFactorStatus(nextUser.uid));
+      if (
+        enrollment &&
+        enrollment.uid === nextUser.uid &&
+        !justSignedInRef.current
+      ) {
+        setBiometricLocked(true);
+      }
+    }
+  };
+
+  const syncDeviceEmployeeBinding = (
+    emp: Employee,
+    authUid: string,
+    authEmail?: string | null
+  ): BoundEmployeeDevice | null => {
+    if (
+      portalRoute !== 'employee' ||
+      isBootstrapSuperadminEmail(authEmail || emp.email) ||
+      emp.role === 'superadmin'
+    ) {
+      return null;
+    }
+    const updated = bindDeviceToEmployee(emp, authUid, authEmail);
+    if (updated) {
+      setBoundEmployeeDevice(updated);
+    }
+    return updated;
+  };
+
+  const blockMismatchedEmployeeDeviceLogin = async (params: {
+    boundDevice: BoundEmployeeDevice;
+    attemptedUser: User;
+    attemptedCompanyId?: string;
+    methodLabel: string;
+  }) => {
+    const { boundDevice, attemptedUser, attemptedCompanyId, methodLabel } = params;
+    const dedupKey = `${attemptedUser.uid}:${boundDevice.uid || boundDevice.email}`;
+
+    let resolvedCompanyId = boundDevice.companyId || attemptedCompanyId;
+    if (!resolvedCompanyId) {
+      try {
+        const empSnap = await withTimeout(
+          getDocs(query(collection(db, 'employees'), where('uid', '==', attemptedUser.uid))),
+          1500
+        );
+        if (!empSnap.timedOut && !empSnap.value.empty) {
+          const empData = empSnap.value.docs[0].data() as Partial<Employee>;
+          if (empData.companyId) resolvedCompanyId = empData.companyId;
+        }
+      } catch {
+        // ignore optional company lookup failure
+      }
+    }
+
+    if (lastBlockedSwitchAuditKeyRef.current !== dedupKey) {
+      lastBlockedSwitchAuditKeyRef.current = dedupKey;
+      await recordAuditLog({
+        action: 'EMPLOYEE_DEVICE_SWITCH_BLOCKED',
+        severity: 'BLOCKED',
+        resource: 'auth/employee-device-lock',
+        details: `Tentativo bloccato (${methodLabel}) su dispositivo già associato a ${boundDevice.employeeName} (${boundDevice.badgeCode || boundDevice.employeeId}) usando l'account ${attemptedUser.email || attemptedUser.uid}.`,
+        actorRole: 'USER',
+        companyId: resolvedCompanyId,
+      });
+    }
+
+    justSignedInRef.current = false;
+    setBiometricLocked(false);
+    setUser(null);
+    setIsEmailVerified(false);
+    setMyEmployee(null);
+    setEmployeeChecked(false);
+    setCompanyAdminResolved(false);
+    setCompanyAdminAllowed(false);
+    setResolvedAdminCompany(null);
+    setSelectedCompany(null);
+    setUserSecurity(null);
+    setTwoFactorVerifiedLocal(false);
+    setEmployees([]);
+    setTerminals([]);
+    setLogs([]);
+    setLeaves([]);
+    setCompanies([]);
+
+    const task = (async () => {
+      try {
+        await withTimeout(signOut(auth), 4000);
+      } catch {
+        // Session state already cleared locally
+      } finally {
+        pendingSignOutRef.current = null;
+      }
+    })();
+    pendingSignOutRef.current = task;
+    await task;
+
+    deviceLockCheckInFlightRef.current = false;
+    setAuthErrorCode('auth/employee-device-locked');
+    setAuthError(buildDeviceSwitchBlockedMessage(boundDevice));
+  };
+
   useEffect(() => {
     const unsub = onAuthStateChanged(
       auth,
       (nextUser) => {
-        if (pendingSignOutRef.current && nextUser) {
+        if ((pendingSignOutRef.current || deviceLockCheckInFlightRef.current) && nextUser) {
           return;
         }
-        setUser(nextUser);
-        setIsEmailVerified(Boolean(nextUser?.emailVerified));
-        setAuthReady(true);
-        setSessionError(null);
-        const enrollment = getBiometricEnrollment();
-        setBioEnrollment(enrollment);
-        if (!nextUser) {
-          justSignedInRef.current = false;
-          setBiometricLocked(false);
-          setMyEmployee(null);
-          setEmployeeChecked(false);
-          setCompanyAdminResolved(false);
-          setCompanyAdminAllowed(false);
-          setResolvedAdminCompany(null);
-          setSelectedCompany(null);
-          setUserSecurity(null);
-          setTwoFactorVerifiedLocal(false);
-          setEmployees([]);
-          setTerminals([]);
-          setLogs([]);
-          setLeaves([]);
-          setCompanies([]);
-        } else {
-          setTwoFactorVerifiedLocal(getLocalUserTwoFactorStatus(nextUser.uid));
-          if (
-            enrollment &&
-            enrollment.uid === nextUser.uid &&
-            !justSignedInRef.current
-          ) {
-            setBiometricLocked(true);
-          }
-        }
+        applyAuthenticatedUser(nextUser);
       },
       (err) => {
         setAuthError(
@@ -561,6 +669,27 @@ function AppContent() {
     );
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user ||
+      portalRoute !== 'employee' ||
+      deviceLockCheckInFlightRef.current ||
+      pendingSignOutRef.current ||
+      isBootstrapSuperadminEmail(user.email)
+    ) {
+      return;
+    }
+    const existingBound = getBoundEmployeeDevice();
+    if (existingBound && !doesAuthUserMatchBoundDevice(existingBound, user)) {
+      void blockMismatchedEmployeeDeviceLogin({
+        boundDevice: existingBound,
+        attemptedUser: user,
+        methodLabel: 'Sessione attiva',
+      });
+    }
+  }, [authReady, user, portalRoute]);
 
   // Non-blocking userSecurity profile sync (never delays portal entry)
   useEffect(() => {
@@ -619,10 +748,42 @@ function AppContent() {
     let cancelled = false;
 
     const emailLower = (user.email || '').toLowerCase();
+    const existingBound =
+      portalRoute === 'employee' && !isBootstrapSuperadmin
+        ? getBoundEmployeeDevice()
+        : null;
+    if (existingBound && !doesAuthUserMatchBoundDevice(existingBound, user)) {
+      void blockMismatchedEmployeeDeviceLogin({
+        boundDevice: existingBound,
+        attemptedUser: user,
+        methodLabel: 'Sessione attiva',
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const cached = readCachedSessionProfile(user.uid);
 
     if (cached) {
       if (cached.employee) {
+        if (
+          existingBound &&
+          portalRoute === 'employee' &&
+          !isBootstrapSuperadmin &&
+          cached.employee.role !== 'superadmin' &&
+          !doesEmployeeMatchBoundDevice(existingBound, cached.employee, user.uid)
+        ) {
+          void blockMismatchedEmployeeDeviceLogin({
+            boundDevice: existingBound,
+            attemptedUser: user,
+            attemptedCompanyId: cached.employee.companyId,
+            methodLabel: 'Profilo locale',
+          });
+          return () => {
+            cancelled = true;
+          };
+        }
         setMyEmployee(cached.employee);
         setEmployeeChecked(true);
       }
@@ -905,6 +1066,23 @@ function AppContent() {
             }).catch(() => {});
           }
           const resolvedEmp: Employee = { id: d.id, ...empData };
+          if (
+            portalRoute === 'employee' &&
+            !isBootstrapSuperadmin &&
+            resolvedEmp.role !== 'superadmin'
+          ) {
+            const bound = getBoundEmployeeDevice();
+            if (bound && !doesEmployeeMatchBoundDevice(bound, resolvedEmp, user.uid)) {
+              await blockMismatchedEmployeeDeviceLogin({
+                boundDevice: bound,
+                attemptedUser: user,
+                attemptedCompanyId: resolvedEmp.companyId,
+                methodLabel: 'Verifica profilo',
+              });
+              return;
+            }
+            syncDeviceEmployeeBinding(resolvedEmp, user.uid, user.email);
+          }
           writeCachedSessionProfile(user.uid, { employee: resolvedEmp });
           if (!cancelled) {
             setMyEmployee(resolvedEmp);
@@ -918,6 +1096,24 @@ function AppContent() {
           if (!byEmailRes.timedOut && !byEmailRes.value.empty) {
             const d = byEmailRes.value.docs[0];
             const data = d.data() as Omit<Employee, 'id'>;
+            const resolvedEmp: Employee = { id: d.id, ...data, uid: user.uid };
+            if (
+              portalRoute === 'employee' &&
+              !isBootstrapSuperadmin &&
+              resolvedEmp.role !== 'superadmin'
+            ) {
+              const bound = getBoundEmployeeDevice();
+              if (bound && !doesEmployeeMatchBoundDevice(bound, resolvedEmp, user.uid)) {
+                await blockMismatchedEmployeeDeviceLogin({
+                  boundDevice: bound,
+                  attemptedUser: user,
+                  attemptedCompanyId: resolvedEmp.companyId,
+                  methodLabel: 'Verifica profilo',
+                });
+                return;
+              }
+              syncDeviceEmployeeBinding(resolvedEmp, user.uid, user.email);
+            }
             const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
             if (!data.uid) {
               updates.uid = user.uid;
@@ -925,11 +1121,11 @@ function AppContent() {
             if (data.status === 'pending') {
               updates.status = 'active';
               data.status = 'active';
+              resolvedEmp.status = 'active';
             }
             if (!data.uid || updates.status) {
               void updateDoc(doc(db, 'employees', d.id), updates).catch(() => {});
             }
-            const resolvedEmp: Employee = { id: d.id, ...data, uid: user.uid };
             writeCachedSessionProfile(user.uid, { employee: resolvedEmp });
             if (!cancelled) {
               setMyEmployee(resolvedEmp);
@@ -988,6 +1184,7 @@ function AppContent() {
             clearPendingSignupProfile(user.uid);
             if (!docRefRes.timedOut) {
               const resolvedEmp: Employee = { id: docRefRes.value.id, ...createdEmpPayload };
+              syncDeviceEmployeeBinding(resolvedEmp, user.uid, user.email);
               writeCachedSessionProfile(user.uid, { employee: resolvedEmp });
               if (!cancelled) {
                 setMyEmployee(resolvedEmp);
@@ -1254,6 +1451,23 @@ function AppContent() {
         setEmployees(list);
         const mine = list.find((e) => e.uid === user.uid) ?? null;
         if (mine) {
+          if (
+            portalRoute === 'employee' &&
+            !isBootstrapSuperadmin &&
+            mine.role !== 'superadmin'
+          ) {
+            const bound = getBoundEmployeeDevice();
+            if (bound && !doesEmployeeMatchBoundDevice(bound, mine, user.uid)) {
+              void blockMismatchedEmployeeDeviceLogin({
+                boundDevice: bound,
+                attemptedUser: user,
+                attemptedCompanyId: mine.companyId,
+                methodLabel: 'Aggiornamento profilo',
+              });
+              return;
+            }
+            syncDeviceEmployeeBinding(mine, user.uid, user.email);
+          }
           setMyEmployee(mine);
           writeCachedSessionProfile(user.uid, { employee: mine });
         }
@@ -1677,23 +1891,46 @@ function AppContent() {
     setAuthErrorCode('');
     setAuthNotice('');
     setAuthBusy(true);
+    lastBlockedSwitchAuditKeyRef.current = '';
     justSignedInRef.current = true;
+    deviceLockCheckInFlightRef.current = portalRoute === 'employee';
     try {
       if (pendingSignOutRef.current) {
         await pendingSignOutRef.current;
       }
       const res = await signInWithPopup(auth, googleProvider);
-      setBiometricLocked(false);
       if (res.user && isBootstrapSuperadminEmail(res.user.email)) {
+        deviceLockCheckInFlightRef.current = false;
+        applyAuthenticatedUser(res.user);
+        setBiometricLocked(false);
         setPortalRoute('superadmin');
         window.history.replaceState(null, '', '/superadmin');
+        return;
       }
+      if (portalRoute === 'employee' && res.user) {
+        const bound = getBoundEmployeeDevice();
+        if (bound && !doesAuthUserMatchBoundDevice(bound, res.user)) {
+          await blockMismatchedEmployeeDeviceLogin({
+            boundDevice: bound,
+            attemptedUser: res.user,
+            methodLabel: 'Google Sign-In',
+          });
+          return;
+        }
+      }
+      deviceLockCheckInFlightRef.current = false;
+      if (res.user) {
+        applyAuthenticatedUser(res.user);
+      }
+      setBiometricLocked(false);
     } catch (err) {
       justSignedInRef.current = false;
+      deviceLockCheckInFlightRef.current = false;
       const mapped = mapFirebaseAuthError(err);
       setAuthErrorCode(mapped.code);
       setAuthError(mapped.message);
     } finally {
+      deviceLockCheckInFlightRef.current = false;
       setAuthBusy(false);
     }
   };
@@ -1735,6 +1972,24 @@ function AppContent() {
         );
         return;
       }
+      const boundForSignup = getBoundEmployeeDevice();
+      if (
+        boundForSignup &&
+        !isBootstrapSuperadminEmail(trimmedEmail) &&
+        trimmedEmail.toLowerCase() !== boundForSignup.email
+      ) {
+        void recordAuditLog({
+          action: 'EMPLOYEE_DEVICE_SWITCH_BLOCKED',
+          severity: 'BLOCKED',
+          resource: 'auth/employee-device-lock',
+          details: `Tentativo bloccato di nuova registrazione (${trimmedEmail}) su dispositivo già associato a ${boundForSignup.employeeName} (${boundForSignup.badgeCode || boundForSignup.employeeId}).`,
+          actorRole: 'USER',
+          companyId: boundForSignup.companyId,
+        });
+        setAuthErrorCode('auth/employee-device-locked');
+        setAuthError(buildDeviceSwitchBlockedMessage(boundForSignup));
+        return;
+      }
     } else if (isAdminSignup) {
       if (!passwordRules.isValid) {
         setAuthError(PASSWORD_POLICY_ERROR);
@@ -1753,7 +2008,10 @@ function AppContent() {
     }
 
     setAuthBusy(true);
+    lastBlockedSwitchAuditKeyRef.current = '';
     justSignedInRef.current = true;
+    deviceLockCheckInFlightRef.current =
+      portalRoute === 'employee' && !isSignup && !isBootstrapSuperadminEmail(trimmedEmail);
     try {
       if (pendingSignOutRef.current) {
         await pendingSignOutRef.current;
@@ -1819,19 +2077,37 @@ function AppContent() {
           setAuthNotice('Account e password creati con successo!');
         }
       } else {
-        await signInWithEmailAndPassword(auth, trimmedEmail, loginPassword);
+        const cred = await signInWithEmailAndPassword(auth, trimmedEmail, loginPassword);
         if (isBootstrapSuperadminEmail(trimmedEmail)) {
+          deviceLockCheckInFlightRef.current = false;
+          applyAuthenticatedUser(cred.user);
           setPortalRoute('superadmin');
           window.history.replaceState(null, '', '/superadmin');
+        } else {
+          if (portalRoute === 'employee') {
+            const bound = getBoundEmployeeDevice();
+            if (bound && !doesAuthUserMatchBoundDevice(bound, cred.user)) {
+              await blockMismatchedEmployeeDeviceLogin({
+                boundDevice: bound,
+                attemptedUser: cred.user,
+                methodLabel: 'Email e Password',
+              });
+              return;
+            }
+          }
+          deviceLockCheckInFlightRef.current = false;
+          applyAuthenticatedUser(cred.user);
         }
       }
       setBiometricLocked(false);
     } catch (err) {
       justSignedInRef.current = false;
+      deviceLockCheckInFlightRef.current = false;
       const mapped = mapFirebaseAuthError(err);
       setAuthErrorCode(mapped.code);
       setAuthError(mapped.message);
     } finally {
+      deviceLockCheckInFlightRef.current = false;
       setAuthBusy(false);
     }
   };
@@ -1997,21 +2273,33 @@ function AppContent() {
     const cleanFirst = regFirstName.trim().slice(0, 60);
     const cleanLast = regLastName.trim().slice(0, 60);
     if (!cleanFirst || !cleanLast) return;
+    const existingBound =
+      portalRoute === 'employee' && !isBootstrapSuperadmin
+        ? getBoundEmployeeDevice()
+        : null;
+    if (existingBound && !doesAuthUserMatchBoundDevice(existingBound, user)) {
+      await blockMismatchedEmployeeDeviceLogin({
+        boundDevice: existingBound,
+        attemptedUser: user,
+        methodLabel: 'Attivazione badge',
+      });
+      return;
+    }
     setRegSubmitting(true);
     const consentAt =
       pendingConsentAt || userSecurity?.privacyConsentAt || new Date().toISOString();
     try {
       const randomBadge = `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
-      const docRef = await addDoc(collection(db, 'employees'), {
+      const newEmployeeBase = {
         uid: user.uid,
         email: user.email.toLowerCase(),
         firstName: cleanFirst,
         lastName: cleanLast,
         badgeCode: randomBadge,
         department: regDepartment.trim().slice(0, 60) || 'Operativo',
-        role: 'employee',
-        status: 'active',
-        contractType: 'indeterminato',
+        role: 'employee' as const,
+        status: 'active' as const,
+        contractType: 'indeterminato' as const,
         ccnlLevel: 'Da definire',
         weeklyHours: company.defaultWeeklyHours || 40,
         workDaysPerWeek: 5,
@@ -2025,34 +2313,15 @@ function AppContent() {
         privacyConsentAt: consentAt,
         privacyPolicyVersion: LEGAL_POLICY_VERSION,
         gpsConsentAccepted: true,
+      };
+      const docRef = await addDoc(collection(db, 'employees'), {
+        ...newEmployeeBase,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      setMyEmployee({
-        id: docRef.id,
-        uid: user.uid,
-        email: user.email.toLowerCase(),
-        firstName: cleanFirst,
-        lastName: cleanLast,
-        badgeCode: randomBadge,
-        department: regDepartment.trim() || 'Operativo',
-        role: 'employee',
-        status: 'active',
-        contractType: 'indeterminato',
-        ccnlLevel: 'Da definire',
-        weeklyHours: company.defaultWeeklyHours || 40,
-        workDaysPerWeek: 5,
-        hireDate: formatIsoDate(new Date()),
-        contractEndDate: '',
-        annualVacationDays: company.defaultAnnualVacationDays || 26,
-        annualPermitHours: company.defaultAnnualPermitHours || 104,
-        initialVacationHours: 0,
-        initialPermitHours: 0,
-        twoFactorEnabled: twoFactorVerifiedLocal || Boolean(userSecurity?.twoFactorEnabled),
-        privacyConsentAt: consentAt,
-        privacyPolicyVersion: LEGAL_POLICY_VERSION,
-        gpsConsentAccepted: true,
-      });
+      const createdEmp: Employee = { id: docRef.id, ...newEmployeeBase };
+      syncDeviceEmployeeBinding(createdEmp, user.uid, user.email);
+      setMyEmployee(createdEmp);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'employees');
     } finally {
@@ -2676,6 +2945,22 @@ function AppContent() {
                     </button>
                   </div>
                 </div>
+
+                {boundEmployeeDevice && (
+                  <div className="flex items-start gap-2.5 p-3 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-xs">
+                    <ShieldCheck className="w-4 h-4 text-[#D63F34] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                        App associata a {boundEmployeeDevice.employeeName}
+                      </div>
+                      <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
+                        Profilo vincolato ({maskEmail(boundEmployeeDevice.email)}
+                        {boundEmployeeDevice.badgeCode ? ` · Badge ${boundEmployeeDevice.badgeCode}` : ''}
+                        ). L’accesso con credenziali di altri dipendenti è bloccato e segnalato nel backend.
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {authError && (
                   <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
