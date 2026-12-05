@@ -741,13 +741,21 @@ export function SuperadminMasterDashboard({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   <div>
                     <label className={LABEL_CLASS}>Data di Attivazione</label>
                     <input
                       type="date"
                       required
                       value={form.startDate}
+                      onClick={(e) => {
+                        const el = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+                        try {
+                          el.showPicker?.();
+                        } catch {
+                          // ignore
+                        }
+                      }}
                       onChange={(e) => handleStartDateChange(e.target.value)}
                       className={`${CONTROL_CLASS} font-mono`}
                     />
@@ -758,29 +766,37 @@ export function SuperadminMasterDashboard({
                       type="date"
                       required
                       value={form.endDate}
+                      onClick={(e) => {
+                        const el = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+                        try {
+                          el.showPicker?.();
+                        } catch {
+                          // ignore
+                        }
+                      }}
                       onChange={(e) =>
                         setForm({ ...form, endDate: e.target.value })
                       }
                       className={`${CONTROL_CLASS} font-mono`}
                     />
                   </div>
-                  <div>
-                    <label className={LABEL_CLASS}>Stato Account</label>
-                    <select
-                      value={form.status}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          status: e.target.value as 'active' | 'expired' | 'suspended',
-                        })
-                      }
-                      className={CONTROL_CLASS}
-                    >
-                      <option value="active">Attivo</option>
-                      <option value="suspended">Sospeso</option>
-                      <option value="expired">Scaduto</option>
-                    </select>
-                  </div>
+                </div>
+                <div>
+                  <label className={LABEL_CLASS}>Stato Account</label>
+                  <select
+                    value={form.status}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        status: e.target.value as 'active' | 'expired' | 'suspended',
+                      })
+                    }
+                    className={CONTROL_CLASS}
+                  >
+                    <option value="active">Attivo</option>
+                    <option value="suspended">Sospeso</option>
+                    <option value="expired">Scaduto</option>
+                  </select>
                 </div>
               </div>
 

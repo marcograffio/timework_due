@@ -45,7 +45,12 @@ export function getCleanPayrollRows(rows: DailyPayrollRow[]): DailyPayrollRow[] 
   );
 }
 
-function getEmployeeWeeklyMonthlyBreakdown(employeeId: string, sessions: WorkSession[], startDate: string, endDate: string) {
+function getEmployeeWeeklyMonthlyBreakdown(
+  employeeId: string,
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string
+) {
   const empSessions = sessions.filter(
     (s) =>
       s.employeeId === employeeId &&
@@ -83,56 +88,71 @@ function getEmployeeWeeklyMonthlyBreakdown(employeeId: string, sessions: WorkSes
   };
 }
 
+function sortSummariesAlphabetically(
+  summaries: EmployeePeriodSummary[]
+): EmployeePeriodSummary[] {
+  return [...summaries].sort((a, b) => {
+    const nameA = `${a.employee.lastName} ${a.employee.firstName}`.toLowerCase();
+    const nameB = `${b.employee.lastName} ${b.employee.firstName}`.toLowerCase();
+    return nameA.localeCompare(nameB, 'it');
+  });
+}
+
+function buildEmployeeGroups(
+  summaries: EmployeePeriodSummary[],
+  sessions: WorkSession[],
+  payrollRows: DailyPayrollRow[],
+  leaves: LeaveRequest[]
+) {
+  const sortedSummaries = sortSummariesAlphabetically(summaries);
+  const cleanPayroll = getCleanPayrollRows(payrollRows);
+  const cleanSessions = sessions
+    .filter(
+      (sess) =>
+        !sess.isOpen &&
+        (sess.validationStatus === 'valid' || sess.validationStatus === 'approved')
+    )
+    .sort((a, b) => a.date.localeCompare(b.date) || a.inTimeMs - b.inTimeMs);
+  const approvedLeaves = leaves
+    .filter((l) => l.status === 'approved')
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+  return sortedSummaries.map((summary) => {
+    const empId = summary.employee.id;
+    const empPayroll = cleanPayroll
+      .filter((r) => r.employeeId === empId)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const empSessions = cleanSessions.filter((s) => s.employeeId === empId);
+    const empLeaves = approvedLeaves.filter((l) => l.employeeId === empId);
+    return {
+      summary,
+      payroll: empPayroll,
+      sessions: empSessions,
+      leaves: empLeaves,
+    };
+  });
+}
+
 export function exportReportCSV(
   summaries: EmployeePeriodSummary[],
   sessions: WorkSession[],
   payrollRows: DailyPayrollRow[],
   startDate: string,
-  endDate: string
+  endDate: string,
+  leaves: LeaveRequest[] = []
 ): void {
-  const cleanPayroll = getCleanPayrollRows(payrollRows);
+  const groups = buildEmployeeGroups(summaries, sessions, payrollRows, leaves);
   const lines: string[] = [];
 
-  lines.push('TRACCIATO BUSTE PAGA PULITO (SOLO RECORD VALIDATI E GIUSTIFICATIVI INCLUSI)');
-  lines.push(`Periodo;${formatDateIT(startDate)} - ${formatDateIT(endDate)}`);
-  lines.push(
-    [
-      'Dipendente',
-      'Data',
-      'Ore Ordinarie',
-      'Straordinario',
-      'Ferie',
-      'Permessi',
-      'Malattia',
-      'Note/Anomalie',
-      'Stato Validazione',
-    ].join(';')
-  );
-
-  for (const row of cleanPayroll) {
-    lines.push(
-      [
-        row.employeeName,
-        formatDateIT(row.date),
-        row.ordinaryHours.toFixed(2),
-        row.overtimeHours.toFixed(2),
-        row.vacationHours.toFixed(2),
-        row.permitHours.toFixed(2),
-        row.sickHours.toFixed(2),
-        row.notesAndAnomalies || '-',
-        validationStatusLabel(row.validationStatus),
-      ]
-        .map(escapeCsvCell)
-        .join(';')
-    );
-  }
-
+  lines.push('REPORT PRESENZE E BUSTE PAGA — UNICO FILE DIVISO PER DIPENDENTE');
+  lines.push(`Periodo;Dal ${formatDateIT(startDate)} al ${formatDateIT(endDate)}`);
   lines.push('');
-  lines.push('RIEPILOGO ORE E MATURAZIONI CONTRATTUALI');
+
+  lines.push('RIEPILOGO GENERALE DIPENDENTI');
   lines.push(
     [
-      'Nome',
       'Cognome',
+      'Nome',
       'Matricola',
       'Reparto',
       'Contratto',
@@ -148,19 +168,21 @@ export function exportReportCSV(
       'Straordinari',
       'Ferie Maturate Periodo (h)',
       'Ferie Residue (h)',
-      'Permessi Maturati Periodo (h)',
-      'Permessi Residui (h)',
+      'Permessi / ROL Maturati Periodo (h)',
+      'Permessi / ROL Residui (h)',
       'Malattia (h)',
       'Infortunio (h)',
-    ].join(';')
+    ]
+      .map(escapeCsvCell)
+      .join(';')
   );
 
-  for (const s of summaries) {
+  for (const { summary: s } of groups) {
     const bk = getEmployeeWeeklyMonthlyBreakdown(s.employee.id, sessions, startDate, endDate);
     lines.push(
       [
-        s.employee.firstName,
         s.employee.lastName,
+        s.employee.firstName,
         s.employee.badgeCode,
         s.employee.department,
         contractTypeLabel(s.employee.contractType),
@@ -186,52 +208,192 @@ export function exportReportCSV(
     );
   }
 
-  lines.push('');
-  lines.push('DETTAGLIO TIMBRATURE QR VALIDATE');
-  lines.push(
-    [
-      'Data',
-      'Dipendente',
-      'Matricola',
-      'Reparto',
-      'Entrata',
-      'Uscita',
-      'Terminale Entrata',
-      'Terminale Uscita',
-      'Durata (h)',
-      'Straordinario (h)',
-      'Verifica GPS',
-      'Stato Validazione',
-      'Note',
-    ].join(';')
-  );
-
-  const cleanSessions = sessions.filter(
-    (sess) =>
-      !sess.isOpen &&
-      (sess.validationStatus === 'valid' || sess.validationStatus === 'approved')
-  );
-
-  for (const sess of cleanSessions) {
+  for (const { summary: s, payroll, sessions: empSessions, leaves: empLeaves } of groups) {
+    lines.push('');
+    lines.push('');
     lines.push(
       [
-        formatDateIT(sess.date),
-        sess.employeeName,
-        sess.badgeCode,
-        sess.department,
-        formatTimeIT(sess.inTimeMs),
-        sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
-        sess.inTerminal,
-        sess.outTerminal,
-        (sess.workedMinutes / 60).toFixed(2),
-        (sess.overtimeMinutes / 60).toFixed(2),
-        sess.geoLabel || 'Non richiesta',
-        validationStatusLabel(sess.validationStatus),
-        sess.note,
+        `DIPENDENTE: ${s.employee.lastName} ${s.employee.firstName}`,
+        `Matricola: ${s.employee.badgeCode}`,
+        `Reparto: ${s.employee.department}`,
+        `Contratto: ${contractTypeLabel(s.employee.contractType)} (${s.employee.weeklyHours}h/sett)`,
+        `Periodo: ${formatDateIT(startDate)} - ${formatDateIT(endDate)}`,
       ]
         .map(escapeCsvCell)
         .join(';')
     );
+    lines.push(
+      [
+        'Riepilogo Dipendente',
+        `Ore Lavorate: ${s.workedHours.toFixed(2)}h`,
+        `Ordinarie: ${s.ordinaryHours.toFixed(2)}h`,
+        `Straordinario: ${s.overtimeHours.toFixed(2)}h`,
+        `Ferie Godute: ${s.vacationTakenHours.toFixed(2)}h`,
+        `Permessi/ROL Goduti: ${s.permitTakenHours.toFixed(2)}h`,
+        `Malattia: ${s.sickHours.toFixed(2)}h`,
+        `Infortunio: ${s.injuryHours.toFixed(2)}h`,
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+
+    lines.push('TRACCIATO GIORNALIERO BUSTE PAGA (RECORD VALIDATI)');
+    lines.push(
+      [
+        'Dipendente',
+        'Data',
+        'Ore Ordinarie',
+        'Straordinario',
+        'Ferie',
+        'Permessi / ROL',
+        'Malattia',
+        'Note/Anomalie',
+        'Stato Validazione',
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+
+    if (payroll.length === 0) {
+      lines.push(escapeCsvCell('Nessuna giornata validata nel periodo selezionato'));
+    } else {
+      let sumOrd = 0;
+      let sumOt = 0;
+      let sumVac = 0;
+      let sumPerm = 0;
+      let sumSick = 0;
+      for (const row of payroll) {
+        sumOrd += row.ordinaryHours;
+        sumOt += row.overtimeHours;
+        sumVac += row.vacationHours;
+        sumPerm += row.permitHours;
+        sumSick += row.sickHours;
+        lines.push(
+          [
+            row.employeeName,
+            formatDateIT(row.date),
+            row.ordinaryHours.toFixed(2),
+            row.overtimeHours.toFixed(2),
+            row.vacationHours.toFixed(2),
+            row.permitHours.toFixed(2),
+            row.sickHours.toFixed(2),
+            row.notesAndAnomalies || '-',
+            validationStatusLabel(row.validationStatus),
+          ]
+            .map(escapeCsvCell)
+            .join(';')
+        );
+      }
+      lines.push(
+        [
+          `TOTALE ${s.employee.lastName} ${s.employee.firstName}`,
+          `${payroll.length} gg`,
+          sumOrd.toFixed(2),
+          sumOt.toFixed(2),
+          sumVac.toFixed(2),
+          sumPerm.toFixed(2),
+          sumSick.toFixed(2),
+          '',
+          '',
+        ]
+          .map(escapeCsvCell)
+          .join(';')
+      );
+    }
+
+    lines.push('DETTAGLIO TIMBRATURE QR VALIDATE');
+    lines.push(
+      [
+        'Data',
+        'Dipendente',
+        'Matricola',
+        'Reparto',
+        'Entrata',
+        'Uscita',
+        'Terminale Entrata',
+        'Terminale Uscita',
+        'Durata (h)',
+        'Straordinario (h)',
+        'Verifica GPS',
+        'Stato Validazione',
+        'Note',
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+
+    if (empSessions.length === 0) {
+      lines.push(escapeCsvCell('Nessuna timbratura QR validata nel periodo'));
+    } else {
+      let sumWorkedMin = 0;
+      let sumOtMin = 0;
+      for (const sess of empSessions) {
+        sumWorkedMin += sess.workedMinutes;
+        sumOtMin += sess.overtimeMinutes;
+        lines.push(
+          [
+            formatDateIT(sess.date),
+            sess.employeeName,
+            sess.badgeCode,
+            sess.department,
+            formatTimeIT(sess.inTimeMs),
+            sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
+            sess.inTerminal,
+            sess.outTerminal,
+            (sess.workedMinutes / 60).toFixed(2),
+            (sess.overtimeMinutes / 60).toFixed(2),
+            sess.geoLabel || 'Non richiesta',
+            validationStatusLabel(sess.validationStatus),
+            sess.note || '-',
+          ]
+            .map(escapeCsvCell)
+            .join(';')
+        );
+      }
+      lines.push(
+        [
+          'TOTALE TIMBRATURE',
+          `${s.employee.lastName} ${s.employee.firstName}`,
+          s.employee.badgeCode,
+          `${empSessions.length} turni`,
+          '',
+          '',
+          '',
+          '',
+          (sumWorkedMin / 60).toFixed(2),
+          (sumOtMin / 60).toFixed(2),
+          '',
+          '',
+          formatMinutesAsHHMM(sumWorkedMin),
+        ]
+          .map(escapeCsvCell)
+          .join(';')
+      );
+    }
+
+    if (empLeaves.length > 0) {
+      lines.push('GIUSTIFICATIVI APPROVATI');
+      lines.push(
+        ['Dipendente', 'Tipologia', 'Dal', 'Al', 'Ore', 'Protocollo INPS/INAIL', 'Note']
+          .map(escapeCsvCell)
+          .join(';')
+      );
+      for (const l of empLeaves) {
+        lines.push(
+          [
+            l.employeeName,
+            leaveTypeLabel(l.type),
+            formatDateIT(l.startDate),
+            formatDateIT(l.endDate),
+            l.hours.toFixed(2),
+            l.protocolCode || '-',
+            l.notes || '-',
+          ]
+            .map(escapeCsvCell)
+            .join(';')
+        );
+      }
+    }
   }
 
   const csvContent = '\uFEFF' + lines.join('\r\n');
@@ -248,32 +410,161 @@ export function exportReportExcel(
   endDate: string
 ): void {
   const wb = XLSX.utils.book_new();
-  const cleanPayroll = getCleanPayrollRows(payrollRows);
+  const groups = buildEmployeeGroups(summaries, sessions, payrollRows, leaves);
 
-  const payrollSheetRows = cleanPayroll.map((row) => ({
-    Dipendente: row.employeeName,
-    Data: formatDateIT(row.date),
-    'Ore Ordinarie': Number(row.ordinaryHours.toFixed(2)),
-    Straordinario: Number(row.overtimeHours.toFixed(2)),
-    Ferie: Number(row.vacationHours.toFixed(2)),
-    Permessi: Number(row.permitHours.toFixed(2)),
-    Malattia: Number(row.sickHours.toFixed(2)),
-    'Note/Anomalie': row.notesAndAnomalies || '-',
-    'Stato Validazione': validationStatusLabel(row.validationStatus),
-  }));
+  // Sheet 1: Unico foglio chiaramente diviso per dipendente
+  const perEmployeeAoa: (string | number)[][] = [
+    ['REPORT PRESENZE E BUSTE PAGA — DIVISO PER DIPENDENTE'],
+    [`Periodo: Dal ${formatDateIT(startDate)} al ${formatDateIT(endDate)}`],
+    [],
+  ];
 
-  const wsPayroll = XLSX.utils.json_to_sheet(
-    payrollSheetRows.length > 0
-      ? payrollSheetRows
-      : [{ Messaggio: 'Nessuna giornata validata nel periodo selezionato' }]
-  );
-  XLSX.utils.book_append_sheet(wb, wsPayroll, 'Buste Paga');
+  if (groups.length === 0) {
+    perEmployeeAoa.push(['Nessun dipendente nel filtro selezionato']);
+  } else {
+    for (const { summary: s, payroll, sessions: empSessions, leaves: empLeaves } of groups) {
+      const bk = getEmployeeWeeklyMonthlyBreakdown(s.employee.id, sessions, startDate, endDate);
+      perEmployeeAoa.push([
+        `DIPENDENTE: ${s.employee.lastName} ${s.employee.firstName}`,
+        `Matricola: ${s.employee.badgeCode}`,
+        `Reparto: ${s.employee.department}`,
+        `Contratto: ${contractTypeLabel(s.employee.contractType)}`,
+        `Ore Sett.: ${s.employee.weeklyHours}h`,
+        `Totale Periodo: ${bk.totalMonthlyHours.toFixed(2)}h`,
+      ]);
+      perEmployeeAoa.push([
+        'Riepilogo',
+        `Ore Lavorate: ${s.workedHours.toFixed(2)}h`,
+        `Ordinarie: ${s.ordinaryHours.toFixed(2)}h`,
+        `Straordinari: ${s.overtimeHours.toFixed(2)}h`,
+        `Ferie God./Res.: ${s.vacationTakenHours.toFixed(2)}h / ${s.vacationBalanceHours.toFixed(2)}h`,
+        `Permessi/ROL God./Res.: ${s.permitTakenHours.toFixed(2)}h / ${s.permitBalanceHours.toFixed(2)}h`,
+        `Malattia: ${s.sickHours.toFixed(2)}h`,
+        `Infortunio: ${s.injuryHours.toFixed(2)}h`,
+      ]);
+      perEmployeeAoa.push([
+        'Data',
+        'Dipendente',
+        'Ore Ordinarie (h)',
+        'Straordinario (h)',
+        'Ferie (h)',
+        'Permessi / ROL (h)',
+        'Malattia (h)',
+        'Note / Anomalie',
+        'Stato Validazione',
+      ]);
 
-  const summaryRows = summaries.map((s) => {
+      if (payroll.length === 0) {
+        perEmployeeAoa.push(['-', `${s.employee.lastName} ${s.employee.firstName}`, 0, 0, 0, 0, 0, 'Nessuna giornata validata', '-']);
+      } else {
+        let sumOrd = 0;
+        let sumOt = 0;
+        let sumVac = 0;
+        let sumPerm = 0;
+        let sumSick = 0;
+        for (const row of payroll) {
+          sumOrd += row.ordinaryHours;
+          sumOt += row.overtimeHours;
+          sumVac += row.vacationHours;
+          sumPerm += row.permitHours;
+          sumSick += row.sickHours;
+          perEmployeeAoa.push([
+            formatDateIT(row.date),
+            row.employeeName,
+            Number(row.ordinaryHours.toFixed(2)),
+            Number(row.overtimeHours.toFixed(2)),
+            Number(row.vacationHours.toFixed(2)),
+            Number(row.permitHours.toFixed(2)),
+            Number(row.sickHours.toFixed(2)),
+            row.notesAndAnomalies || '-',
+            validationStatusLabel(row.validationStatus),
+          ]);
+        }
+        perEmployeeAoa.push([
+          'SUBTOTALE BUSTE PAGA',
+          `${s.employee.lastName} ${s.employee.firstName}`,
+          Number(sumOrd.toFixed(2)),
+          Number(sumOt.toFixed(2)),
+          Number(sumVac.toFixed(2)),
+          Number(sumPerm.toFixed(2)),
+          Number(sumSick.toFixed(2)),
+          `${payroll.length} giornate`,
+          '',
+        ]);
+      }
+
+      perEmployeeAoa.push([
+        'Timbratura Data',
+        'Entrata',
+        'Uscita',
+        'Terminale Entrata',
+        'Terminale Uscita',
+        'Ore Lavorate (h)',
+        'Durata (HH:MM)',
+        'Straordinario (h)',
+        'Note',
+      ]);
+      if (empSessions.length === 0) {
+        perEmployeeAoa.push(['Nessuna timbratura validata nel periodo']);
+      } else {
+        let sumMin = 0;
+        let sumOtMin = 0;
+        for (const sess of empSessions) {
+          sumMin += sess.workedMinutes;
+          sumOtMin += sess.overtimeMinutes;
+          perEmployeeAoa.push([
+            formatDateIT(sess.date),
+            formatTimeIT(sess.inTimeMs),
+            sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
+            sess.inTerminal,
+            sess.outTerminal,
+            Number((sess.workedMinutes / 60).toFixed(2)),
+            formatMinutesAsHHMM(sess.workedMinutes),
+            Number((sess.overtimeMinutes / 60).toFixed(2)),
+            sess.note || '-',
+          ]);
+        }
+        perEmployeeAoa.push([
+          'SUBTOTALE TIMBRATURE',
+          `${empSessions.length} turni`,
+          '',
+          '',
+          '',
+          Number((sumMin / 60).toFixed(2)),
+          formatMinutesAsHHMM(sumMin),
+          Number((sumOtMin / 60).toFixed(2)),
+          '',
+        ]);
+      }
+
+      if (empLeaves.length > 0) {
+        perEmployeeAoa.push(['Giustificativo', 'Dal', 'Al', 'Ore', 'Protocollo INPS/INAIL', 'Note']);
+        for (const l of empLeaves) {
+          perEmployeeAoa.push([
+            leaveTypeLabel(l.type),
+            formatDateIT(l.startDate),
+            formatDateIT(l.endDate),
+            l.hours,
+            l.protocolCode || '-',
+            l.notes || '-',
+          ]);
+        }
+      }
+
+      perEmployeeAoa.push([]);
+      perEmployeeAoa.push([]);
+    }
+  }
+
+  const wsPerEmployee = XLSX.utils.aoa_to_sheet(perEmployeeAoa);
+  XLSX.utils.book_append_sheet(wb, wsPerEmployee, 'Diviso per Dipendente');
+
+  // Sheet 2: Riepilogo Contratti
+  const summaryRows = groups.map(({ summary: s }) => {
     const bk = getEmployeeWeeklyMonthlyBreakdown(s.employee.id, sessions, startDate, endDate);
     return {
-      Nome: s.employee.firstName,
       Cognome: s.employee.lastName,
+      Nome: s.employee.firstName,
       Matricola: s.employee.badgeCode,
       Reparto: s.employee.department,
       Contratto: contractTypeLabel(s.employee.contractType),
@@ -293,9 +584,9 @@ export function exportReportExcel(
       'Ferie Godute Periodo (h)': Number(s.vacationTakenHours.toFixed(2)),
       'Residuo Ferie Totale (h)': Number(s.vacationBalanceHours.toFixed(2)),
       'Residuo Ferie (gg)': Number(s.vacationBalanceDays.toFixed(2)),
-      'Permessi Maturati Periodo (h)': Number(s.permitAccruedPeriodHours.toFixed(2)),
-      'Permessi Goduti Periodo (h)': Number(s.permitTakenHours.toFixed(2)),
-      'Residuo Permessi Totale (h)': Number(s.permitBalanceHours.toFixed(2)),
+      'Permessi / ROL Maturati Periodo (h)': Number(s.permitAccruedPeriodHours.toFixed(2)),
+      'Permessi / ROL Goduti Periodo (h)': Number(s.permitTakenHours.toFixed(2)),
+      'Residuo Permessi / ROL Totale (h)': Number(s.permitBalanceHours.toFixed(2)),
       'Malattia (h)': Number(s.sickHours.toFixed(2)),
       'Infortunio (h)': Number(s.injuryHours.toFixed(2)),
     };
@@ -306,46 +597,121 @@ export function exportReportExcel(
   );
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Riepilogo Contratti');
 
-  const cleanSessions = sessions.filter(
-    (sess) =>
-      !sess.isOpen &&
-      (sess.validationStatus === 'valid' || sess.validationStatus === 'approved')
-  );
+  // Sheet 3: Buste Paga (raggruppate e con subtotale per dipendente)
+  const payrollGroupedRows: Record<string, string | number>[] = [];
+  for (const { summary: s, payroll } of groups) {
+    if (payroll.length === 0) continue;
+    let sumOrd = 0;
+    let sumOt = 0;
+    let sumVac = 0;
+    let sumPerm = 0;
+    let sumSick = 0;
+    for (const row of payroll) {
+      sumOrd += row.ordinaryHours;
+      sumOt += row.overtimeHours;
+      sumVac += row.vacationHours;
+      sumPerm += row.permitHours;
+      sumSick += row.sickHours;
+      payrollGroupedRows.push({
+        Dipendente: row.employeeName,
+        Data: formatDateIT(row.date),
+        'Ore Ordinarie': Number(row.ordinaryHours.toFixed(2)),
+        Straordinario: Number(row.overtimeHours.toFixed(2)),
+        Ferie: Number(row.vacationHours.toFixed(2)),
+        'Permessi / ROL': Number(row.permitHours.toFixed(2)),
+        Malattia: Number(row.sickHours.toFixed(2)),
+        'Note/Anomalie': row.notesAndAnomalies || '-',
+        'Stato Validazione': validationStatusLabel(row.validationStatus),
+      });
+    }
+    payrollGroupedRows.push({
+      Dipendente: `TOTALE ${s.employee.lastName} ${s.employee.firstName}`,
+      Data: `${payroll.length} gg`,
+      'Ore Ordinarie': Number(sumOrd.toFixed(2)),
+      Straordinario: Number(sumOt.toFixed(2)),
+      Ferie: Number(sumVac.toFixed(2)),
+      'Permessi / ROL': Number(sumPerm.toFixed(2)),
+      Malattia: Number(sumSick.toFixed(2)),
+      'Note/Anomalie': '',
+      'Stato Validazione': '',
+    });
+  }
 
-  const sessionRows = cleanSessions.map((sess) => ({
-    Data: formatDateIT(sess.date),
-    Dipendente: sess.employeeName,
-    Matricola: sess.badgeCode,
-    Reparto: sess.department,
-    'Ora Entrata': formatTimeIT(sess.inTimeMs),
-    'Ora Uscita': sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
-    'Terminale Entrata': sess.inTerminal,
-    'Terminale Uscita': sess.outTerminal,
-    'Ore Lavorate': Number((sess.workedMinutes / 60).toFixed(2)),
-    'Durata Formattata': formatMinutesAsHHMM(sess.workedMinutes),
-    'Ore Straordinario': Number((sess.overtimeMinutes / 60).toFixed(2)),
-    'Verifica GPS': sess.geoLabel || 'Non richiesta',
-    'Stato Validazione': validationStatusLabel(sess.validationStatus),
-    Note: sess.note,
-  }));
+  const wsPayroll = XLSX.utils.json_to_sheet(
+    payrollGroupedRows.length > 0
+      ? payrollGroupedRows
+      : [{ Messaggio: 'Nessuna giornata validata nel periodo selezionato' }]
+  );
+  XLSX.utils.book_append_sheet(wb, wsPayroll, 'Buste Paga');
+
+  // Sheet 4: Dettaglio Timbrature (raggruppate per dipendente)
+  const sessionGroupedRows: Record<string, string | number>[] = [];
+  for (const { summary: s, sessions: empSessions } of groups) {
+    if (empSessions.length === 0) continue;
+    let sumMin = 0;
+    let sumOtMin = 0;
+    for (const sess of empSessions) {
+      sumMin += sess.workedMinutes;
+      sumOtMin += sess.overtimeMinutes;
+      sessionGroupedRows.push({
+        Dipendente: sess.employeeName,
+        Matricola: sess.badgeCode,
+        Reparto: sess.department,
+        Data: formatDateIT(sess.date),
+        'Ora Entrata': formatTimeIT(sess.inTimeMs),
+        'Ora Uscita': sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
+        'Terminale Entrata': sess.inTerminal,
+        'Terminale Uscita': sess.outTerminal,
+        'Ore Lavorate': Number((sess.workedMinutes / 60).toFixed(2)),
+        'Durata Formattata': formatMinutesAsHHMM(sess.workedMinutes),
+        'Ore Straordinario': Number((sess.overtimeMinutes / 60).toFixed(2)),
+        'Verifica GPS': sess.geoLabel || 'Non richiesta',
+        'Stato Validazione': validationStatusLabel(sess.validationStatus),
+        Note: sess.note,
+      });
+    }
+    sessionGroupedRows.push({
+      Dipendente: `TOTALE ${s.employee.lastName} ${s.employee.firstName}`,
+      Matricola: s.employee.badgeCode,
+      Reparto: s.employee.department,
+      Data: `${empSessions.length} turni`,
+      'Ora Entrata': '',
+      'Ora Uscita': '',
+      'Terminale Entrata': '',
+      'Terminale Uscita': '',
+      'Ore Lavorate': Number((sumMin / 60).toFixed(2)),
+      'Durata Formattata': formatMinutesAsHHMM(sumMin),
+      'Ore Straordinario': Number((sumOtMin / 60).toFixed(2)),
+      'Verifica GPS': '',
+      'Stato Validazione': '',
+      Note: '',
+    });
+  }
 
   const wsSessions = XLSX.utils.json_to_sheet(
-    sessionRows.length > 0 ? sessionRows : [{ Messaggio: 'Nessuna timbratura validata nel periodo' }]
+    sessionGroupedRows.length > 0
+      ? sessionGroupedRows
+      : [{ Messaggio: 'Nessuna timbratura validata nel periodo' }]
   );
   XLSX.utils.book_append_sheet(wb, wsSessions, 'Dettaglio Timbrature');
 
-  const approvedLeaves = leaves.filter((l) => l.status === 'approved');
-  const leaveRows = approvedLeaves.map((l) => ({
-    Dipendente: l.employeeName,
-    Reparto: l.department,
-    Tipologia: leaveTypeLabel(l.type),
-    Dal: formatDateIT(l.startDate),
-    Al: formatDateIT(l.endDate),
-    Ore: l.hours,
-    Stato: 'Approvato',
-    'Protocollo INPS/INAIL': l.protocolCode,
-    Note: l.notes,
-  }));
+  // Sheet 5: Giustificativi Approvati (ordinati per dipendente)
+  const leaveRows: Record<string, string | number>[] = [];
+  for (const { leaves: empLeaves } of groups) {
+    for (const l of empLeaves) {
+      leaveRows.push({
+        Dipendente: l.employeeName,
+        Reparto: l.department,
+        Tipologia: leaveTypeLabel(l.type),
+        Dal: formatDateIT(l.startDate),
+        Al: formatDateIT(l.endDate),
+        Ore: l.hours,
+        Stato: 'Approvato',
+        'Protocollo INPS/INAIL': l.protocolCode,
+        Note: l.notes,
+      });
+    }
+  }
 
   const wsLeaves = XLSX.utils.json_to_sheet(
     leaveRows.length > 0 ? leaveRows : [{ Messaggio: 'Nessuna assenza approvata nel periodo' }]
@@ -368,6 +734,7 @@ export function exportReportPDF(
   endDate: string
 ): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const groups = buildEmployeeGroups(summaries, sessions, [], leaves);
 
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
@@ -386,7 +753,7 @@ export function exportReportPDF(
   doc.setFontSize(11);
   doc.setTextColor(29, 78, 216);
   doc.text(
-    `Report Presenze, Ore Sviluppate e Maturazioni (${formatDateIT(startDate)} - ${formatDateIT(endDate)})`,
+    `Report Presenze, Ore Sviluppate e Maturazioni — Unico File Diviso per Dipendente (${formatDateIT(startDate)} - ${formatDateIT(endDate)})`,
     14,
     28
   );
@@ -403,14 +770,14 @@ export function exportReportPDF(
         'Straord.',
         'Ferie Mat. (h)',
         'Ferie Res. (h)',
-        'Perm. Mat. (h)',
-        'Perm. Res. (h)',
+        'Perm./ROL Mat. (h)',
+        'Perm./ROL Res. (h)',
         'Malattia (h)',
         'Infortunio (h)',
       ],
     ],
-    body: summaries.map((s) => [
-      `${s.employee.firstName} ${s.employee.lastName}`,
+    body: groups.map(({ summary: s }) => [
+      `${s.employee.lastName} ${s.employee.firstName}`,
       s.employee.badgeCode,
       s.employee.department,
       `${s.employee.weeklyHours}h`,
@@ -428,59 +795,126 @@ export function exportReportPDF(
     alternateRowStyles: { fillColor: [248, 250, 252] },
   });
 
-  const cleanSessions = sessions.filter(
-    (sess) =>
-      !sess.isOpen &&
-      (sess.validationStatus === 'valid' || sess.validationStatus === 'approved')
-  );
+  for (const { summary: s, sessions: empSessions, leaves: empLeaves } of groups) {
+    const prevY =
+      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 180;
+    let cursorY = prevY + 12;
+    if (cursorY > 150) {
+      doc.addPage();
+      cursorY = 16;
+    }
 
-  const afterFirstY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 80;
-  doc.setFontSize(10);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Dettaglio Timbrature QR Validate', 14, afterFirstY + 10);
-
-  autoTable(doc, {
-    startY: afterFirstY + 13,
-    head: [['Data', 'Dipendente', 'Reparto', 'Entrata', 'Uscita', 'Terminale', 'Durata', 'Stato', 'Note']],
-    body: cleanSessions.map((sess) => [
-      formatDateIT(sess.date),
-      sess.employeeName,
-      sess.department,
-      formatTimeIT(sess.inTimeMs),
-      sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
-      sess.inTerminal,
-      formatMinutesAsHHMM(sess.workedMinutes),
-      validationStatusLabel(sess.validationStatus),
-      sess.note || '-',
-    ]),
-    styles: { fontSize: 8, cellPadding: 2 },
-    headStyles: { fillColor: [29, 78, 216], textColor: 255 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-  });
-
-  const approvedLeaves = leaves.filter((l) => l.status === 'approved');
-  if (approvedLeaves.length > 0) {
-    const afterSecondY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 140;
+    // Employee banner
+    doc.setFillColor(45, 37, 31);
+    doc.rect(14, cursorY, 269, 8, 'F');
     doc.setFontSize(10);
-    doc.setTextColor(15, 23, 42);
-    doc.text('Giustificativi Approvati (Ferie, Permessi, Malattia, Infortuni)', 14, afterSecondY + 10);
+    doc.setTextColor(255, 255, 255);
+    doc.text(
+      `${s.employee.lastName} ${s.employee.firstName}  ·  Matricola: ${s.employee.badgeCode}  ·  Reparto: ${s.employee.department}  ·  ${contractTypeLabel(s.employee.contractType)} (${s.employee.weeklyHours}h/sett)`,
+      17,
+      cursorY + 5.5
+    );
+
+    cursorY += 10;
+
+    // Compact KPI row for this employee
+    autoTable(doc, {
+      startY: cursorY,
+      head: [
+        [
+          'Ore Lavorate',
+          'Ore Ordinarie',
+          'Straordinario',
+          'Ferie God./Res.',
+          'Permessi/ROL God./Res.',
+          'Malattia (h)',
+          'Infortunio (h)',
+        ],
+      ],
+      body: [
+        [
+          `${s.workedHours.toFixed(2)} h`,
+          `${s.ordinaryHours.toFixed(2)} h`,
+          `${s.overtimeHours.toFixed(2)} h`,
+          `${s.vacationTakenHours.toFixed(2)} / ${s.vacationBalanceHours.toFixed(2)} h`,
+          `${s.permitTakenHours.toFixed(2)} / ${s.permitBalanceHours.toFixed(2)} h`,
+          `${s.sickHours.toFixed(2)} h`,
+          `${s.injuryHours.toFixed(2)} h`,
+        ],
+      ],
+      styles: { fontSize: 8, cellPadding: 2 },
+      headStyles: { fillColor: [71, 85, 105], textColor: 255 },
+    });
+
+    const afterKpiY =
+      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
+      cursorY + 16;
+
+    const totalMin = empSessions.reduce((acc, x) => acc + x.workedMinutes, 0);
+    const totalOtMin = empSessions.reduce((acc, x) => acc + x.overtimeMinutes, 0);
 
     autoTable(doc, {
-      startY: afterSecondY + 13,
-      head: [['Dipendente', 'Tipo', 'Dal', 'Al', 'Ore', 'Stato', 'Protocollo INPS/INAIL', 'Note']],
-      body: approvedLeaves.map((l) => [
-        l.employeeName,
-        leaveTypeLabel(l.type),
-        formatDateIT(l.startDate),
-        formatDateIT(l.endDate),
-        l.hours.toFixed(1),
-        'Approvato',
-        l.protocolCode || '-',
-        l.notes || '-',
-      ]),
+      startY: afterKpiY + 3,
+      head: [
+        ['Data', 'Entrata', 'Uscita', 'Terminale Entrata', 'Terminale Uscita', 'Durata', 'Straord.', 'Stato', 'Note'],
+      ],
+      body:
+        empSessions.length > 0
+          ? empSessions.map((sess) => [
+              formatDateIT(sess.date),
+              formatTimeIT(sess.inTimeMs),
+              sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
+              sess.inTerminal,
+              sess.outTerminal,
+              formatMinutesAsHHMM(sess.workedMinutes),
+              (sess.overtimeMinutes / 60).toFixed(2) + ' h',
+              validationStatusLabel(sess.validationStatus),
+              sess.note || '-',
+            ])
+          : [['-', '-', '-', '-', '-', '00:00', '0.00 h', '-', 'Nessuna timbratura validata nel periodo']],
+      ...(empSessions.length > 0
+        ? {
+            foot: [
+              [
+                `Totale (${empSessions.length} turni)`,
+                '',
+                '',
+                '',
+                '',
+                formatMinutesAsHHMM(totalMin),
+                (totalOtMin / 60).toFixed(2) + ' h',
+                '',
+                '',
+              ],
+            ],
+            footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+          }
+        : {}),
       styles: { fontSize: 8, cellPadding: 2 },
-      headStyles: { fillColor: [51, 65, 85], textColor: 255 },
+      headStyles: { fillColor: [29, 78, 216], textColor: 255 },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
     });
+
+    if (empLeaves.length > 0) {
+      const afterSessY =
+        (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
+        afterKpiY + 25;
+      autoTable(doc, {
+        startY: afterSessY + 3,
+        head: [['Giustificativo', 'Dal', 'Al', 'Ore', 'Stato', 'Protocollo INPS/INAIL', 'Note']],
+        body: empLeaves.map((l) => [
+          leaveTypeLabel(l.type),
+          formatDateIT(l.startDate),
+          formatDateIT(l.endDate),
+          l.hours.toFixed(1),
+          'Approvato',
+          l.protocolCode || '-',
+          l.notes || '-',
+        ]),
+        styles: { fontSize: 8, cellPadding: 2 },
+        headStyles: { fillColor: [51, 65, 85], textColor: 255 },
+      });
+    }
   }
 
   doc.save(`report_presenze_${startDate}_${endDate}.pdf`);

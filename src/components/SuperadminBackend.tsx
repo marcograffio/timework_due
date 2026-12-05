@@ -182,6 +182,27 @@ function generateQrSecret(): string {
   return out;
 }
 
+function getPreviousMonthBounds(): { start: string; end: string } {
+  const now = new Date();
+  const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+  const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), 1);
+  return {
+    start: formatIsoDate(prevStart),
+    end: formatIsoDate(prevEnd),
+  };
+}
+
+function openNativeDatePicker(e: React.MouseEvent<HTMLInputElement>): void {
+  const input = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+  if (typeof input.showPicker === 'function') {
+    try {
+      input.showPicker();
+    } catch {
+      // ignore when browser restricts programmatic showPicker
+    }
+  }
+}
+
 export function SuperadminBackend({
   currentUserEmail,
   currentUserUid,
@@ -229,6 +250,8 @@ export function SuperadminBackend({
   const [empSearch, setEmpSearch] = useState('');
   const [reportStart, setReportStart] = useState(monthBounds.start);
   const [reportEnd, setReportEnd] = useState(monthBounds.end);
+  const [logsFilterStart, setLogsFilterStart] = useState('');
+  const [logsFilterEnd, setLogsFilterEnd] = useState('');
   const [reportEmpId, setReportEmpId] = useState<string>('all');
   const [reportDept, setReportDept] = useState<string>('all');
   const [reportTerminalId, setReportTerminalId] = useState<string>('all');
@@ -3831,30 +3854,107 @@ export function SuperadminBackend({
               )}
             </section>
 
+            {(() => {
+              const filteredLogsList = activeLogs
+                .filter(
+                  (log) =>
+                    (!logsFilterStart || log.date >= logsFilterStart) &&
+                    (!logsFilterEnd || log.date <= logsFilterEnd)
+                )
+                .sort((a, b) => b.timestampMs - a.timestampMs);
+
+              return (
             <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                  Storico Timbrature Entrata / Uscita
-                </h2>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] tabular-nums">
-                    {activeLogs.length} eventi attivi
-                  </span>
-                  {trashedLogs.length > 0 && (
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                    Storico Timbrature Entrata / Uscita
+                  </h2>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] tabular-nums">
+                      {filteredLogsList.length} / {activeLogs.length} eventi attivi
+                    </span>
+                    {trashedLogs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('trash')}
+                        className="text-xs font-semibold text-[#D63F34] hover:underline"
+                      >
+                        Cestino ({trashedLogs.length}) →
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                      Periodo Dal
+                    </label>
+                    <input
+                      type="date"
+                      value={logsFilterStart}
+                      onClick={openNativeDatePicker}
+                      onChange={(e) => setLogsFilterStart(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                      Periodo Al
+                    </label>
+                    <input
+                      type="date"
+                      value={logsFilterEnd}
+                      onClick={openNativeDatePicker}
+                      onChange={(e) => setLogsFilterEnd(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setActiveTab('trash')}
-                      className="text-xs font-semibold text-[#D63F34] hover:underline"
+                      onClick={() => {
+                        const cur = getMonthBounds();
+                        setLogsFilterStart(cur.start);
+                        setLogsFilterEnd(cur.end);
+                      }}
+                      className="px-3 py-2 md:py-3 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27]"
                     >
-                      Cestino ({trashedLogs.length}) →
+                      Mese corrente
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prev = getPreviousMonthBounds();
+                        setLogsFilterStart(prev.start);
+                        setLogsFilterEnd(prev.end);
+                      }}
+                      className="px-3 py-2 md:py-3 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27]"
+                    >
+                      Mese scorso
+                    </button>
+                    {(logsFilterStart || logsFilterEnd) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogsFilterStart('');
+                          setLogsFilterEnd('');
+                        }}
+                        className="px-3 py-2 md:py-3 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100"
+                      >
+                        Tutte le date
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              {activeLogs.length === 0 ? (
+              {filteredLogsList.length === 0 ? (
                 <p className="p-8 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Nessuna timbratura attiva presente nel registro.
+                  {activeLogs.length === 0
+                    ? 'Nessuna timbratura attiva presente nel registro.'
+                    : 'Nessuna timbratura trovata nel periodo selezionato.'}
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -3874,9 +3974,7 @@ export function SuperadminBackend({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
-                      {[...activeLogs]
-                        .sort((a, b) => b.timestampMs - a.timestampMs)
-                        .map((log) => {
+                      {filteredLogsList.map((log) => {
                           const sessMeta = sessionByLogId.get(log.id);
                           const status =
                             log.validationStatus || sessMeta?.status || 'valid';
@@ -4028,6 +4126,8 @@ export function SuperadminBackend({
                 </div>
               )}
             </div>
+              );
+            })()}
           </div>
         )}
 
@@ -4160,29 +4260,69 @@ export function SuperadminBackend({
           <div className="space-y-6">
             {/* Filter & Export Bar */}
             <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Data Inizio
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                    Selezione Periodo &amp; Filtri Esportazione
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6]">
+                    Ogni export (CSV, Excel, PDF) genera un unico file ordinato e diviso chiaramente per dipendente.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = getMonthBounds();
+                      setReportStart(cur.start);
+                      setReportEnd(cur.end);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-200 dark:hover:bg-[#332D27]"
+                  >
+                    Mese corrente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prev = getPreviousMonthBounds();
+                      setReportStart(prev.start);
+                      setReportEnd(prev.end);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-200 dark:hover:bg-[#332D27]"
+                  >
+                    Mese scorso
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                    Periodo Dal (Data Inizio)
                   </label>
                   <input
                     type="date"
                     value={reportStart}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => setReportStart(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Data Fine
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                    Periodo Al (Data Fine)
                   </label>
                   <input
                     type="date"
                     value={reportEnd}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => setReportEnd(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Dipendente
@@ -4311,7 +4451,8 @@ export function SuperadminBackend({
                         reportSessions,
                         reportPayrollRows,
                         reportStart,
-                        reportEnd
+                        reportEnd,
+                        reportLeaves
                       );
                       void handleSaveReportSnapshot('csv', undefined, true);
                     }}
@@ -5776,6 +5917,7 @@ export function SuperadminBackend({
                     <input
                       type="date"
                       value={empForm.nextIncrementDate}
+                      onClick={openNativeDatePicker}
                       onChange={(e) =>
                         setEmpForm({
                           ...empForm,
@@ -5787,7 +5929,7 @@ export function SuperadminBackend({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                       Ore Sett.
@@ -5832,6 +5974,7 @@ export function SuperadminBackend({
                       type="date"
                       required
                       value={empForm.hireDate}
+                      onClick={openNativeDatePicker}
                       onChange={(e) =>
                         setEmpForm({ ...empForm, hireDate: e.target.value })
                       }
@@ -5845,6 +5988,7 @@ export function SuperadminBackend({
                     <input
                       type="date"
                       value={empForm.contractEndDate}
+                      onClick={openNativeDatePicker}
                       onChange={(e) =>
                         setEmpForm({
                           ...empForm,
@@ -6562,6 +6706,7 @@ export function SuperadminBackend({
                     type="date"
                     required
                     value={editLogForm.date}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => setEditLogForm((prev) => ({ ...prev, date: e.target.value }))}
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                   />
@@ -6576,7 +6721,7 @@ export function SuperadminBackend({
                     step={60}
                     value={editLogForm.time}
                     onChange={(e) => setEditLogForm((prev) => ({ ...prev, time: e.target.value }))}
-                    className="w-full px-3 py-2 text-sm font-mono font-bold border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                    className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono font-bold border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                   />
                   <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
                     Es: imposta <strong className="text-slate-800 dark:text-[#F5F3EE]">19:00</strong> per correggere un’entrata errata.
@@ -6679,7 +6824,7 @@ export function SuperadminBackend({
             role="dialog"
             aria-modal="true"
           >
-            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-md w-full overflow-hidden shadow-xl">
+            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full overflow-hidden shadow-xl">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
                 <div>
                   <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
@@ -6827,7 +6972,7 @@ export function SuperadminBackend({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                       Giorno di riferimento timbratura
@@ -6836,6 +6981,7 @@ export function SuperadminBackend({
                       type="date"
                       required
                       value={manualLogForm.date}
+                      onClick={openNativeDatePicker}
                       onChange={(e) => {
                         setManualLogError('');
                         setManualLogForm({ ...manualLogForm, date: e.target.value });
@@ -6855,7 +7001,7 @@ export function SuperadminBackend({
                         setManualLogError('');
                         setManualLogForm({ ...manualLogForm, time: e.target.value });
                       }}
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                      className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
                     />
                   </div>
                 </div>
@@ -6943,7 +7089,7 @@ export function SuperadminBackend({
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-md w-full overflow-hidden">
+          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
                 Registra Assenza, Malattia o Infortunio
@@ -7000,7 +7146,7 @@ export function SuperadminBackend({
                   <option value="congedo">Congedo</option>
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Dal
@@ -7009,6 +7155,7 @@ export function SuperadminBackend({
                     type="date"
                     required
                     value={adminLeaveForm.startDate}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => {
                       const nextStart = e.target.value;
                       const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
@@ -7035,17 +7182,18 @@ export function SuperadminBackend({
                           : {}),
                       });
                     }}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Al
                   </label>
                   <input
                     type="date"
                     required
                     value={adminLeaveForm.endDate}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => {
                       const nextEnd = e.target.value;
                       const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
@@ -7072,7 +7220,7 @@ export function SuperadminBackend({
                           : {}),
                       });
                     }}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
                   />
                 </div>
               </div>

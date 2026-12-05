@@ -60,6 +60,29 @@
   }
 }
 
+/* Desktop: make date inputs and native calendar triggers ~2x larger and effortless to click */
+@media (min-width: 768px) {
+  input[type="date"] {
+    min-height: 64px;
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+    padding-left: 1rem;
+    padding-right: 1rem;
+    font-size: 1.125rem;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    width: 2rem;
+    height: 2rem;
+    cursor: pointer;
+    transform: scale(1.35);
+    transform-origin: center;
+    margin-left: 0.35rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
