@@ -4,8 +4,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Camera,
-  ImageUp,
-  KeyRound,
   Loader2,
   Lock,
   MapPin,
@@ -22,7 +20,7 @@ import {
   requestBrowserPosition,
 } from '../utils/geo';
 import { getAnchoredNow, syncServerTime, type AnchoredClockSnapshot } from '../utils/offlineQueue';
-import { decodeQrFromImageFile, parseQrPayload } from '../utils/qrImageDecoder';
+import { parseQrPayload } from '../utils/qrImageDecoder';
 import {
   getCachedEmployeeTotpSeed,
   getCachedTerminals,
@@ -94,7 +92,6 @@ export function QrScannerModal({
   const rawId = useId().replace(/:/g, '');
   const readerId = `qr_reader_${rawId}`;
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gpsCheckSeqRef = useRef(0);
 
   const [step, setStep] = useState<'scan' | 'totp'>('scan');
@@ -103,11 +100,9 @@ export function QrScannerModal({
 
   const [cameraError, setCameraError] = useState<string>('');
   const [cameraActive, setCameraActive] = useState(false);
-  const [manualCode, setManualCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [scanningFile, setScanningFile] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [totpExpiredNotice, setTotpExpiredNotice] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
@@ -456,9 +451,7 @@ export function QrScannerModal({
       setStep('scan');
       setSelectedTerminal(null);
       setTotpCode('');
-      setManualCode('');
       setNote('');
-      setScanningFile(false);
       setValidationError('');
       setCameraError('');
       setTotpExpiredNotice(false);
@@ -574,37 +567,7 @@ export function QrScannerModal({
     return () => clearInterval(interval);
   }, [open, step, requireDisplayTotp]);
 
-  const handleFileUpload = async (e: React.FormEvent<HTMLInputElement>) => {
-    const target = e.currentTarget;
-    const file = target.files?.[0];
-    if (!file || scanningFile) return;
-    setScanningFile(true);
-    setValidationError('');
-    try {
-      await stopCamera();
-      const decoded = await decodeQrFromImageFile(file, `${readerId}_file`);
-      if (!decoded) {
-        setValidationError(
-          'Nessun QR Code rilevato nella foto. Inquadra il QR da vicino evitando riflessi e mantenendo visibile il bordo bianco attorno al codice.'
-        );
-        return;
-      }
-      await handleQrResolved(decoded, 'qr_file');
-    } catch {
-      setValidationError(
-        'Impossibile leggere un QR Code valido dall’immagine selezionata.'
-      );
-    } finally {
-      setScanningFile(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
 
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualCode.trim()) return;
-    await handleQrResolved(manualCode.trim(), 'qr_code_manual');
-  };
 
   /**
    * Step 2 submission:
@@ -798,7 +761,6 @@ export function QrScannerModal({
         isMockGps: false,
       });
 
-      setManualCode('');
       setTotpCode('');
       setNote('');
       setSelectedTerminal(null);
@@ -940,61 +902,7 @@ export function QrScannerModal({
                 </div>
               )}
 
-              <div className="pt-3 border-t border-[#E4E2DD] dark:border-[#332D27] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">
-                    Alternative al lettore camera
-                  </span>
-                  <label
-                    className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl transition-colors whitespace-nowrap shrink-0 ${
-                      scanningFile ? 'opacity-60 cursor-wait pointer-events-none' : 'cursor-pointer'
-                    }`}
-                  >
-                    {scanningFile ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Lettura foto QR...
-                      </>
-                    ) : (
-                      <>
-                        <ImageUp className="w-3.5 h-3.5" />
-                        Carica immagine QR
-                      </>
-                    )}
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      disabled={scanningFile}
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
 
-                <form onSubmit={handleManualSubmit} className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <KeyRound className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={manualCode}
-                      onChange={(e) => setManualCode(e.target.value)}
-                      placeholder="Codice terminale (es. QR-INGRESSO-01)"
-                      className="w-full min-h-[44px] pl-9 pr-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={!manualCode.trim()}
-                    className="min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
-                  >
-                    Avanti
-                  </button>
-                </form>
-                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                  L’accesso con codice terminale richiede comunque il doppio controllo (codice Display Sede TOTP oppure verifica GPS + codice random).
-                </p>
-              </div>
             </>
           ) : (
             <form onSubmit={handleConfirmTotpAndPunch} className="space-y-4">
