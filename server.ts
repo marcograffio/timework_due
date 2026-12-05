@@ -6,7 +6,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 
 const PORT = 3000;
-const TERMINAL_TOTP_PERIOD_SECONDS = 20;
+const TERMINAL_TOTP_PERIOD_SECONDS = 30;
 const AUTH_2FA_PERIOD_SECONDS = 30;
 const TOTP_DIGITS = 6;
 const MAX_CLOCK_DRIFT_MS = 120_000; // 2 minutes tolerance

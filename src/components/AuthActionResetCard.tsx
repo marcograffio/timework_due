@@ -187,7 +187,7 @@ export function AuthActionResetCard({
             <span className="truncate">PresenzeQR</span>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <RefreshButton compact />
+            <RefreshButton />
             <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />
           </div>
         </header>

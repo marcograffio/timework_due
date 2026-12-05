@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import { Download, FileCode2, Image as ImageIcon, Printer } from 'lucide-react';
 import type { QrTheme, Terminal } from '../types';
 
-export function buildTerminalQrPayload(terminal: Terminal): string {
+function buildTerminalQrPayload(terminal: Terminal): string {
   return `PRESENZA_QR:${terminal.id}:${terminal.qrSecret}`;
 }
 
@@ -22,7 +22,7 @@ interface QrThemePalette {
   bgRgb: [number, number, number];
 }
 
-export const QR_THEME_PALETTES: Record<QrTheme, QrThemePalette> = {
+const QR_THEME_PALETTES: Record<QrTheme, QrThemePalette> = {
   bauhaus: {
     bg: '#F7F7F5',
     surface: '#FFFFFF',

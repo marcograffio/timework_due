@@ -1,5 +1,22 @@
-export const DEV_SECURITY_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+const DEV_SECURITY_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const DEV_SECURITY_STORAGE_KEY = 'presenzaqr_dev_security_bypass_v1';
+
+export function isDevSecurityBypassEnvironmentAllowed(): boolean {
+  if (typeof window === 'undefined') {
+    return Boolean(import.meta.env?.DEV);
+  }
+  const host = (window.location.hostname || '').toLowerCase();
+  if (host.startsWith('ais-pre-')) {
+    return false;
+  }
+  return Boolean(
+    import.meta.env?.DEV ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '[::1]' ||
+      host.startsWith('ais-dev-')
+  );
+}
 
 export interface DevSecurityBypassState {
   disabled: boolean;
@@ -21,7 +38,7 @@ const DEFAULT_STATE: DevSecurityBypassState = {
 export function readDevSecurityBypassState(
   now: number = Date.now()
 ): DevSecurityReadResult {
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || !isDevSecurityBypassEnvironmentAllowed()) {
     return { state: DEFAULT_STATE, autoReactivated: false };
   }
   try {
@@ -59,6 +76,9 @@ export function writeDevSecurityBypassState(
   disabled: boolean,
   now: number = Date.now()
 ): DevSecurityBypassState {
+  if (!isDevSecurityBypassEnvironmentAllowed()) {
+    return DEFAULT_STATE;
+  }
   const next: DevSecurityBypassState = disabled
     ? {
         disabled: true,
@@ -83,6 +103,9 @@ export function writeDevSecurityBypassState(
 export function touchDevSecurityBypassActivity(
   now: number = Date.now()
 ): DevSecurityReadResult {
+  if (!isDevSecurityBypassEnvironmentAllowed()) {
+    return { state: DEFAULT_STATE, autoReactivated: false };
+  }
   const current = readDevSecurityBypassState(now);
   if (!current.state.disabled) {
     return current;
@@ -109,7 +132,7 @@ export function getRemainingBypassMs(
   state: DevSecurityBypassState,
   now: number = Date.now()
 ): number {
-  if (!state.disabled) return 0;
+  if (!isDevSecurityBypassEnvironmentAllowed() || !state.disabled) return 0;
   return Math.max(
     0,
     DEV_SECURITY_IDLE_TIMEOUT_MS - Math.max(0, now - state.lastActivityMs)

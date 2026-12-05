@@ -37,8 +37,6 @@ import {
 interface CompanyBackupsPanelProps {
   companyId: string;
   companyName: string;
-  currentUserEmail: string;
-  currentUserUid: string;
   isSuperadminAssistMode?: boolean;
   todayIso: string;
   logs: AttendanceLog[];
@@ -85,8 +83,6 @@ function formatDateTimeIT(ms: number): string {
 export function CompanyBackupsPanel({
   companyId,
   companyName,
-  currentUserEmail,
-  currentUserUid,
   isSuperadminAssistMode = false,
   todayIso,
   logs,

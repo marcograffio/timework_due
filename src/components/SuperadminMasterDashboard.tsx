@@ -9,10 +9,7 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
-  Building2,
-  Calendar,
   CheckCircle2,
-  Euro,
   Eye,
   LogIn,
   PauseCircle,
@@ -22,7 +19,6 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';

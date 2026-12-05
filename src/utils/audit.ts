@@ -9,7 +9,7 @@ const MAX_FALLBACK_ENTRIES = 100;
  * Masks an email address preserving only minimal diagnostic context (GDPR PII minimization).
  * Example: "mario.rossi@azienda.it" -> "ma***@azienda.it"
  */
-export function maskEmail(email: string | null | undefined): string {
+function maskEmail(email: string | null | undefined): string {
   if (!email) return 'utente-anonimo';
   const cleaned = email.trim().toLowerCase();
   const atIdx = cleaned.indexOf('@');
@@ -24,7 +24,7 @@ export function maskEmail(email: string | null | undefined): string {
  * Masks sensitive Personal Identifiable Information (PII) and redacts any accidental
  * API keys, Bearer tokens, or password patterns before saving to the Audit Log.
  */
-export function sanitizeAuditText(raw: string, maxLength = 480): string {
+function sanitizeAuditText(raw: string, maxLength = 480): string {
   let out = raw;
 
   // 1. Vault Guard: redact any API keys, Bearer tokens, or password assignments

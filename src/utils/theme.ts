@@ -4,7 +4,7 @@ export type ThemeMode = 'light' | 'dark';
 
 const THEME_STORAGE_KEY = 'presenzaqr_theme_v1';
 
-export function getInitialTheme(): ThemeMode {
+function getInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'dark';
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -17,7 +17,7 @@ export function getInitialTheme(): ThemeMode {
   return 'dark';
 }
 
-export function applyThemeToDom(mode: ThemeMode): void {
+function applyThemeToDom(mode: ThemeMode): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   if (mode === 'dark') {
@@ -32,7 +32,7 @@ export function applyThemeToDom(mode: ThemeMode): void {
   }
 }
 
-export function detectMacInlineTitlebar(): boolean {
+function detectMacInlineTitlebar(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return false;
   }

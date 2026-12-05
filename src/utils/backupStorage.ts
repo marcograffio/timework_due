@@ -8,7 +8,7 @@ const BACKUPS_CACHE_KEY = 'presenzaqr_company_backups_v1';
 const DAILY_BACKUP_SENTINEL_KEY = 'presenzaqr_daily_backup_sentinel_v1';
 
 // Keep each JSON payload well within Firestore's 1 MiB document ceiling
-export const MAX_BACKUP_JSON_CHARS = 350_000;
+const MAX_BACKUP_JSON_CHARS = 350_000;
 
 export type SerializedBackupAttendance = Omit<AttendanceLog, 'createdAt'>;
 export type SerializedBackupLeave = Omit<LeaveRequest, 'createdAt' | 'updatedAt'>;
@@ -121,7 +121,7 @@ function compactLeaveRequest(leave: LeaveRequest): SerializedBackupLeave {
   return clean;
 }
 
-export function serializeBackupScope<T>(
+function serializeBackupScope<T>(
   items: T[],
   mapFn: (item: T) => unknown,
   sortNewestFirst: (a: T, b: T) => number

@@ -22,7 +22,6 @@ import {
   Fingerprint,
   Home,
   KeyRound,
-  Lock,
   LogIn,
   LogOut,
   Mail,
@@ -89,6 +88,7 @@ import {
 import { evaluatePasswordPolicy, PASSWORD_POLICY_ERROR } from '../utils/passwordPolicy';
 import { cacheEmployeeTotpSeed, cacheSyncedTerminals } from '../utils/totp';
 import { BrandMark } from './BauhausArt';
+import { DynamicEmployeeQrCard } from './DynamicEmployeeQrCard';
 import type { LegalTab } from './LegalComplianceModal';
 import { QrScannerModal, type VerifiedPunchPayload } from './QrScannerModal';
 
@@ -98,7 +98,6 @@ interface EmployeePortalProps {
   terminals: Terminal[];
   logs: AttendanceLog[];
   leaves: LeaveRequest[];
-  onLockApp?: () => void;
   onBiometricChange?: (enrolled: boolean) => void;
   onOpenLegalModal?: (tab: LegalTab) => void;
   onEmployeeUpdated?: (updated: Employee) => void;
@@ -207,7 +206,6 @@ export function EmployeePortal({
   terminals,
   logs,
   leaves,
-  onLockApp,
   onBiometricChange,
   onOpenLegalModal,
   onEmployeeUpdated,
@@ -617,8 +615,6 @@ export function EmployeePortal({
     rangeDates.length > 0
       ? excludedDates.filter((iso) => iso >= startDate && iso <= endDate).length
       : Math.min(calendarDaysInRange, extraRestCount);
-
-  const workingDaysInRange = Math.max(0, calendarDaysInRange - effectiveRestCount);
 
   const syncHoursFromCounts = (calDays: number, restCnt: number, subHours = 0) => {
     const workDays = Math.max(0, calDays - restCnt);
@@ -1184,19 +1180,6 @@ export function EmployeePortal({
             <span className="font-mono tabular-nums">
               Matricola {employee.badgeCode}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined') {
-                  window.location.reload();
-                }
-              }}
-              title="Aggiorna dati e connessione (senza uscire dall'account)"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-[#ECECE9] dark:bg-[#26221E] hover:bg-[#2D251F] hover:text-white dark:hover:bg-[#3A322B] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg transition-colors ml-1"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Aggiorna</span>
-            </button>
           </div>
         </div>
 
@@ -1399,42 +1382,11 @@ export function EmployeePortal({
             </section>
 
             {company?.dynamicQrReaderEnabled && (
-              <section className="bg-gradient-to-br from-indigo-950/90 to-slate-900 border border-indigo-500/30 rounded-2xl p-4 sm:p-6 text-white space-y-4 shadow-lg">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
-                      <QrCode className="w-5 h-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-bold tracking-tight">
-                        QR Dinamico Personale (Anti-Clonazione)
-                      </h3>
-                      <p className="text-xs text-indigo-200/80">
-                        Codice rotativo personale per lettore di sede (si aggiorna automaticamente ogni 30s).
-                      </p>
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-indigo-300 bg-indigo-500/20 border border-indigo-500/30 rounded-full shrink-0">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    Attivo
-                  </span>
-                </div>
-
-                <div className="bg-white/10 border border-indigo-400/20 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div className="space-y-1 text-center sm:text-left min-w-0 max-w-full">
-                    <div className="text-xs text-indigo-200">Il tuo token rotativo badge:</div>
-                    <div className="text-base sm:text-lg font-mono font-bold tracking-widest text-indigo-300 break-all">
-                      {employee.badgeCode}-{Math.floor(Date.now() / 30000).toString(36).toUpperCase()}
-                    </div>
-                    <div className="text-[11px] text-indigo-200/70">
-                      Mostra questo codice o inquadralo sul lettore della sede aziendale.
-                    </div>
-                  </div>
-                  <div className="bg-white p-3 rounded-xl shadow-inner text-slate-900 text-center font-mono text-xs font-bold shrink-0">
-                    [QR DINAMICO]
-                  </div>
-                </div>
-              </section>
+              <DynamicEmployeeQrCard
+                employee={employee}
+                companyId={company.companyId || employee.companyId || 'main'}
+                terminals={terminals}
+              />
             )}
 
             {/* Metric Strip with Bauhaus Progress Rings */}
@@ -1856,15 +1808,6 @@ export function EmployeePortal({
                     Straordinari
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] whitespace-nowrap shrink-0"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  Timbra ora
-                </button>
               </div>
             </div>
 
@@ -1874,7 +1817,7 @@ export function EmployeePortal({
                   Nessuna timbratura trovata
                 </p>
                 <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
-                  Usa il pulsante “Timbra ora” per registrare la tua entrata o uscita.
+                  Usa il pulsante “Scansiona QR” nella scheda Oggi per registrare la tua entrata o uscita.
                 </p>
               </div>
             ) : (
@@ -2514,25 +2457,13 @@ export function EmployeePortal({
 
                 <div className="flex flex-wrap items-center gap-2">
                   {bioEnrolledForMe ? (
-                    <>
-                      {onLockApp && (
-                        <button
-                          type="button"
-                          onClick={onLockApp}
-                          className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#3A322B] rounded-xl hover:bg-[#1F1915] transition-colors whitespace-nowrap"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          Blocca ora
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleDisableBiometrics}
-                        className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-[#D63F34] bg-[#D63F34]/10 rounded-xl hover:bg-[#D63F34]/15 transition-colors whitespace-nowrap"
-                      >
-                        Disattiva
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={handleDisableBiometrics}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-[#D63F34] bg-[#D63F34]/10 rounded-xl hover:bg-[#D63F34]/15 transition-colors whitespace-nowrap"
+                    >
+                      Disattiva Face ID / Impronta
+                    </button>
                   ) : (
                     <button
                       type="button"

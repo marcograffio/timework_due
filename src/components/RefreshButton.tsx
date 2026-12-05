@@ -1,11 +1,7 @@
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 
-interface RefreshButtonProps {
-  compact?: boolean;
-}
-
-export function RefreshButton({ compact: _compact = false }: RefreshButtonProps) {
+export function RefreshButton() {
   const [refreshing, setRefreshing] = useState(false);
 
   const handleRefresh = async () => {

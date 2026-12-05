@@ -10,7 +10,6 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
-  Archive,
   ArrowLeft,
   Building2,
   CalendarClock,
@@ -21,37 +20,25 @@ import {
   Copy,
   Crosshair,
   DatabaseBackup,
-  Download,
-  ExternalLink,
   Eye,
   EyeOff,
   FileSpreadsheet,
-  FileText,
-  Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   Link2,
   Lock,
-  Mail,
-  MapPin,
-  Maximize2,
   Menu,
-  Palette,
   PauseCircle,
   Pencil,
   PlayCircle,
   Plus,
   QrCode,
   RefreshCw,
-  RotateCcw,
-  Save,
+  ScanQrCode,
   Search,
   Shield,
-  ShieldAlert,
   ShieldCheck,
-  SlidersHorizontal,
   Trash2,
-  Upload,
   UserCheck,
   Users,
   X,
@@ -95,9 +82,7 @@ import {
   contractTypeLabel,
   countCalendarDays,
   formatDateIT,
-  formatHours,
   formatIsoDate,
-  formatMinutesAsHHMM,
   formatTimeIT,
   getDefaultRestDays,
   type LatePenaltyConfig,
@@ -108,10 +93,6 @@ import {
 } from '../utils/calculations';
 import {
   buildSavedReportSnapshotJson,
-  exportReportCSV,
-  exportReportExcel,
-  exportReportPDF,
-  exportSavedReportAs,
   getCleanPayrollRows,
 } from '../utils/exports';
 import {
@@ -130,20 +111,33 @@ import { getAnchoredNow, syncServerTime } from '../utils/offlineQueue';
 import {
   generateTotpCode,
   generateTotpSeed,
-  getCountdownVisualState,
   resolveTerminalTotpSeed,
-  TOTP_PERIOD_SECONDS,
 } from '../utils/totp';
 import { recordAuditLog } from '../utils/audit';
 import { AuditLogViewer } from './AuditLogViewer';
 import { CompanyBackupsPanel } from './CompanyBackupsPanel';
+import { buildFormattedAddress } from './CompanyProfileFormFields';
+import { KioskQrReaderModal } from './KioskQrReaderModal';
+import { BackendOverviewTab } from './backend/BackendOverviewTab';
+import { BackendTerminalsTab } from './backend/BackendTerminalsTab';
+import { BackendReportsTab } from './backend/BackendReportsTab';
+import { BackendTrashTab } from './backend/BackendTrashTab';
+import { BackendSettingsTab } from './backend/BackendSettingsTab';
 import {
-  buildFormattedAddress,
-  COMPANY_CONTROL_CLASS,
-  COMPANY_LABEL_CLASS,
-  CompanyAddressAndContactsFields,
-} from './CompanyProfileFormFields';
-import { QrCodeDisplay } from './QrCodeDisplay';
+  ConfirmDeleteEmployeeModal,
+  ConfirmDeleteTerminalModal,
+  ConfirmTrashActionModal,
+  KioskDisplayModal,
+  ResetPasswordModal,
+  ViewEmployeeModal,
+} from './backend/BackendModals';
+import {
+  type AdminTab,
+  type CompanySettingsFormState,
+  type ConfirmTrashAction,
+  isForgottenCloseNote,
+  type QrBrandFormState,
+} from './backend/types';
 
 const WEEKDAY_LABELS: { day: number; short: string }[] = [
   { day: 1, short: 'Lun' },
@@ -154,19 +148,6 @@ const WEEKDAY_LABELS: { day: number; short: string }[] = [
   { day: 6, short: 'Sab' },
   { day: 0, short: 'Dom' },
 ];
-
-type AdminTab =
-  | 'settings'
-  | 'overview'
-  | 'employees'
-  | 'terminals'
-  | 'logs'
-  | 'leaves'
-  | 'reports'
-  | 'features'
-  | 'backups'
-  | 'audit'
-  | 'trash';
 
 interface SuperadminBackendProps {
   currentUserEmail: string;
@@ -232,20 +213,14 @@ export function SuperadminBackend({
     text: string;
   } | null>(null);
   const [inlineSavedSection, setInlineSavedSection] = useState<
-    'settings' | 'features' | 'qrBrand' | null
+    'settings' | 'qrBrand' | null
   >(null);
   const [termToDelete, setTermToDelete] = useState<Terminal | null>(null);
   const [deletingTerm, setDeletingTerm] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const autoBackupInFlightRef = useRef<Record<string, boolean>>({});
-  const [confirmTrashAction, setConfirmTrashAction] = useState<
-    | { kind: 'log'; log: AttendanceLog }
-    | { kind: 'report'; report: SavedReport }
-    | { kind: 'delete_selected'; logIds: string[]; reportIds: string[] }
-    | { kind: 'empty_trash' }
-    | null
-  >(null);
+  const [confirmTrashAction, setConfirmTrashAction] = useState<ConfirmTrashAction | null>(null);
   const [selectedTrashLogIds, setSelectedTrashLogIds] = useState<string[]>([]);
   const [selectedTrashReportIds, setSelectedTrashReportIds] = useState<string[]>([]);
   const [executingTrashAction, setExecutingTrashAction] = useState(false);
@@ -261,11 +236,12 @@ export function SuperadminBackend({
   const [reportDept, setReportDept] = useState<string>('all');
   const [reportTerminalId, setReportTerminalId] = useState<string>('all');
 
-  // Live TOTP display state per terminal
+  // Live TOTP display & Kiosk Scanner state per terminal
   const [totpByTerminal, setTotpByTerminal] = useState<
     Record<string, { code: string; remainingSeconds: number }>
   >({});
   const [kioskTerminal, setKioskTerminal] = useState<Terminal | null>(null);
+  const [kioskScannerOpen, setKioskScannerOpen] = useState(false);
   const [resolvingLogKey, setResolvingLogKey] = useState<string | null>(null);
 
   // Employee modal state
@@ -452,10 +428,11 @@ export function SuperadminBackend({
   };
 
   // Company settings & QR branding form
-  const [settingsForm, setSettingsForm] = useState(buildSettingsFormState);
+  const [settingsForm, setSettingsForm] =
+    useState<CompanySettingsFormState>(buildSettingsFormState);
   const [savingSettings, setSavingSettings] = useState(false);
 
-  const [qrBrandForm, setQrBrandForm] = useState({
+  const [qrBrandForm, setQrBrandForm] = useState<QrBrandFormState>({
     companyName: company.companyName,
     logoDataUrl: company.logoDataUrl || '',
     qrTagline:
@@ -629,9 +606,6 @@ export function SuperadminBackend({
       ),
     [employees]
   );
-
-  const isForgottenCloseNote = (text?: string) =>
-    Boolean(text && text.toLowerCase().includes('chiusura dimenticata'));
 
   const pendingEmployees = useMemo(
     () => employees.filter((e) => e.status === 'pending'),
@@ -1271,10 +1245,6 @@ export function SuperadminBackend({
     } finally {
       setDeletingEmp(false);
     }
-  };
-
-  const handleDeleteEmployee = async (emp: Employee) => {
-    setEmpToDelete(emp);
   };
 
   const openCreateTerminal = () => {
@@ -2427,14 +2397,12 @@ export function SuperadminBackend({
         });
       }
       await writeCompanySettingsWithFallback('main');
-      setInlineSavedSection(activeTab === 'features' ? 'features' : 'settings');
+      setInlineSavedSection('settings');
       setBanner({
         kind: 'success',
         text: usedCoreFallback
           ? 'Dati aziendali principali salvati. Per salvare tutti i flag estesi, aggiorna le regole Firestore pubblicate in Console.'
-          : activeTab === 'features'
-            ? 'Funzioni e regole app salvate correttamente.'
-            : 'Dati aziendali salvati correttamente.',
+          : 'Impostazioni aziendali e regole operative salvate correttamente.',
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `companySettings/${activeCompanyId}`);
@@ -2509,14 +2477,13 @@ export function SuperadminBackend({
     icon: typeof LayoutDashboard;
     badge?: number;
   }[] = [
-    { id: 'settings', label: 'Dati Azienda', icon: Building2 },
+    { id: 'settings', label: 'Impostazioni & Regole', icon: Building2 },
     { id: 'overview', label: 'Panoramica', icon: LayoutDashboard },
     { id: 'employees', label: 'Dipendenti e Contratti', icon: Users },
     { id: 'terminals', label: 'Terminali QR', icon: QrCode },
     { id: 'logs', label: 'Registro Timbrature', icon: Clock },
     { id: 'leaves', label: 'Ferie, ROL, Malattia, Infortuni', icon: CalendarClock },
     { id: 'reports', label: 'Report e Esportazioni', icon: FileSpreadsheet },
-    { id: 'features', label: 'Funzioni & Regole App', icon: SlidersHorizontal },
     {
       id: 'backups',
       label: 'Backup & Ripristino',
@@ -2810,14 +2777,26 @@ export function SuperadminBackend({
               </div>
             )}
             {activeTab === 'terminals' && (
-              <button
-                type="button"
-                onClick={openCreateTerminal}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                Nuovo Terminale QR
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={!terminals.some((t) => t.active) || employees.length === 0}
+                  onClick={() => setKioskScannerOpen(true)}
+                  title="Avvia il Lettore Sede per scansionare i QR Dinamici mostrati dallo smartphone dei dipendenti"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#D63F34] rounded-lg hover:bg-[#BC3329] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ScanQrCode className="w-4 h-4" />
+                  Avvia Lettore Sede
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateTerminal}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  Nuovo Terminale QR
+                </button>
+              </div>
             )}
             {activeTab === 'logs' && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2983,314 +2962,21 @@ export function SuperadminBackend({
 
         {/* OVERVIEW TAB */}
         {activeTab === 'overview' && (
-          <div className="space-y-6">
-            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-[#332D27]">
-              <div className="p-5 space-y-1">
-                <div className="text-xs font-medium text-slate-500 dark:text-[#B8B0A6]">
-                  Dipendenti Registrati
-                </div>
-                <div className="text-2xl font-semibold text-slate-900 dark:text-[#F5F3EE] font-mono tabular-nums">
-                  {employees.filter((e) => e.status === 'active').length}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-[#B8B0A6] tabular-nums">
-                  In attesa attivazione: {pendingEmployees.length}
-                </div>
-              </div>
-              <div className="p-5 space-y-1">
-                <div className="text-xs font-medium text-slate-500 dark:text-[#B8B0A6]">
-                  In Servizio Oggi
-                </div>
-                <div className="text-2xl font-semibold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
-                  {currentlyClockedIn.length}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Turni aperti con timbratura QR
-                </div>
-              </div>
-              <div className="p-5 space-y-1">
-                <div className="text-xs font-medium text-slate-500 dark:text-[#B8B0A6]">
-                  Richieste da Approvare
-                </div>
-                <div className="text-2xl font-semibold text-amber-700 dark:text-amber-400 font-mono tabular-nums">
-                  {pendingLeaves.length}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Ferie, permessi, malattia o infortuni
-                </div>
-              </div>
-              <div className="p-5 space-y-1">
-                <div className="text-xs font-medium text-slate-500 dark:text-[#B8B0A6]">
-                  Terminali QR Attivi
-                </div>
-                <div className="text-2xl font-semibold text-slate-900 dark:text-[#F5F3EE] font-mono tabular-nums">
-                  {terminals.filter((t) => t.active).length}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Su {terminals.length} configurati
-                </div>
-              </div>
-            </div>
-
-            {pastOpenShifts.length > 0 && (
-              <section className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/60 rounded-xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-amber-200 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                    <h2 className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-                      Turni Aperti Senza Uscita ({pastOpenShifts.length})
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => openCloseForgottenPunch()}
-                    disabled={terminals.length === 0}
-                    className="px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-300 hover:bg-amber-200 rounded-lg whitespace-nowrap"
-                  >
-                    Chiudi Timbratura
-                  </button>
-                </div>
-                <ul className="divide-y divide-amber-200/70 dark:divide-amber-800/40">
-                  {pastOpenShifts.map((s) => (
-                    <li
-                      key={s.id}
-                      className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                    >
-                      <div>
-                        <span className="font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                          {s.employeeName}
-                        </span>{' '}
-                        <span className="text-slate-600 dark:text-[#B8B0A6]">
-                          ({s.badgeCode}) · Entrata il{' '}
-                          <span className="font-mono font-semibold">
-                            {formatDateIT(s.date)}
-                          </span>{' '}
-                          alle{' '}
-                          <span className="font-mono font-semibold">
-                            {formatTimeIT(s.inTimeMs)}
-                          </span>{' '}
-                          su {s.inTerminal}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {(() => {
-                          const inLog = logs.find((l) => l.id === s.inLogId);
-                          if (!inLog) return null;
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => openEditLog(inLog)}
-                              title="Modifica orario timbratura di entrata"
-                              className="px-2.5 py-1.5 font-semibold text-xs text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#26221E] rounded-lg inline-flex items-center gap-1"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              Modifica entrata
-                            </button>
-                          );
-                        })()}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openCloseForgottenPunch({
-                              employeeId: s.employeeId,
-                              date: s.date,
-                              terminalId: s.inTerminalId,
-                            })
-                          }
-                          className="px-3 py-1.5 font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg whitespace-nowrap shrink-0"
-                        >
-                          Chiudi uscita dimenticata
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-              {/* Present Today */}
-              <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Presenti in Sede Oggi ({formatDateIT(todayIso)})
-                  </h2>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => openCloseForgottenPunch()}
-                      disabled={employees.length === 0 || terminals.length === 0}
-                      className="text-xs font-semibold text-amber-700 dark:text-[#F8D477] hover:underline disabled:opacity-50"
-                    >
-                      Chiudi timbratura
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('logs')}
-                      className="text-xs font-medium text-blue-700 dark:text-[#E6A100] hover:underline"
-                    >
-                      Vedi registro completo
-                    </button>
-                  </div>
-                </div>
-                {currentlyClockedIn.length === 0 ? (
-                  <p className="p-6 text-xs text-slate-500 dark:text-[#B8B0A6] text-center">
-                    Nessun dipendente attualmente in servizio oggi.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                          <th className="py-2.5 px-4">Dipendente</th>
-                          <th className="py-2.5 px-4">Reparto</th>
-                          <th className="py-2.5 px-4">Entrata</th>
-                          <th className="py-2.5 px-4">Terminale</th>
-                          <th className="py-2.5 px-4 text-right">Azione</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
-                        {currentlyClockedIn.map((s) => {
-                          const inLog = logs.find((l) => l.id === s.inLogId);
-                          return (
-                            <tr key={s.id}>
-                              <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
-                                {s.employeeName}
-                              </td>
-                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
-                                {s.department}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono text-xs text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                {formatTimeIT(s.inTimeMs)}
-                              </td>
-                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
-                                {s.inTerminal}
-                              </td>
-                              <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  {inLog && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditLog(inLog)}
-                                      title="Modifica orario di entrata in corso"
-                                      className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 border border-blue-200 dark:border-blue-800/50 rounded-md inline-flex items-center gap-1"
-                                    >
-                                      <Pencil className="w-3 h-3" />
-                                      Modifica entrata
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      openCloseForgottenPunch({
-                                        employeeId: s.employeeId,
-                                        date: s.date,
-                                        terminalId: s.inTerminalId,
-                                      })
-                                    }
-                                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-md"
-                                  >
-                                    Chiudi uscita
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-
-              {/* Pending Approvals */}
-              <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Azioni in Attesa
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('leaves')}
-                    className="text-xs font-medium text-blue-700 dark:text-[#E6A100] hover:underline"
-                  >
-                    Gestisci assenze
-                  </button>
-                </div>
-
-                {pendingEmployees.length === 0 && pendingLeaves.length === 0 ? (
-                  <p className="p-6 text-xs text-slate-500 dark:text-[#B8B0A6] text-center">
-                    Nessuna registrazione o richiesta in sospeso.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 dark:divide-[#332D27]">
-                    {pendingEmployees.map((emp) => (
-                      <li
-                        key={emp.id}
-                        className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                            Nuova registrazione: {emp.firstName} {emp.lastName}
-                          </div>
-                          <div className="text-slate-500 dark:text-[#B8B0A6]">
-                            {emp.email} · Reparto {emp.department}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleQuickApproveEmployee(emp)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 whitespace-nowrap shrink-0"
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          Attiva
-                        </button>
-                      </li>
-                    ))}
-                    {pendingLeaves.map((req) => (
-                      <li
-                        key={req.id}
-                        className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                            {leaveTypeLabel(req.type)} · {req.employeeName} (
-                            <span className="font-mono tabular-nums">
-                              {req.hours} h
-                            </span>
-                            )
-                          </div>
-                          <div className="text-slate-500 dark:text-[#B8B0A6] font-mono tabular-nums">
-                            {formatDateIT(req.startDate)} →{' '}
-                            {formatDateIT(req.endDate)}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleLeaveDecision(req, 'approved')
-                            }
-                            className="px-2.5 py-1.5 font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
-                          >
-                            Approva
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleLeaveDecision(req, 'rejected')
-                            }
-                            className="px-2.5 py-1.5 font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100"
-                          >
-                            Rifiuta
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </div>
-          </div>
+          <BackendOverviewTab
+            todayIso={todayIso}
+            employees={employees}
+            terminals={terminals}
+            logs={logs}
+            pendingEmployees={pendingEmployees}
+            pendingLeaves={pendingLeaves}
+            currentlyClockedIn={currentlyClockedIn}
+            pastOpenShifts={pastOpenShifts}
+            onNavigateTab={setActiveTab}
+            onEditLog={openEditLog}
+            onCloseForgottenPunch={openCloseForgottenPunch}
+            onQuickApproveEmployee={(emp) => void handleQuickApproveEmployee(emp)}
+            onLeaveDecision={(req, dec) => void handleLeaveDecision(req, dec)}
+          />
         )}
 
         {/* EMPLOYEES & CONTRACTS TAB */}
@@ -3404,32 +3090,6 @@ export function SuperadminBackend({
                               </button>
                             )}
 
-                            {emp.status === 'active' && (
-                              <button
-                                type="button"
-                                disabled={suspendingEmpId === emp.id}
-                                onClick={() => void handleToggleSuspendEmployee(emp, 'suspended')}
-                                title="Sospendi dipendente prima di un'eventuale cancellazione"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 border border-amber-200 dark:border-amber-800/50 rounded-lg transition-colors disabled:opacity-50"
-                              >
-                                <PauseCircle className="w-3.5 h-3.5" />
-                                {suspendingEmpId === emp.id ? 'Sospensione...' : 'Sospendi'}
-                              </button>
-                            )}
-
-                            {emp.status === 'suspended' && (
-                              <button
-                                type="button"
-                                disabled={suspendingEmpId === emp.id}
-                                onClick={() => void handleToggleSuspendEmployee(emp, 'active')}
-                                title="Riattiva dipendente"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-lg transition-colors disabled:opacity-50"
-                              >
-                                <PlayCircle className="w-3.5 h-3.5" />
-                                {suspendingEmpId === emp.id ? 'Attivazione...' : 'Riattiva'}
-                              </button>
-                            )}
-
                             <button
                               type="button"
                               onClick={() => setViewingEmp(emp)}
@@ -3480,336 +3140,30 @@ export function SuperadminBackend({
 
         {/* TERMINALS QR TAB */}
         {activeTab === 'terminals' && (
-          <div className="space-y-6">
-            {/* Customizer Studio for Unified Company HD QR */}
-            <form
-              onSubmit={handleSaveQrBrand}
-              className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl p-5 space-y-4"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-[#332D27] pb-4">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    QR Code Unico HD — Personalizzazione Azienda & Logo
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                    Ogni terminale genera <strong>un unico QR Code ad alta definizione</strong> valido per tutti i dipendenti: inquadrandolo si registrano sia l’Entrata sia l’Uscita.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  {inlineSavedSection === 'qrBrand' && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      Salvato correttamente
-                    </span>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={savingQrBrand}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    {savingQrBrand ? 'Salvataggio...' : 'Salva Personalizzazione'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-                <div className="md:col-span-4 space-y-3">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
-                    Logo Aziendale (PNG, JPG o WebP)
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <div className="w-16 h-16 rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50 dark:bg-[#26221E] flex items-center justify-center overflow-hidden shrink-0">
-                      {qrBrandForm.logoDataUrl ? (
-                        <img
-                          src={qrBrandForm.logoDataUrl}
-                          alt="Anteprima logo azienda"
-                          className="w-full h-full object-contain p-1.5"
-                        />
-                      ) : (
-                        <ImageIcon className="w-6 h-6 text-slate-400" />
-                      )}
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-50 dark:hover:bg-[#332D27] cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        {qrBrandForm.logoDataUrl ? 'Cambia logo' : 'Carica logo'}
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          onChange={(e) => void handleLogoFileChange(e)}
-                          className="hidden"
-                        />
-                      </label>
-                      {qrBrandForm.logoDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setQrBrandForm((prev) => ({ ...prev, logoDataUrl: '' }))
-                          }
-                          className="text-left text-[11px] font-medium text-red-700 dark:text-red-400 hover:underline"
-                        >
-                          Rimuovi logo
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-[#B8B0A6] cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={qrBrandForm.qrCenterLogo}
-                      onChange={(e) =>
-                        setQrBrandForm((prev) => ({
-                          ...prev,
-                          qrCenterLogo: e.target.checked,
-                        }))
-                      }
-                      className="rounded border-slate-300 text-slate-900 focus:ring-slate-900"
-                    />
-                    Inserisci logo anche al centro del QR Code
-                  </label>
-                  {logoUploadError && (
-                    <p className="text-xs text-red-700 dark:text-red-400">{logoUploadError}</p>
-                  )}
-                </div>
-
-                <div className="md:col-span-5 space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                      Nome Azienda sul Cartello
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={120}
-                      value={qrBrandForm.companyName}
-                      onChange={(e) =>
-                        setQrBrandForm((prev) => ({
-                          ...prev,
-                          companyName: e.target.value,
-                        }))
-                      }
-                      placeholder="Es. Studio Rossi S.r.l."
-                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                      Messaggio / Istruzione sul Cartello
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={qrBrandForm.qrTagline}
-                      onChange={(e) =>
-                        setQrBrandForm((prev) => ({
-                          ...prev,
-                          qrTagline: e.target.value,
-                        }))
-                      }
-                      placeholder="Es. Inquadra all'ingresso e all'uscita"
-                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                    />
-                  </div>
-                </div>
-
-                <div className="md:col-span-3 space-y-2">
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
-                    <Palette className="w-3.5 h-3.5" />
-                    Stile Cartello HD
-                  </label>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {(
-                      [
-                        { id: 'bauhaus', label: 'Bauhaus (Ocra & Rosso)' },
-                        { id: 'classic', label: 'Classico (Blu & Ardesia)' },
-                        { id: 'emerald', label: 'Smeraldo (Verde & Oro)' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
-                          setQrBrandForm((prev) => ({ ...prev, qrTheme: opt.id }))
-                        }
-                        className={`px-3 py-2 text-left text-xs font-medium rounded-lg border transition-colors ${
-                          qrBrandForm.qrTheme === opt.id
-                            ? 'bg-slate-900 dark:bg-[#D63F34] text-white border-slate-900 dark:border-[#D63F34]'
-                            : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#332D27]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </form>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-              {terminals.length === 0 ? (
-                <div className="col-span-full bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl p-8 text-center space-y-2">
-                  <p className="text-sm font-medium text-slate-700 dark:text-[#F5F3EE]">
-                    Nessun terminale QR configurato
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                    Crea un terminale QR per generare il codice da stampare ed esporre all’ingresso aziendale.
-                  </p>
-                </div>
-              ) : (
-                terminals.map((term) => (
-                  <div
-                    key={term.id}
-                    className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                          {term.name}
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                          {term.location} ·{' '}
-                          <span
-                            className={
-                              term.active
-                                ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                                : 'text-red-700 dark:text-red-400 font-medium'
-                            }
-                          >
-                            {term.active ? 'Attivo' : 'Disattivato'}
-                          </span>
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setTermToDelete(term)}
-                        className="p-1.5 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-lg"
-                        aria-label={`Elimina ${term.name}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <QrCodeDisplay
-                      terminal={term}
-                      companyName={qrBrandForm.companyName}
-                      logoDataUrl={qrBrandForm.logoDataUrl}
-                      tagline={qrBrandForm.qrTagline}
-                      theme={qrBrandForm.qrTheme}
-                      centerLogo={qrBrandForm.qrCenterLogo}
-                      size={180}
-                      onTogglePrintCode={handleToggleTerminalPrintCode}
-                    />
-
-                    {/* Live 6-digit TOTP Code Box */}
-                    {(() => {
-                      const liveTotp = totpByTerminal[term.id];
-                      const remSec = liveTotp ? liveTotp.remainingSeconds : TOTP_PERIOD_SECONDS;
-                      const ratio = Math.max(0, Math.min(1, remSec / TOTP_PERIOD_SECONDS));
-                      const visual = getCountdownVisualState(remSec);
-                      return (
-                        <div className="rounded-xl bg-slate-900 dark:bg-[#26221E] text-white p-3.5 space-y-2 border border-slate-800 dark:border-[#332D27]">
-                          <div className="flex items-center justify-between text-[11px] text-slate-300">
-                            <span className="inline-flex items-center gap-1 font-semibold">
-                              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                              Codice Verifica 6 Cifre ({TOTP_PERIOD_SECONDS}s)
-                            </span>
-                            <span className={`font-mono tabular-nums font-semibold ${visual.textColorClass}`}>
-                              {visual.label} · {remSec}s
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              draggable={false}
-                              onCopy={(e) => e.preventDefault()}
-                              onCut={(e) => e.preventDefault()}
-                              onContextMenu={(e) => e.preventDefault()}
-                              onDragStart={(e) => e.preventDefault()}
-                              className="font-mono text-2xl font-bold tracking-[0.28em] tabular-nums text-white select-none cursor-default"
-                            >
-                              {liveTotp ? liveTotp.code : '------'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setKioskTerminal(term)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-900 bg-amber-400 hover:bg-amber-300 rounded-lg whitespace-nowrap shrink-0"
-                            >
-                              <Maximize2 className="w-3 h-3" />
-                              Display Sede
-                            </button>
-                          </div>
-                          <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-transform duration-500 ${visual.barColorClass}`}
-                              style={{
-                                transform: `scaleX(${ratio})`,
-                                transformOrigin: 'left',
-                              }}
-                            />
-                          </div>
-                          {!settingsForm.totpCheckEnabled && (
-                            <div className="text-[11px] text-amber-300/90 font-medium pt-0.5">
-                              {settingsForm.gpsRandomCodeEnabled
-                                ? 'Display Sede disattivato · Attivo codice random automatico su app via GPS + QR'
-                                : 'Controllo numerico Display Sede disattivato in Funzioni & Regole App'}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    <div className="text-xs text-slate-600 dark:text-[#B8B0A6] flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg px-3 py-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <MapPin
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            term.geoEnabled ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'
-                          }`}
-                        />
-                        <span className="truncate">
-                          {term.geoEnabled
-                            ? `Geofence · raggio ${term.radiusMeters ?? DEFAULT_GEOFENCE_METERS} m`
-                            : 'Anti-fake GPS attivo (senza raggio)'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openEditTerminal(term)}
-                        className="font-medium text-blue-700 dark:text-[#E6A100] hover:underline whitespace-nowrap shrink-0"
-                      >
-                        Modifica / GPS
-                      </button>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-mono text-slate-600 dark:text-[#B8B0A6] truncate">
-                          Codice: <strong className="text-slate-900 dark:text-[#F5F3EE]">{term.qrSecret}</strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyTerminalCode(term.qrSecret, term.id)}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] hover:text-slate-900 dark:hover:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] rounded shrink-0"
-                          title="Copia codice terminale"
-                        >
-                          {copiedTermSecretId === term.id ? (
-                            <Check className="w-3 h-3 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleTerminal(term)}
-                        className="font-medium text-blue-700 dark:text-[#E6A100] hover:underline whitespace-nowrap shrink-0"
-                      >
-                        {term.active ? 'Disattiva' : 'Attiva'}
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <BackendTerminalsTab
+            terminals={terminals}
+            qrBrandForm={qrBrandForm}
+            setQrBrandForm={setQrBrandForm}
+            savingQrBrand={savingQrBrand}
+            qrBrandSaved={inlineSavedSection === 'qrBrand'}
+            logoUploadError={logoUploadError}
+            totpByTerminal={totpByTerminal}
+            totpCheckEnabled={settingsForm.totpCheckEnabled}
+            gpsRandomCodeEnabled={settingsForm.gpsRandomCodeEnabled}
+            copiedTermSecretId={copiedTermSecretId}
+            onSaveQrBrand={(e) => void handleSaveQrBrand(e)}
+            onLogoFileChange={(e) => void handleLogoFileChange(e)}
+            onDeleteTerminal={setTermToDelete}
+            onToggleTerminalPrintCode={(term, next) =>
+              void handleToggleTerminalPrintCode(term, next)
+            }
+            onOpenKioskTerminal={setKioskTerminal}
+            onEditTerminal={openEditTerminal}
+            onCopyTerminalCode={(secret, keyId) =>
+              void handleCopyTerminalCode(secret, keyId)
+            }
+            onToggleTerminalActive={(term) => void handleToggleTerminal(term)}
+          />
         )}
 
         {/* ATTENDANCE LOGS TAB */}
@@ -4103,25 +3457,9 @@ export function SuperadminBackend({
         {activeTab === 'leaves' && (
           <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                  Gestione Ferie, Permessi ROL, Malattia & Infortuni
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('features')}
-                  title="Configura in Funzioni & Regole App"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
-                    settingsForm.leaveRequestsEnabled
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
-                      : 'bg-slate-100 dark:bg-[#26221E] text-slate-600 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-200'
-                  }`}
-                >
-                  {settingsForm.leaveRequestsEnabled
-                    ? 'Richieste da App: Attivate'
-                    : 'Richieste da App: Disattivate'}
-                </button>
-              </div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                Gestione Ferie, Permessi ROL, Malattia &amp; Infortuni
+              </h2>
               <span className="text-xs text-slate-500 dark:text-[#B8B0A6] tabular-nums">
                 {leaves.length} pratiche totali
               </span>
@@ -4225,1246 +3563,81 @@ export function SuperadminBackend({
 
         {/* REPORTS & EXPORTS TAB */}
         {activeTab === 'reports' && (
-          <div className="space-y-6">
-            {/* Filter & Export Bar */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Data Inizio
-                  </label>
-                  <input
-                    type="date"
-                    value={reportStart}
-                    onChange={(e) => setReportStart(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Data Fine
-                  </label>
-                  <input
-                    type="date"
-                    value={reportEnd}
-                    onChange={(e) => setReportEnd(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Dipendente
-                  </label>
-                  <select
-                    value={reportEmpId}
-                    onChange={(e) => setReportEmpId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  >
-                    <option value="all">Tutti i dipendenti</option>
-                    {employees.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.firstName} {e.lastName} ({e.badgeCode})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Sede / Terminale
-                  </label>
-                  <select
-                    value={reportTerminalId}
-                    onChange={(e) => setReportTerminalId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  >
-                    <option value="all">Tutte le sedi</option>
-                    {terminals.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Reparto
-                  </label>
-                  <select
-                    value={reportDept}
-                    onChange={(e) => setReportDept(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  >
-                    <option value="all">Tutti i reparti</option>
-                    {departments.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Payroll Cleanliness Check Banner */}
-              <div
-                className={`rounded-xl border p-3.5 text-xs flex flex-wrap items-center justify-between gap-3 ${
-                  unresolvedReportAnomalies.length > 0
-                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/50 text-amber-900 dark:text-amber-200'
-                    : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-900 dark:text-emerald-200'
-                }`}
-              >
-                <div className="space-y-0.5">
-                  <div className="font-semibold flex items-center gap-1.5">
-                    {unresolvedReportAnomalies.length > 0 ? (
-                      <>
-                        <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                        <span>
-                          {unresolvedReportAnomalies.length} anomalie non risolte escluse automaticamente dal tracciato buste paga
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                        <span>
-                          Tracciato buste paga pulito: nessuna anomalia aperta ({cleanReportPayrollRows.length} righe pronte per il consulente del lavoro)
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <p className="text-[11px] opacity-90">
-                    Ogni report esportato o salvato viene archiviato automaticamente nel database e resta ripristinabile dal Cestino.
-                  </p>
-                </div>
-                {unresolvedReportAnomalies.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('logs')}
-                    className="px-3 py-1.5 font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-lg shrink-0"
-                  >
-                    Risolvi anomalie →
-                  </button>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="text-xs text-slate-600 dark:text-[#B8B0A6]">
-                    Anteprima di{' '}
-                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
-                      {reportSummaries.length}
-                    </strong>{' '}
-                    dipendenti ·{' '}
-                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
-                      {cleanReportPayrollRows.length}
-                    </strong>{' '}
-                    giornate pulite buste paga ·{' '}
-                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
-                      {reportSessions.length}
-                    </strong>{' '}
-                    sessioni
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6]">
-                    &ldquo;Salva Snapshot Report&rdquo; congela i totali e il riepilogo del periodo nell&apos;archivio sottostante per scaricarli in Excel, CSV o PDF in qualsiasi momento.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={savingReport}
-                    onClick={() => void handleSaveReportSnapshot('snapshot')}
-                    title="Congela questo report nell'archivio per poterlo riscaricare in Excel, CSV o PDF anche dopo eventuali modifiche"
-                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#E6A100]/20 dark:bg-[#E6A100]/15 border border-[#E6A100]/40 rounded-lg hover:bg-[#E6A100]/30 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Save className="w-4 h-4 text-[#B57D00] dark:text-[#E6A100]" />
-                    {savingReport ? 'Salvataggio...' : 'Salva Snapshot Report'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportReportCSV(
-                        reportSummaries,
-                        reportSessions,
-                        reportPayrollRows,
-                        reportStart,
-                        reportEnd
-                      );
-                      void handleSaveReportSnapshot('csv', undefined, true);
-                    }}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-50 dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download className="w-4 h-4" />
-                    Esporta CSV Buste Paga
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportReportExcel(
-                        reportSummaries,
-                        reportSessions,
-                        reportLeaves,
-                        reportPayrollRows,
-                        reportStart,
-                        reportEnd
-                      );
-                      void handleSaveReportSnapshot('xlsx', undefined, true);
-                    }}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    Esporta Excel (.xlsx)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportReportPDF(
-                        company,
-                        reportSummaries,
-                        reportSessions,
-                        reportLeaves,
-                        reportStart,
-                        reportEnd
-                      );
-                      void handleSaveReportSnapshot('pdf', undefined, true);
-                    }}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <FileText className="w-4 h-4" />
-                    Esporta PDF
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            {/* Saved Reports Archive */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Archive className="w-4 h-4 text-[#D63F34]" />
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                      Archivio Report Salvati su Database
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Tutti i report esportati o salvati rimangono archiviati in formato pronto per il download in Excel, CSV o PDF; se rimossi finiscono nel Cestino.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-mono text-slate-500 dark:text-[#B8B0A6] tabular-nums">
-                    {activeReports.length} archiviati
-                  </span>
-                  {trashedReports.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('trash')}
-                      className="text-xs font-semibold text-[#D63F34] hover:underline"
-                    >
-                      Cestino ({trashedReports.length}) →
-                    </button>
-                  )}
-                </div>
-              </div>
-              {activeReports.length === 0 ? (
-                <p className="p-6 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Nessun report ancora salvato. Esporta un CSV/Excel/PDF oppure clicca &ldquo;Salva Snapshot Report&rdquo;.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                        <th className="py-2.5 px-4">Titolo Report</th>
-                        <th className="py-2.5 px-4">Periodo</th>
-                        <th className="py-2.5 px-4">Origine</th>
-                        <th className="py-2.5 px-4 text-right">Dipendenti / Ore</th>
-                        <th className="py-2.5 px-4">Creato da</th>
-                        <th className="py-2.5 px-4 text-right">Scarica / Azioni</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {activeReports.map((rep) => (
-                        <tr key={rep.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
-                          <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                            {rep.title}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6] whitespace-nowrap">
-                            {formatDateIT(rep.startDate)} → {formatDateIT(rep.endDate)}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <span className="inline-block px-2 py-0.5 rounded-md font-mono font-semibold uppercase bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#E6A100]">
-                              {rep.format === 'snapshot' ? 'Snapshot' : rep.format}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-[#F5F3EE]">
-                            {rep.employeeCount} dip. · {rep.totalWorkedHours.toFixed(1)}h
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
-                            {rep.createdBy}
-                          </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => exportSavedReportAs(rep, 'xlsx', company)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/60 rounded-md transition-colors"
-                                title="Scarica report in formato Excel (.xlsx)"
-                              >
-                                <FileSpreadsheet className="w-3 h-3" />
-                                Excel
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => exportSavedReportAs(rep, 'csv', company)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] border border-slate-200 dark:border-[#332D27] rounded-md transition-colors"
-                                title="Scarica report in formato CSV"
-                              >
-                                <Download className="w-3 h-3" />
-                                CSV
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => exportSavedReportAs(rep, 'pdf', company)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 dark:bg-[#D63F34] hover:bg-slate-800 dark:hover:bg-[#b53228] rounded-md transition-colors"
-                                title="Scarica report in formato PDF"
-                              >
-                                <FileText className="w-3 h-3" />
-                                PDF
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleMoveReportToTrash(rep)}
-                                className="p-1.5 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md"
-                                title="Sposta nel Cestino (ripristinabile)"
-                                aria-label={`Sposta ${rep.title} nel cestino`}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-
-            {/* Clean Payroll Daily Preview Table */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Tracciato Giornaliero Buste Paga (Colonne Consulente del Lavoro)
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                    Le righe anomale o mancanti sono evidenziate per la risoluzione e vengono omesse dall’export Excel/CSV finché non vengono approvate o giustificate.
-                  </p>
-                </div>
-                <span className="text-xs font-mono text-slate-600 dark:text-[#B8B0A6] tabular-nums">
-                  {cleanReportPayrollRows.length} pulite / {reportPayrollRows.length} totali
-                </span>
-              </div>
-              {reportPayrollRows.length === 0 ? (
-                <p className="p-6 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Nessuna giornata rilevata per i filtri selezionati.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                        <th className="py-2.5 px-4">Dipendente</th>
-                        <th className="py-2.5 px-4">Data</th>
-                        <th className="py-2.5 px-4 text-right">Ore Ordinarie</th>
-                        <th className="py-2.5 px-4 text-right">Straordinario</th>
-                        <th className="py-2.5 px-4 text-right">Ferie</th>
-                        <th className="py-2.5 px-4 text-right">Permessi</th>
-                        <th className="py-2.5 px-4 text-right">Malattia</th>
-                        <th className="py-2.5 px-4">Note/Anomalie</th>
-                        <th className="py-2.5 px-4">Stato Validazione</th>
-                        <th className="py-2.5 px-4 text-right">Azione</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {reportPayrollRows.map((row) => (
-                        <tr
-                          key={row.id}
-                          className={
-                            row.isClean
-                              ? 'hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60'
-                              : 'bg-red-50/40 dark:bg-red-950/20'
-                          }
-                        >
-                          <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE] whitespace-nowrap">
-                            {row.employeeName}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
-                            {formatDateIT(row.date)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-[#F5F3EE]">
-                            {row.ordinaryHours.toFixed(2)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono text-amber-700 dark:text-amber-400 tabular-nums">
-                            {row.overtimeHours.toFixed(2)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-[#F5F3EE]">
-                            {row.vacationHours.toFixed(2)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-[#F5F3EE]">
-                            {row.permitHours.toFixed(2)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-[#F5F3EE]">
-                            {row.sickHours.toFixed(2)}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6] max-w-[240px]">
-                            {isForgottenCloseNote(row.notesAndAnomalies) && (
-                              <span className="inline-block mb-0.5 mr-1.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60">
-                                Chiusura dimenticata
-                              </span>
-                            )}
-                            <span className="block truncate">
-                              {row.notesAndAnomalies || '-'}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <span
-                              className={`inline-block font-semibold px-2 py-0.5 rounded-md ${
-                                row.validationStatus === 'approved'
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                                  : row.validationStatus === 'valid'
-                                    ? 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
-                                    : row.validationStatus === 'anomalous'
-                                      ? 'bg-red-100 dark:bg-red-950/40 text-red-800 dark:text-red-300'
-                                      : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                              }`}
-                            >
-                              {validationStatusLabel(row.validationStatus)}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            {!row.isClean ? (
-                              <div className="inline-flex items-center gap-1">
-                                {row.logIds.length > 0 && (
-                                  <button
-                                    type="button"
-                                    disabled={resolvingLogKey === row.id}
-                                    onClick={() =>
-                                      void handleApproveLogs(row.logIds, row.id)
-                                    }
-                                    className="px-2 py-1 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded"
-                                  >
-                                    Approva
-                                  </button>
-                                )}
-                                {row.anomalyKinds.includes('missing_out') && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openCompleteExitForRow(row)}
-                                    className="px-2 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 rounded"
-                                  >
-                                    Uscita
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => openLinkLeaveForRow(row)}
-                                  className="px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] rounded"
-                                >
-                                  Giustifica
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">Pulito</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-
-            {/* Summary Table */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden space-y-3">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Riepilogo Ore Lavorate, Ferie, Permessi e Straordinari
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                    Dopo il raggiungimento delle ore giornaliere da contratto vengono segnate le ore extra / straordinari. Le ferie sono indicate sia in ore (come da busta paga) sia in giorni decimali liberi.
-                  </p>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                      <th className="py-2.5 px-4">Nome e Cognome</th>
-                      <th className="py-2.5 px-4">Contratto & Giornaliero</th>
-                      <th className="py-2.5 px-4 text-right">Ore Lav.</th>
-                      <th className="py-2.5 px-4 text-right" title="Ore lavorate oltre l'orario contrattuale giornaliero">
-                        Ore Extra / Str.
-                      </th>
-                      <th className="py-2.5 px-4 text-right">Ferie Res. (h / gg)</th>
-                      <th className="py-2.5 px-4 text-right">Perm. Res. (h)</th>
-                      <th className="py-2.5 px-4 text-right">Malattia</th>
-                      <th className="py-2.5 px-4 text-right">Infortunio</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                    {reportSummaries.map((s) => (
-                      <tr key={s.employee.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
-                        <td className="py-2.5 px-4">
-                          <div className="font-medium text-slate-900 dark:text-[#F5F3EE]">
-                            {s.employee.firstName} {s.employee.lastName}
-                          </div>
-                          <div className="text-slate-500 dark:text-[#B8B0A6]">
-                            {s.employee.badgeCode} · {s.employee.department}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-700 dark:text-[#B8B0A6] tabular-nums">
-                          <div>{s.employee.weeklyHours}h/sett · {s.employee.workDaysPerWeek}gg</div>
-                          <div className="text-xs text-slate-500 dark:text-[#8E867D] font-mono">
-                            Media: {formatHours(s.dailyStandardHours)} h/giorno
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                          {formatHours(s.workedHours)} h
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono text-amber-700 dark:text-amber-400 tabular-nums font-semibold" title="Ore extra / straordinari oltre l'orario contrattuale">
-                          {formatHours(s.overtimeHours)} h
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                          <div className="font-semibold">{formatHours(s.vacationBalanceHours)} h</div>
-                          <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">({formatHours(s.vacationBalanceDays)} gg)</div>
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono text-slate-900 dark:text-[#F5F3EE] tabular-nums font-semibold">
-                          {formatHours(s.permitBalanceHours)} h
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono text-slate-700 dark:text-[#B8B0A6] tabular-nums">
-                          {formatHours(s.sickHours)} h
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono text-red-700 dark:text-red-400 tabular-nums">
-                          {formatHours(s.injuryHours)} h
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            {/* Detailed Sessions Preview */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27]">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                  Dettaglio Giornaliero Entrate e Uscite
-                </h2>
-              </div>
-              {reportSessions.length === 0 ? (
-                <p className="p-6 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Nessuna timbratura nel periodo selezionato.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                        <th className="py-2.5 px-4">Data</th>
-                        <th className="py-2.5 px-4">Dipendente</th>
-                        <th className="py-2.5 px-4">Entrata</th>
-                        <th className="py-2.5 px-4">Uscita</th>
-                        <th className="py-2.5 px-4">Terminale</th>
-                        <th className="py-2.5 px-4 text-right">Ore Fatte</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {reportSessions.map((sess) => (
-                        <tr key={sess.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
-                          <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6] tabular-nums">
-                            {formatDateIT(sess.date)}
-                          </td>
-                          <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
-                            {sess.employeeName}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                            {formatTimeIT(sess.inTimeMs)}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                            {sess.outTimeMs
-                              ? formatTimeIT(sess.outTimeMs)
-                              : 'In corso'}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
-                            {sess.inTerminal}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                            {formatMinutesAsHHMM(sess.workedMinutes)}
-                            {company.latePenaltyEnabled &&
-                              (sess.latePenaltyMinutes ?? 0) > 0 && (
-                                <div className="text-[11px] font-normal text-amber-700 dark:text-amber-400">
-                                  -{sess.latePenaltyMinutes}m ritardo
-                                </div>
-                              )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </div>
+          <BackendReportsTab
+            company={company}
+            employees={employees}
+            terminals={terminals}
+            departments={departments}
+            reportStart={reportStart}
+            setReportStart={setReportStart}
+            reportEnd={reportEnd}
+            setReportEnd={setReportEnd}
+            reportEmpId={reportEmpId}
+            setReportEmpId={setReportEmpId}
+            reportTerminalId={reportTerminalId}
+            setReportTerminalId={setReportTerminalId}
+            reportDept={reportDept}
+            setReportDept={setReportDept}
+            reportSummaries={reportSummaries}
+            reportSessions={reportSessions}
+            reportLeaves={reportLeaves}
+            reportPayrollRows={reportPayrollRows}
+            cleanReportPayrollRows={cleanReportPayrollRows}
+            unresolvedReportAnomalies={unresolvedReportAnomalies}
+            activeReports={activeReports}
+            trashedReports={trashedReports}
+            savingReport={savingReport}
+            resolvingLogKey={resolvingLogKey}
+            onNavigateTab={setActiveTab}
+            onSaveReportSnapshot={(fmt, customTitle, silent) =>
+              void handleSaveReportSnapshot(fmt, customTitle, silent)
+            }
+            onMoveReportToTrash={(rep) => void handleMoveReportToTrash(rep)}
+            onApproveLogs={(ids, rowKey) => void handleApproveLogs(ids, rowKey)}
+            onCompleteExitForRow={openCompleteExitForRow}
+            onLinkLeaveForRow={openLinkLeaveForRow}
+          />
         )}
 
         {/* TRASH / CESTINO TAB */}
         {activeTab === 'trash' && (
-          <div className="space-y-6">
-            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl p-4 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-3">
-              <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <div className="font-semibold">
-                  Cestino di Protezione Dati Aziendali
-                </div>
-                <p>
-                  Timbrature e report eliminati dalle schermate operative restano salvati qui nel database. Puoi{' '}
-                  <strong>ripristinarli</strong> in qualsiasi momento oppure selezionare con le caselle solo gli elementi da eliminare definitivamente.
-                </p>
-              </div>
-            </div>
-
-            {totalTrashCount > 0 && (
-              <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <span className="font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    {totalSelectedTrashCount === 0
-                      ? 'Seleziona i flag delle righe da eliminare'
-                      : `${totalSelectedTrashCount} element${
-                          totalSelectedTrashCount === 1 ? 'o selezionato' : 'i selezionati'
-                        }`}
-                  </span>
-                  {totalSelectedTrashCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTrashLogIds([]);
-                        setSelectedTrashReportIds([]);
-                      }}
-                      className="font-semibold text-slate-600 dark:text-[#B8B0A6] hover:underline"
-                    >
-                      Deseleziona tutto
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={totalSelectedTrashCount === 0}
-                    onClick={() =>
-                      setConfirmTrashAction({
-                        kind: 'delete_selected',
-                        logIds: validSelectedTrashLogIds,
-                        reportIds: validSelectedTrashReportIds,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#D63F34] hover:bg-[#b53228] rounded-lg disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Cancella i selezionati ({totalSelectedTrashCount})
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Trashed Attendance Logs */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Timbrature nel Cestino
-                  </h2>
-                  {validSelectedTrashLogIds.length > 0 && (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/50">
-                      {validSelectedTrashLogIds.length} selezionat
-                      {validSelectedTrashLogIds.length === 1 ? 'a' : 'e'}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs font-mono text-slate-500 dark:text-[#B8B0A6] tabular-nums">
-                  {trashedLogs.length} elementi
-                </span>
-              </div>
-              {trashedLogs.length === 0 ? (
-                <p className="p-6 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Nessuna timbratura nel cestino.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                        <th className="py-2.5 pl-4 pr-2 w-10">
-                          <input
-                            type="checkbox"
-                            aria-label="Seleziona tutte le timbrature nel cestino"
-                            checked={
-                              trashedLogs.length > 0 &&
-                              trashedLogs.every((l) => validSelectedTrashLogIds.includes(l.id))
-                            }
-                            onChange={toggleAllTrashLogs}
-                            className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4239] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
-                          />
-                        </th>
-                        <th className="py-2.5 px-4">Data / Ora</th>
-                        <th className="py-2.5 px-4">Dipendente</th>
-                        <th className="py-2.5 px-4">Tipo</th>
-                        <th className="py-2.5 px-4">Terminale</th>
-                        <th className="py-2.5 px-4">Spostata nel Cestino</th>
-                        <th className="py-2.5 px-4 text-right">Azioni</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {trashedLogs.map((log) => {
-                        const isChecked = validSelectedTrashLogIds.includes(log.id);
-                        return (
-                          <tr
-                            key={log.id}
-                            className={
-                              isChecked
-                                ? 'bg-red-50/50 dark:bg-red-950/20 hover:bg-red-50/80 dark:hover:bg-red-950/30'
-                                : 'hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60'
-                            }
-                          >
-                            <td className="py-2.5 pl-4 pr-2 w-10">
-                              <input
-                                type="checkbox"
-                                aria-label={`Seleziona timbratura di ${log.employeeName} del ${formatDateIT(log.date)}`}
-                                checked={isChecked}
-                                onChange={() => toggleTrashLogSelection(log.id)}
-                                className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4239] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
-                              />
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-slate-800 dark:text-[#F5F3EE] whitespace-nowrap">
-                              {formatDateIT(log.date)} · {formatTimeIT(log.timestampMs)}
-                            </td>
-                            <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
-                              {log.employeeName} ({log.badgeCode})
-                            </td>
-                            <td className="py-2.5 px-4 font-semibold text-slate-700 dark:text-[#B8B0A6]">
-                              {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
-                              {log.terminalName}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
-                              {log.deletedBy || 'Admin'}
-                              {log.deletedAtMs ? ` · ${formatTimeIT(log.deletedAtMs)}` : ''}
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRestoreLog(log.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  Ripristina
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmTrashAction({ kind: 'log', log })}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 border border-red-200 dark:border-red-800/50 rounded-md"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  Elimina definitivamente
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-
-            {/* Trashed Saved Reports */}
-            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Report nel Cestino
-                  </h2>
-                  {validSelectedTrashReportIds.length > 0 && (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/50">
-                      {validSelectedTrashReportIds.length} selezionat
-                      {validSelectedTrashReportIds.length === 1 ? 'o' : 'i'}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs font-mono text-slate-500 dark:text-[#B8B0A6] tabular-nums">
-                  {trashedReports.length} elementi
-                </span>
-              </div>
-              {trashedReports.length === 0 ? (
-                <p className="p-6 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  Nessun report nel cestino.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                        <th className="py-2.5 pl-4 pr-2 w-10">
-                          <input
-                            type="checkbox"
-                            aria-label="Seleziona tutti i report nel cestino"
-                            checked={
-                              trashedReports.length > 0 &&
-                              trashedReports.every((r) =>
-                                validSelectedTrashReportIds.includes(r.id)
-                              )
-                            }
-                            onChange={toggleAllTrashReports}
-                            className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4239] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
-                          />
-                        </th>
-                        <th className="py-2.5 px-4">Titolo Report</th>
-                        <th className="py-2.5 px-4">Periodo</th>
-                        <th className="py-2.5 px-4">Formato</th>
-                        <th className="py-2.5 px-4">Eliminato da</th>
-                        <th className="py-2.5 px-4 text-right">Azioni</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {trashedReports.map((rep) => {
-                        const isChecked = validSelectedTrashReportIds.includes(rep.id);
-                        return (
-                          <tr
-                            key={rep.id}
-                            className={
-                              isChecked
-                                ? 'bg-red-50/50 dark:bg-red-950/20 hover:bg-red-50/80 dark:hover:bg-red-950/30'
-                                : 'hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60'
-                            }
-                          >
-                            <td className="py-2.5 pl-4 pr-2 w-10">
-                              <input
-                                type="checkbox"
-                                aria-label={`Seleziona report ${rep.title}`}
-                                checked={isChecked}
-                                onChange={() => toggleTrashReportSelection(rep.id)}
-                                className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4239] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
-                              />
-                            </td>
-                            <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                              {rep.title}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6]">
-                              {formatDateIT(rep.startDate)} → {formatDateIT(rep.endDate)}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono uppercase text-slate-700 dark:text-[#E6A100]">
-                              {rep.format}
-                            </td>
-                            <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
-                              {rep.deletedBy || 'Admin'}
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRestoreReport(rep)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  Ripristina
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmTrashAction({ kind: 'report', report: rep })}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 border border-red-200 dark:border-red-800/50 rounded-md"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  Elimina definitivamente
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </div>
+          <BackendTrashTab
+            trashedLogs={trashedLogs}
+            trashedReports={trashedReports}
+            totalTrashCount={totalTrashCount}
+            validSelectedTrashLogIds={validSelectedTrashLogIds}
+            validSelectedTrashReportIds={validSelectedTrashReportIds}
+            totalSelectedTrashCount={totalSelectedTrashCount}
+            onClearSelections={() => {
+              setSelectedTrashLogIds([]);
+              setSelectedTrashReportIds([]);
+            }}
+            onConfirmTrashAction={setConfirmTrashAction}
+            onToggleAllTrashLogs={toggleAllTrashLogs}
+            onToggleTrashLogSelection={toggleTrashLogSelection}
+            onRestoreLog={(logId) => void handleRestoreLog(logId)}
+            onToggleAllTrashReports={toggleAllTrashReports}
+            onToggleTrashReportSelection={toggleTrashReportSelection}
+            onRestoreReport={(rep) => void handleRestoreReport(rep)}
+          />
         )}
 
-        {/* COMPANY SETTINGS TAB */}
+        {/* UNIFIED COMPANY SETTINGS & APP RULES TAB */}
         {activeTab === 'settings' && (
-          <form
-            onSubmit={handleSaveSettings}
-            className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 max-w-2xl space-y-5"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                  Dati Aziendali e Anagrafica
-                </h2>
-                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
-                  Denominazione legale, nome brand per i QR Code, partita IVA, sede operativa/legale e recapiti dell’azienda.
-                </p>
-              </div>
-              {companyTenant && (
-                <div className="text-right text-[11px] text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg px-3 py-1.5">
-                  <div>Admin: <strong className="text-[#2D251F] dark:text-[#F5F3EE]">{companyTenant.adminEmail}</strong></div>
-                  <div>Scadenza: <span className="font-mono">{formatDateIT(companyTenant.endDate)}</span></div>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-                <div>
-                  <label className={COMPANY_LABEL_CLASS}>
-                    Ragione Sociale (Denominazione Legale)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={120}
-                    value={settingsForm.ragioneSociale}
-                    onChange={(e) =>
-                      setSettingsForm({
-                        ...settingsForm,
-                        ragioneSociale: e.target.value,
-                      })
-                    }
-                    placeholder="Es. Alfa Industrie S.r.l."
-                    className={COMPANY_CONTROL_CLASS}
-                  />
-                  <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
-                    Nome fiscale completo dell’azienda.
-                  </p>
-                </div>
-                <div>
-                  <label className={COMPANY_LABEL_CLASS}>
-                    Nome Azienda / Brand (per QR Code)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={120}
-                    value={settingsForm.companyName}
-                    onChange={(e) =>
-                      setSettingsForm({
-                        ...settingsForm,
-                        companyName: e.target.value,
-                      })
-                    }
-                    placeholder="Es. Alfa Industrie"
-                    className={COMPANY_CONTROL_CLASS}
-                  />
-                  <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
-                    Nome mostrato sui QR Code e sul badge.
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <label className={COMPANY_LABEL_CLASS}>
-                  Partita IVA / Codice Fiscale
-                </label>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={settingsForm.vatNumber}
-                  onChange={(e) =>
-                    setSettingsForm({
-                      ...settingsForm,
-                      vatNumber: e.target.value,
-                    })
-                  }
-                  placeholder="IT12345678901"
-                  className={`${COMPANY_CONTROL_CLASS} font-mono`}
-                />
-              </div>
-
-              <CompanyAddressAndContactsFields
-                value={settingsForm}
-                onChange={setSettingsForm}
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors"
-              >
-                {savingSettings ? 'Salvataggio...' : 'Salva Dati Azienda'}
-              </button>
-              {inlineSavedSection === 'settings' && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  Salvato correttamente
-                </span>
-              )}
-            </div>
-          </form>
-        )}
-
-        {/* APP FEATURES & OPERATIONAL RULES TAB */}
-        {activeTab === 'features' && (
-          <form
-            onSubmit={handleSaveSettings}
-            className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 max-w-2xl space-y-5"
-          >
-            <div>
-              <h2 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                Funzioni &amp; Regole App
-              </h2>
-              <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
-                Attiva o disattiva le regole operative su ritardi, codici di verifica QR/GPS, richieste ferie/ROL da app e QR dinamico.
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              {/* 1. Penalità Ritardi in Entrata */}
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                      Penalità Ritardi in Entrata (Opzionale)
-                    </span>
-                    <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Se disattivato, nessuna trattenuta o voce relativa ai ritardi verrà mostrata nell’app dipendenti o nei report.
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.latePenaltyEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          latePenaltyEnabled: e.target.checked,
-                        })
-                      }
-                      className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
-                    />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F3EE]">
-                      {settingsForm.latePenaltyEnabled ? 'Attivo' : 'Disattivato'}
-                    </span>
-                  </label>
-                </div>
-
-                {settingsForm.latePenaltyEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 rounded-xl p-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-800 dark:text-[#F5F3EE] mb-1">
-                        Orario ingresso previsto
-                      </label>
-                      <input
-                        type="time"
-                        required
-                        value={settingsForm.workStartTime}
-                        onChange={(e) =>
-                          setSettingsForm({
-                            ...settingsForm,
-                            workStartTime: e.target.value,
-                          })
-                        }
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
-                      />
-                      <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
-                        Chi timbra l’entrata dopo quest’orario subisce la detrazione.
-                      </p>
-                    </div>
-
-                    <div>
-                      <span className="block text-xs font-medium text-slate-800 dark:text-[#F5F3EE] mb-1">
-                        Minuti scalati per ritardo
-                      </span>
-                      <div className="grid grid-cols-2 gap-2">
-                        {([15, 30] as const).map((mins) => (
-                          <button
-                            key={mins}
-                            type="button"
-                            onClick={() =>
-                              setSettingsForm({
-                                ...settingsForm,
-                                latePenaltyMinutes: mins,
-                              })
-                            }
-                            className={`min-h-[40px] px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                              settingsForm.latePenaltyMinutes === mins
-                                ? 'bg-slate-900 dark:bg-[#D63F34] text-white border-slate-900 dark:border-[#D63F34]'
-                                : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27]'
-                            }`}
-                          >
-                            -{mins} minuti
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 2. Controllo Codice Display Sede */}
-              <div className="pt-4 border-t border-slate-100 dark:border-[#332D27]">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                      Controllo Codice Display Sede (Tablet / Monitor Aziendale a 6 Cifre)
-                    </span>
-                    <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Attivalo solo se hai tablet o monitor accesi in zona timbratura: il dipendente dovrà digitare il codice rotativo mostrato sullo schermo aziendale. Se disattivato, non servono monitor in sede.
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.totpCheckEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          totpCheckEnabled: e.target.checked,
-                        })
-                      }
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                    />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F3EE]">
-                      {settingsForm.totpCheckEnabled ? 'Attivato' : 'Disattivato'}
-                    </span>
-                  </label>
-                </div>
-              </div>
-
-              {/* 3. Codice Random Automatico su App dopo Verifica GPS + QR */}
-              <div className="pt-4 border-t border-slate-100 dark:border-[#332D27]">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                      Codice Random Automatico su App dopo Verifica GPS + QR
-                    </span>
-                    <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Quando il Display Sede è disattivato, l’app genera un codice random a 6 cifre sul terminale dell’utente da inserire per confermare la presenza in loco: il codice viene prodotto{' '}
-                      <strong className="text-slate-700 dark:text-[#F5F3EE]">solo se vengono rilevati entrambi</strong> — scansione del QR Code e presenza fisica reale tramite GPS.
-                    </p>
-                    {settingsForm.totpCheckEnabled && (
-                      <p className="text-[11px] text-amber-700 dark:text-[#F8D477] mt-1 font-medium">
-                        Nota: finché il Controllo Display Sede è attivo, ha priorità sul codice random automatico.
-                      </p>
-                    )}
-                  </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.gpsRandomCodeEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          gpsRandomCodeEnabled: e.target.checked,
-                        })
-                      }
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                    />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F3EE]">
-                      {settingsForm.gpsRandomCodeEnabled ? 'Attivato' : 'Disattivato'}
-                    </span>
-                  </label>
-                </div>
-              </div>
-
-              {/* 4. Richieste Ferie, Permessi ROL e Assenze da App Dipendenti */}
-              <div className="pt-4 border-t border-slate-100 dark:border-[#332D27]">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                      Richieste Ferie, Permessi ROL e Assenze da App Dipendenti
-                    </span>
-                    <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Consente ai dipendenti di visualizzare la sezione “Richieste” sull’app mobile/web e inviare domande di ferie, permessi ROL o malattia. Se disattivato, il tasto e la sezione richieste vengono nascosti ai dipendenti e le assenze si gestiscono solo dal backend aziendale.
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.leaveRequestsEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          leaveRequestsEnabled: e.target.checked,
-                        })
-                      }
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                    />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F3EE]">
-                      {settingsForm.leaveRequestsEnabled ? 'Attivato' : 'Disattivato'}
-                    </span>
-                  </label>
-                </div>
-              </div>
-
-              {/* 5. Lettore Sede & QR Dinamico Dipendente (Premium) */}
-              <div className="pt-4 border-t border-slate-100 dark:border-[#332D27]">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                      Lettore Sede &amp; QR Dinamico Dipendente (Premium) - Anti-Clonazione
-                    </span>
-                    <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Abilita la generazione di QR code dinamici e rotativi nell’app dipendenti per evitare clonazioni cartacee e consentire timbrature sicure tramite lettori di sede in azienda.
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none">
-                    <input
-                      type="checkbox"
-                      checked={settingsForm.dynamicQrReaderEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
-                          ...settingsForm,
-                          dynamicQrReaderEnabled: e.target.checked,
-                        })
-                      }
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                    />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-[#F5F3EE]">
-                      {settingsForm.dynamicQrReaderEnabled ? 'Attivato (Premium)' : 'Disattivato'}
-                    </span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors"
-              >
-                {savingSettings ? 'Salvataggio...' : 'Salva Funzioni & Regole'}
-              </button>
-              {inlineSavedSection === 'features' && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  Salvato correttamente
-                </span>
-              )}
-            </div>
-          </form>
+          <BackendSettingsTab
+            settingsForm={settingsForm}
+            setSettingsForm={setSettingsForm}
+            companyTenant={companyTenant}
+            savingSettings={savingSettings}
+            saved={inlineSavedSection === 'settings'}
+            onSubmit={(e) => void handleSaveSettings(e)}
+          />
         )}
 
         {activeTab === 'backups' && (
           <CompanyBackupsPanel
             companyId={activeCompanyId}
             companyName={activeDisplayCompanyName}
-            currentUserEmail={currentUserEmail}
-            currentUserUid={currentUserUid}
             isSuperadminAssistMode={isSuperadminAssistMode}
             todayIso={todayIso}
             logs={logs}
@@ -6357,155 +4530,26 @@ export function SuperadminBackend({
 
       {/* DEDICATED EMPLOYEE RESET PASSWORD MODAL */}
       {resetPasswordEmp && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/65 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full overflow-hidden flex flex-col">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE] truncate">
-                    Resetta Password — {resetPasswordEmp.firstName} {resetPasswordEmp.lastName}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] truncate">
-                    {resetPasswordEmp.email}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetPasswordEmp(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-[#F5F3EE]"
-                aria-label="Chiudi finestra reset password"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4">
-              {resetModalError && (
-                <div className="text-xs text-red-900 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl p-3 font-medium">
-                  {resetModalError}
-                </div>
-              )}
-
-              {resetModalNotice && (
-                <div className="text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 font-medium leading-relaxed">
-                  {resetModalNotice}
-                </div>
-              )}
-
-              {resetUnauthorizedDomain && typeof window !== 'undefined' && (
-                <div className="bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-700/60 rounded-xl p-3.5 space-y-2.5 text-xs text-amber-950 dark:text-amber-100">
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <div className="font-bold">
-                        Autorizza questo dominio per il ritorno automatico all’app
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
-                        Copia questo hostname e aggiungilo in Firebase Console → Authentication → Settings → Authorized domains:
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#26221E] border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
-                    <code className="text-[11px] font-mono truncate select-all text-[#2D251F] dark:text-[#F5F3EE]">
-                      {window.location.hostname}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(window.location.hostname);
-                        setCopiedResetHost(true);
-                        window.setTimeout(() => setCopiedResetHost(false), 2000);
-                      }}
-                      className="px-2 py-1 text-[11px] font-semibold bg-amber-100 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100 rounded-md inline-flex items-center gap-1 shrink-0"
-                    >
-                      {copiedResetHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      {copiedResetHost ? 'Copiato' : 'Copia'}
-                    </button>
-                  </div>
-                  <a
-                    href="https://console.firebase.google.com/project/gen-lang-client-0213779749/authentication/settings"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-[#2D251F] dark:bg-[#E6A100] text-white dark:text-[#1D1A17] rounded-lg hover:opacity-90"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Apri Firebase Auth Settings
-                  </a>
-                </div>
-              )}
-
-              {/* Option 1: Force password change on next login */}
-              <div className="bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl p-4 space-y-3">
-                <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-[#F5F3EE] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={resetMustChangePassword}
-                    onChange={(e) => setResetMustChangePassword(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-[#332D27] text-blue-700"
-                  />
-                  <span>
-                    <strong className="block font-semibold">
-                      Richiedi cambio password al prossimo accesso in app
-                    </strong>
-                    <span className="text-[11px] text-slate-600 dark:text-[#B8B0A6]">
-                      Quando entra nell’app, il dipendente dovrà scegliere subito una nuova password personale.
-                    </span>
-                  </span>
-                </label>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={savingResetModal}
-                    onClick={() => void handleSaveResetPasswordFlag()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    {savingResetModal ? 'Salvataggio...' : 'Salva Impostazione'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Option 2: Send reset email */}
-              <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 rounded-xl p-4 space-y-3">
-                <div className="space-y-1">
-                  <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Invia Link di Reset Password via Email
-                  </h4>
-                  <p className="text-[11px] text-slate-600 dark:text-[#B8B0A6] leading-relaxed">
-                    Invia un’email a <strong>{resetPasswordEmp.email}</strong> con il link per reimpostare la password e tornare subito a PresenzeQR.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={sendingResetModalEmail}
-                  onClick={() => void handleSendEmployeeResetEmail()}
-                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#1D1A17] bg-[#E6A100] rounded-lg hover:bg-[#CF8E00] disabled:opacity-50 transition-colors"
-                >
-                  <Mail className="w-4 h-4" />
-                  {sendingResetModalEmail ? 'Invio email in corso...' : 'Invia Email Reset Password'}
-                </button>
-              </div>
-            </div>
-
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#332D27] flex justify-end">
-              <button
-                type="button"
-                onClick={() => setResetPasswordEmp(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-50 dark:hover:bg-[#332D27]"
-              >
-                Chiudi
-              </button>
-            </div>
-          </div>
-        </div>
+        <ResetPasswordModal
+          employee={resetPasswordEmp}
+          resetMustChangePassword={resetMustChangePassword}
+          setResetMustChangePassword={setResetMustChangePassword}
+          savingResetModal={savingResetModal}
+          sendingResetModalEmail={sendingResetModalEmail}
+          resetModalError={resetModalError}
+          resetModalNotice={resetModalNotice}
+          resetUnauthorizedDomain={resetUnauthorizedDomain}
+          copiedResetHost={copiedResetHost}
+          onCopyHost={() => {
+            if (typeof window === 'undefined') return;
+            void navigator.clipboard.writeText(window.location.hostname);
+            setCopiedResetHost(true);
+            window.setTimeout(() => setCopiedResetHost(false), 2000);
+          }}
+          onSaveFlag={() => void handleSaveResetPasswordFlag()}
+          onSendResetEmail={() => void handleSendEmployeeResetEmail()}
+          onClose={() => setResetPasswordEmp(null)}
+        />
       )}
 
       {/* TERMINAL MODAL */}
@@ -7542,496 +5586,78 @@ export function SuperadminBackend({
       )}
       {/* CONFIRM DELETE OR SUSPEND EMPLOYEE MODAL */}
       {empToDelete && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
-            <div className="p-6 space-y-4">
-              <div className="flex items-start gap-4">
-                <div
-                  className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
-                    empToDelete.status === 'suspended'
-                      ? 'bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400'
-                      : 'bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400'
-                  }`}
-                >
-                  {empToDelete.status === 'suspended' ? (
-                    <Trash2 className="w-6 h-6" />
-                  ) : (
-                    <AlertTriangle className="w-6 h-6" />
-                  )}
-                </div>
-                <div className="space-y-1 min-w-0 flex-1">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
-                    {empToDelete.status === 'suspended'
-                      ? 'Conferma eliminazione definitiva'
-                      : 'Sospensione o eliminazione dipendente'}
-                  </h3>
-                  <p className="text-sm font-semibold text-slate-800 dark:text-[#F5F3EE]">
-                    {empToDelete.firstName} {empToDelete.lastName}{' '}
-                    <span className="font-mono text-xs text-slate-500 dark:text-[#B8B0A6] font-normal">
-                      ({empToDelete.badgeCode})
-                    </span>
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] truncate">
-                    {empToDelete.email} · Reparto {empToDelete.department}
-                  </p>
-                </div>
-              </div>
-
-              {/* Status Indicator */}
-              <div className="bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl p-3 text-xs flex items-center justify-between">
-                <span className="text-slate-600 dark:text-[#B8B0A6] font-medium">
-                  Stato contrattuale attuale:
-                </span>
-                {empToDelete.status === 'active' ? (
-                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/50">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Attivo (abilitato a timbrare)
-                  </span>
-                ) : empToDelete.status === 'suspended' ? (
-                  <span className="inline-flex items-center gap-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 px-2.5 py-0.5 rounded-full border border-red-200 dark:border-red-800/50">
-                    <PauseCircle className="w-3.5 h-3.5" />
-                    Sospeso (bloccato)
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800/50">
-                    <Clock className="w-3.5 h-3.5" />
-                    In attesa di approvazione
-                  </span>
-                )}
-              </div>
-
-              {/* Informative Guidance */}
-              {empToDelete.status === 'active' ? (
-                <div className="text-xs text-slate-600 dark:text-[#B8B0A6] leading-relaxed bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-xl p-3.5 space-y-1.5">
-                  <div className="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                    <PauseCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                    Consiglio: puoi sospenderlo prima di eliminarlo
-                  </div>
-                  <p>
-                    Se <strong>sospendi</strong> il dipendente, il suo accesso e le timbrature QR vengono immediatamente bloccate, ma manterrai salvato lo storico dei turni e dei dati contrattuali.
-                  </p>
-                  <p className="text-slate-500 dark:text-[#8E867D]">
-                    Se invece confermi l&apos;<strong>eliminazione definitiva</strong>, l&apos;anagrafica e il contratto verranno rimossi per sempre.
-                  </p>
-                </div>
-              ) : (
-                <div className="text-xs text-slate-600 dark:text-[#B8B0A6] leading-relaxed bg-red-50/70 dark:bg-red-950/30 border border-red-200/70 dark:border-red-800/50 rounded-xl p-3.5 space-y-1">
-                  <div className="font-semibold text-red-900 dark:text-red-200">
-                    Attenzione: operazione irreversibile
-                  </div>
-                  <p>
-                    L’eliminazione cancellerà definitivamente il record anagrafico e contrattuale di{' '}
-                    <strong>
-                      {empToDelete.firstName} {empToDelete.lastName}
-                    </strong>{' '}
-                    dal database.
-                  </p>
-                </div>
-              )}
-
-              {/* Self Delete warning if superadmin employee profile */}
-              {empToDelete.email.trim().toLowerCase() === currentUserEmail.trim().toLowerCase() && (
-                <div className="text-xs text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50 rounded-xl p-3 flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Nota sull&apos;account amministratore:</strong> Questo profilo dipendente corrisponde alla tua email. Il tuo accesso e privilegi Superadmin rimarranno garantiti, ma il profilo badge da dipendente associato verrà eliminato.
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Modal Actions */}
-            <div className="px-6 py-4 bg-slate-50 dark:bg-[#26221E] border-t border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEmpToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] transition-colors"
-              >
-                Annulla
-              </button>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {empToDelete.status === 'active' && (
-                  <button
-                    type="button"
-                    disabled={deletingEmp || suspendingEmpId === empToDelete.id}
-                    onClick={() => void handleToggleSuspendEmployee(empToDelete, 'suspended')}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-colors disabled:opacity-50"
-                  >
-                    <PauseCircle className="w-4 h-4" />
-                    {suspendingEmpId === empToDelete.id
-                      ? 'Sospensione...'
-                      : 'Sospendi Dipendente'}
-                  </button>
-                )}
-
-                {empToDelete.status === 'suspended' && (
-                  <button
-                    type="button"
-                    disabled={deletingEmp || suspendingEmpId === empToDelete.id}
-                    onClick={() => void handleToggleSuspendEmployee(empToDelete, 'active')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 rounded-lg transition-colors disabled:opacity-50"
-                  >
-                    <PlayCircle className="w-4 h-4" />
-                    {suspendingEmpId === empToDelete.id
-                      ? 'Attivazione...'
-                      : 'Riattiva'}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={deletingEmp}
-                  onClick={() => void handleConfirmDeleteEmployee()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg transition-colors disabled:opacity-50"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  {deletingEmp ? 'Eliminazione...' : 'Elimina Definitivamente'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ConfirmDeleteEmployeeModal
+          employee={empToDelete}
+          currentUserEmail={currentUserEmail}
+          deletingEmp={deletingEmp}
+          suspendingEmpId={suspendingEmpId}
+          onToggleSuspend={(emp, nextStatus) =>
+            void handleToggleSuspendEmployee(emp, nextStatus)
+          }
+          onConfirmDelete={() => void handleConfirmDeleteEmployee()}
+          onClose={() => setEmpToDelete(null)}
+        />
       )}
 
       {/* CONFIRM DELETE TERMINAL MODAL */}
       {termToDelete && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
-            <div className="p-6 space-y-3">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400 flex items-center justify-center shrink-0">
-                  <Trash2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
-                    Eliminare il terminale QR?
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] mt-1">
-                    Stai per eliminare <strong>{termToDelete.name}</strong> ({termToDelete.location}). I QR esposti su questo terminale non saranno più validi per la timbratura.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="px-6 py-4 bg-slate-50 dark:bg-[#26221E] border-t border-slate-200 dark:border-[#332D27] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setTermToDelete(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg"
-              >
-                Annulla
-              </button>
-              <button
-                type="button"
-                disabled={deletingTerm}
-                onClick={() => void handleConfirmDeleteTerminal()}
-                className="px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-50"
-              >
-                {deletingTerm ? 'Eliminazione...' : 'Elimina Terminale'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDeleteTerminalModal
+          terminal={termToDelete}
+          deletingTerm={deletingTerm}
+          onConfirmDelete={() => void handleConfirmDeleteTerminal()}
+          onClose={() => setTermToDelete(null)}
+        />
       )}
 
       {/* CONFIRM PERMANENT TRASH DELETION MODAL */}
       {confirmTrashAction && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
-            <div className="p-6 space-y-3">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
-                    {confirmTrashAction.kind === 'empty_trash'
-                      ? 'Svuotare definitivamente il Cestino?'
-                      : confirmTrashAction.kind === 'delete_selected'
-                        ? `Eliminare definitivamente ${
-                            confirmTrashAction.logIds.length +
-                            confirmTrashAction.reportIds.length
-                          } element${
-                            confirmTrashAction.logIds.length +
-                              confirmTrashAction.reportIds.length ===
-                            1
-                              ? 'o selezionato'
-                              : 'i selezionati'
-                          }?`
-                        : confirmTrashAction.kind === 'log'
-                          ? 'Eliminare definitivamente questa timbratura?'
-                          : 'Eliminare definitivamente questo report?'}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] leading-relaxed">
-                    {confirmTrashAction.kind === 'empty_trash' ? (
-                      <>
-                        Verranno eliminati in modo irreversibile{' '}
-                        <strong>{trashedLogs.length} timbrature</strong> e{' '}
-                        <strong>{trashedReports.length} report</strong> presenti nel cestino. Vuoi procedere comunque?
-                      </>
-                    ) : confirmTrashAction.kind === 'delete_selected' ? (
-                      <>
-                        Verranno eliminati definitivamente dal database{' '}
-                        {confirmTrashAction.logIds.length > 0 && (
-                          <strong>
-                            {confirmTrashAction.logIds.length} timbratur
-                            {confirmTrashAction.logIds.length === 1 ? 'a' : 'e'}
-                          </strong>
-                        )}
-                        {confirmTrashAction.logIds.length > 0 &&
-                          confirmTrashAction.reportIds.length > 0 &&
-                          ' e '}
-                        {confirmTrashAction.reportIds.length > 0 && (
-                          <strong>
-                            {confirmTrashAction.reportIds.length} report
-                          </strong>
-                        )}
-                        . Gli altri elementi non selezionati resteranno nel cestino.
-                      </>
-                    ) : confirmTrashAction.kind === 'log' ? (
-                      <>
-                        La timbratura di{' '}
-                        <strong>{confirmTrashAction.log.employeeName}</strong> del{' '}
-                        <strong>{formatDateIT(confirmTrashAction.log.date)}</strong> verrà cancellata per sempre e non potrà più essere ripristinata.
-                      </>
-                    ) : (
-                      <>
-                        Il report{' '}
-                        <strong>&ldquo;{confirmTrashAction.report.title}&rdquo;</strong> verrà cancellato per sempre dal database e non potrà più essere ripristinato.
-                      </>
-                    )}
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className="px-6 py-4 bg-slate-50 dark:bg-[#26221E] border-t border-slate-200 dark:border-[#332D27] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={executingTrashAction}
-                onClick={() => setConfirmTrashAction(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg"
-              >
-                Annulla
-              </button>
-              <button
-                type="button"
-                disabled={executingTrashAction}
-                onClick={() => void handleExecuteTrashPermanentAction()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {executingTrashAction
-                  ? 'Eliminazione...'
-                  : confirmTrashAction.kind === 'empty_trash'
-                    ? 'Conferma Svuota Cestino'
-                    : confirmTrashAction.kind === 'delete_selected'
-                      ? 'Conferma Cancella Selezionati'
-                      : 'Elimina per sempre'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmTrashActionModal
+          action={confirmTrashAction}
+          trashedLogsCount={trashedLogs.length}
+          trashedReportsCount={trashedReports.length}
+          executing={executingTrashAction}
+          onExecute={() => void handleExecuteTrashPermanentAction()}
+          onClose={() => setConfirmTrashAction(null)}
+        />
       )}
 
       {/* KIOSK DISPLAY SEDE MODAL (Static QR + Live 6-Digit TOTP Code) */}
       {kioskTerminal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
-                  Display Sede — {kioskTerminal.name}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-[#B8B0A6]">{kioskTerminal.location}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setKioskTerminal(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-[#F5F3EE]"
-                aria-label="Chiudi display sede"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 space-y-5 flex flex-col items-center">
-              <QrCodeDisplay
-                terminal={kioskTerminal}
-                companyName={qrBrandForm.companyName}
-                logoDataUrl={qrBrandForm.logoDataUrl}
-                tagline={qrBrandForm.qrTagline}
-                theme={qrBrandForm.qrTheme}
-                centerLogo={qrBrandForm.qrCenterLogo}
-                size={210}
-                onTogglePrintCode={handleToggleTerminalPrintCode}
-              />
-
-              {(() => {
-                const liveTotp = totpByTerminal[kioskTerminal.id];
-                const remSec = liveTotp ? liveTotp.remainingSeconds : TOTP_PERIOD_SECONDS;
-                const ratio = Math.max(0, Math.min(1, remSec / TOTP_PERIOD_SECONDS));
-                const visual = getCountdownVisualState(remSec);
-                return (
-                  <div className="w-full rounded-2xl bg-slate-900 dark:bg-[#26221E] text-white p-5 text-center space-y-3">
-                    <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                      Codice di Verifica a 6 Cifre (Valido {TOTP_PERIOD_SECONDS} secondi)
-                    </div>
-                    <div
-                      draggable={false}
-                      onCopy={(e) => e.preventDefault()}
-                      onCut={(e) => e.preventDefault()}
-                      onContextMenu={(e) => e.preventDefault()}
-                      onDragStart={(e) => e.preventDefault()}
-                      className="font-mono text-4xl sm:text-5xl font-bold tracking-[0.3em] tabular-nums text-white select-none cursor-default"
-                    >
-                      {liveTotp ? liveTotp.code : '------'}
-                    </div>
-                    <div className="w-full h-2.5 bg-slate-700 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-transform duration-500 ${visual.barColorClass}`}
-                        style={{
-                          transform: `scaleX(${ratio})`,
-                          transformOrigin: 'left',
-                        }}
-                      />
-                    </div>
-                    <div className="text-xs text-slate-300 tabular-nums">
-                      <span className={`font-semibold ${visual.textColorClass}`}>{visual.label}</span>
-                      {' · '}
-                      Aggiornamento automatico tra{' '}
-                      <strong className="text-white">{remSec}s</strong>
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      {settingsForm.totpCheckEnabled
-                        ? 'Codice anti-copia: va letto e digitato manualmente al momento della timbratura.'
-                        : settingsForm.gpsRandomCodeEnabled
-                          ? 'Display Sede disattivato: sull’app dipendenti viene generato un codice random automatico dopo verifica GPS + QR.'
-                          : 'Controllo numerico a 6 cifre attualmente disattivato in Funzioni & Regole App.'}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
-        </div>
+        <KioskDisplayModal
+          terminal={kioskTerminal}
+          qrBrandForm={qrBrandForm}
+          liveTotp={totpByTerminal[kioskTerminal.id]}
+          totpCheckEnabled={settingsForm.totpCheckEnabled}
+          gpsRandomCodeEnabled={settingsForm.gpsRandomCodeEnabled}
+          onTogglePrintCode={(term, next) =>
+            void handleToggleTerminalPrintCode(term, next)
+          }
+          onClose={() => setKioskTerminal(null)}
+        />
       )}
+
+      {/* KIOSK LETTORE SEDE QR SCANNER MODAL (Scans employee rotating dynamic QR) */}
+      <KioskQrReaderModal
+        open={kioskScannerOpen}
+        companyId={activeCompanyId}
+        companyName={activeDisplayCompanyName}
+        currentUserEmail={currentUserEmail}
+        currentUserUid={currentUserUid}
+        terminals={terminals}
+        employees={employees}
+        openSessionByEmployeeId={openSessionByEmployeeId}
+        onClose={() => setKioskScannerOpen(false)}
+        onPunchRecorded={(message) =>
+          setBanner({ kind: 'success', text: message })
+        }
+      />
 
       {/* EMPLOYEE INSPECTION / "CONSULTA" MODAL */}
       {viewingEmp && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <UserCheck className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                  Scheda Anagrafica & Contratto — {viewingEmp.firstName} {viewingEmp.lastName}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setViewingEmp(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-4 bg-slate-50 dark:bg-[#26221E] p-4 rounded-xl border border-slate-200 dark:border-[#332D27]">
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Nome e Cognome</span>
-                  <span className="font-bold text-slate-900 dark:text-[#F5F3EE]">{viewingEmp.firstName} {viewingEmp.lastName}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Matricola / Badge</span>
-                  <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">{viewingEmp.badgeCode}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Email Aziendale / Login</span>
-                  <span className="font-mono text-slate-800 dark:text-[#F5F3EE]">{viewingEmp.email}</span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Reparto</span>
-                  <span className="text-slate-800 dark:text-[#F5F3EE]">{viewingEmp.department}</span>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE] uppercase tracking-wider">
-                  Indirizzo e Recapiti Personali
-                </h4>
-                <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 dark:bg-[#26221E] rounded-xl border border-slate-200 dark:border-[#332D27]">
-                  <div className="col-span-2">
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Indirizzo Residenza</span>
-                    <span className="text-slate-800 dark:text-[#F5F3EE]">
-                      {viewingEmp.street ? `${viewingEmp.street}${viewingEmp.streetNumber ? `, ${viewingEmp.streetNumber}` : ''}` : '—'}
-                      {viewingEmp.postalCode || viewingEmp.city || viewingEmp.province ? ` — ${viewingEmp.postalCode || ''} ${viewingEmp.city || ''} (${viewingEmp.province || ''})` : ''}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Email Personale</span>
-                    <span className="text-slate-800 dark:text-[#F5F3EE]">{viewingEmp.personalEmail || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Cellulare / Telefono</span>
-                    <span className="text-slate-800 dark:text-[#F5F3EE]">{viewingEmp.mobile || '—'}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE] uppercase tracking-wider">
-                  Dati Contrattuali
-                </h4>
-                <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 dark:bg-[#26221E] rounded-xl border border-slate-200 dark:border-[#332D27]">
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Tipologia Contratto</span>
-                    <span className="font-medium text-slate-900 dark:text-[#F5F3EE]">{contractTypeLabel(viewingEmp.contractType)}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">CCNL e Livello</span>
-                    <span className="font-medium text-slate-900 dark:text-[#F5F3EE]">{viewingEmp.ccnlLevel}</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Orario e Giorni</span>
-                    <span className="font-mono text-slate-800 dark:text-[#F5F3EE]">{viewingEmp.weeklyHours}h / settimana ({viewingEmp.workDaysPerWeek} gg)</span>
-                  </div>
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Data Assunzione</span>
-                    <span className="font-mono text-slate-800 dark:text-[#F5F3EE]">{formatDateIT(viewingEmp.hireDate)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="px-5 py-3 border-t border-slate-200 dark:border-[#332D27] flex justify-end">
-              <button
-                type="button"
-                onClick={() => setViewingEmp(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-lg transition-colors"
-              >
-                Chiudi
-              </button>
-            </div>
-          </div>
-        </div>
+        <ViewEmployeeModal
+          employee={viewingEmp}
+          onClose={() => setViewingEmp(null)}
+        />
       )}
       {banner && (
         <div

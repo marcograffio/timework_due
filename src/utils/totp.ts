@@ -1,7 +1,7 @@
 import type { Employee, Terminal } from '../types';
 
 export const TOTP_PERIOD_SECONDS = 30;
-export const TOTP_DIGITS = 6;
+const TOTP_DIGITS = 6;
 
 export interface CountdownVisualState {
   tone: 'green' | 'orange' | 'red';
@@ -39,7 +39,7 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const SYNCED_TERMINALS_KEY = 'presenzaqr_synced_terminals_v1';
 const SYNCED_EMPLOYEE_SEEDS_KEY = 'presenzaqr_synced_emp_seeds_v1';
 
-export function isValidBase32Seed(seed?: string): boolean {
+function isValidBase32Seed(seed?: string): boolean {
   if (!seed) return false;
   const cleaned = seed.trim().toUpperCase();
   return /^[A-Z2-7]{8,128}$/.test(cleaned);
@@ -201,6 +201,32 @@ export async function verifyTotpLocal(
   }
 
   return { status: 'invalid' };
+}
+
+/**
+ * Verifies a 6-digit TOTP code allowing up to `graceSteps` previous 30s windows
+ * for smooth scanning across step transitions in the Kiosk Dynamic QR reader.
+ */
+export async function verifyTotpWithGrace(
+  seed: string,
+  inputCode: string,
+  timestampMs = Date.now(),
+  graceSteps = 1
+): Promise<{ valid: boolean; step: number | null }> {
+  const normalized = inputCode.trim();
+  if (!/^\d{6}$/.test(normalized)) {
+    return { valid: false, step: null };
+  }
+  const currentStep = Math.floor(timestampMs / 1000 / TOTP_PERIOD_SECONDS);
+  for (let delta = 0; delta <= graceSteps; delta++) {
+    const candidateStep = currentStep - delta;
+    if (candidateStep < 0) continue;
+    const expected = await computeTotpAtStep(seed, candidateStep);
+    if (expected === normalized) {
+      return { valid: true, step: candidateStep };
+    }
+  }
+  return { valid: false, step: null };
 }
 
 /**

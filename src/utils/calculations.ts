@@ -143,7 +143,7 @@ export function listDatesInRange(
   return out;
 }
 
-export function countBusinessDays(
+function countBusinessDays(
   startIso: string,
   endIso: string,
   workDaysPerWeek: number,

@@ -98,7 +98,7 @@ export function isBiometricIframeBlocked(): boolean {
   return inIframe;
 }
 
-export async function isPlatformBiometricSupported(): Promise<boolean> {
+async function isPlatformBiometricSupported(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   if (!window.isSecureContext || !window.PublicKeyCredential) return false;
   if (

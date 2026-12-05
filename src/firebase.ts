@@ -41,7 +41,7 @@ auth.languageCode = 'it';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export function buildAppReturnUrl(
+function buildAppReturnUrl(
   returnPath?: string,
   params?: Record<string, string>
 ): string | null {
