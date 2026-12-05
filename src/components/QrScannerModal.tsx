@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import { Html5Qrcode } from 'html5-qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
   Camera,
+  ImageUp,
+  KeyRound,
   Loader2,
   Lock,
   MapPin,
@@ -20,18 +22,16 @@ import {
   requestBrowserPosition,
 } from '../utils/geo';
 import { getAnchoredNow, syncServerTime, type AnchoredClockSnapshot } from '../utils/offlineQueue';
-import { parseQrPayload } from '../utils/qrImageDecoder';
 import {
+  cacheSyncedTerminals,
   getCachedEmployeeTotpSeed,
   getCachedTerminals,
-  getCountdownVisualState,
   resolveEffectiveTotpSeed,
   TOTP_PERIOD_SECONDS,
   verifyTotpLocal,
 } from '../utils/totp';
 
-const GPS_RANDOM_CODE_TTL_SECONDS = 30;
-const GPS_RANDOM_MAX_ATTEMPTS = 3;
+const GPS_RANDOM_CODE_TTL_SECONDS = 180;
 
 function generateCryptoRandom6Digits(): string {
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
@@ -66,6 +66,7 @@ interface QrScannerModalProps {
   open: boolean;
   nextPunchType: PunchType;
   terminals: Terminal[];
+  allTerminals?: Terminal[];
   employee?: Employee | null;
   totpCheckEnabled?: boolean;
   gpsRandomCodeEnabled?: boolean;
@@ -83,6 +84,7 @@ export function QrScannerModal({
   open,
   nextPunchType,
   terminals,
+  allTerminals,
   employee = null,
   totpCheckEnabled = false,
   gpsRandomCodeEnabled = true,
@@ -92,6 +94,7 @@ export function QrScannerModal({
   const rawId = useId().replace(/:/g, '');
   const readerId = `qr_reader_${rawId}`;
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gpsCheckSeqRef = useRef(0);
 
   const [step, setStep] = useState<'scan' | 'totp'>('scan');
@@ -100,6 +103,7 @@ export function QrScannerModal({
 
   const [cameraError, setCameraError] = useState<string>('');
   const [cameraActive, setCameraActive] = useState(false);
+  const [manualCode, setManualCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -114,33 +118,27 @@ export function QrScannerModal({
   const [gpsPresenceError, setGpsPresenceError] = useState('');
   const [generatedRandomCode, setGeneratedRandomCode] = useState('');
   const [gpsCodeExpiresAtMs, setGpsCodeExpiresAtMs] = useState(0);
-  const [gpsRemainingMs, setGpsRemainingMs] = useState(0);
   const [gpsCountdownSec, setGpsCountdownSec] = useState(0);
-  const [gpsCodeAttempt, setGpsCodeAttempt] = useState(1);
-  const [gpsCycleNotice, setGpsCycleNotice] = useState('');
-  const [attemptResetNotice, setAttemptResetNotice] = useState('');
-  const [displayTotpRemainingMs, setDisplayTotpRemainingMs] = useState(
-    TOTP_PERIOD_SECONDS * 1000
-  );
   const [verifiedGpsSnapshot, setVerifiedGpsSnapshot] = useState<VerifiedGpsSnapshot | null>(
     null
   );
 
   const requireDisplayTotp = Boolean(totpCheckEnabled);
-  const requireGpsRandomCode =
-    !requireDisplayTotp &&
-    (Boolean(gpsRandomCodeEnabled) || detectedSource === 'qr_code_manual');
+  const requireGpsRandomCode = !requireDisplayTotp && Boolean(gpsRandomCodeEnabled);
 
-  // Merge live terminals with cached offline terminals so QR scanning works offline too,
-  // while preferring live Firestore terminals whenever available online.
+  // Merge live terminals with cached offline terminals so QR scanning works offline too
   const activeTerminals = (() => {
     const live = terminals.filter((t) => t.active);
     if (live.length > 0) return live;
-    if (!isOnline || terminals.length === 0) {
-      return getCachedTerminals().filter((t) => t.active);
-    }
-    return live;
+    return getCachedTerminals().filter((t) => t.active);
   })();
+
+  useEffect(() => {
+    const live = terminals.filter((t) => t.active);
+    if (live.length > 0) {
+      cacheSyncedTerminals(live);
+    }
+  }, [terminals]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -159,10 +157,7 @@ export function QrScannerModal({
     setGpsPresenceError('');
     setGeneratedRandomCode('');
     setGpsCodeExpiresAtMs(0);
-    setGpsRemainingMs(0);
     setGpsCountdownSec(0);
-    setGpsCodeAttempt(1);
-    setGpsCycleNotice('');
     setVerifiedGpsSnapshot(null);
   }, []);
 
@@ -229,7 +224,6 @@ export function QrScannerModal({
         // Code is ONLY generated after BOTH valid QR terminal resolution AND real non-mock GPS verification
         const randomCode = generateCryptoRandom6Digits();
         const nowMs = Date.now();
-        const ttlMs = GPS_RANDOM_CODE_TTL_SECONDS * 1000;
         setVerifiedGpsSnapshot({
           geo: {
             geoStatus: 'verified',
@@ -241,20 +235,14 @@ export function QrScannerModal({
           verifiedAtMs: nowMs,
         });
         setGeneratedRandomCode(randomCode);
-        setGpsCodeAttempt(1);
-        setGpsCycleNotice('');
-        setGpsCodeExpiresAtMs(nowMs + ttlMs);
-        setGpsRemainingMs(ttlMs);
+        setGpsCodeExpiresAtMs(nowMs + GPS_RANDOM_CODE_TTL_SECONDS * 1000);
         setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
       } catch (err) {
         if (seq !== gpsCheckSeqRef.current) return;
         setGeneratedRandomCode('');
         setVerifiedGpsSnapshot(null);
         setGpsCodeExpiresAtMs(0);
-        setGpsRemainingMs(0);
         setGpsCountdownSec(0);
-        setGpsCodeAttempt(1);
-        setGpsCycleNotice('');
         setGpsPresenceError(
           err instanceof Error
             ? err.message
@@ -269,100 +257,80 @@ export function QrScannerModal({
     []
   );
 
-  const handleManualNextAttempt = useCallback(() => {
-    if (!selectedTerminal || gpsCodeAttempt >= GPS_RANDOM_MAX_ATTEMPTS) return;
-    let nextCode = generateCryptoRandom6Digits();
-    for (let i = 0; i < 5 && nextCode === generatedRandomCode; i++) {
-      nextCode = generateCryptoRandom6Digits();
+  const findTerminalInList = (
+    list: Terminal[],
+    decodedText: string
+  ): Terminal | null => {
+    const trimmed = decodedText.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('PRESENZA_QR:')) {
+      const parts = trimmed.split(':');
+      const tid = (parts[1] ?? '').trim();
+      const secret = (parts[2] ?? '').trim();
+      const exact = list.find(
+        (t) =>
+          t.id === tid &&
+          t.qrSecret.trim().toLowerCase() === secret.toLowerCase()
+      );
+      if (exact) return exact;
+      if (secret.length >= 8) {
+        return (
+          list.find(
+            (t) => t.qrSecret.trim().toLowerCase() === secret.toLowerCase()
+          ) ?? null
+        );
+      }
+      return null;
     }
-    const nextAttempt = gpsCodeAttempt + 1;
-    const ttlMs = GPS_RANDOM_CODE_TTL_SECONDS * 1000;
-    setTotpCode('');
-    setValidationError('');
-    setGeneratedRandomCode(nextCode);
-    setGpsCodeAttempt(nextAttempt);
-    setGpsCodeExpiresAtMs(Date.now() + ttlMs);
-    setGpsRemainingMs(ttlMs);
-    setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
-    setGpsCycleNotice(
-      `Nuovo codice generato (Tentativo ${nextAttempt} di ${GPS_RANDOM_MAX_ATTEMPTS}).`
+    return (
+      list.find(
+        (t) => t.qrSecret.trim().toLowerCase() === trimmed.toLowerCase()
+      ) ?? null
     );
-  }, [selectedTerminal, gpsCodeAttempt, generatedRandomCode]);
-
-  type TerminalResolution =
-    | { terminal: Terminal; error?: undefined }
-    | { terminal?: undefined; error: string };
+  };
 
   const resolveTerminalFromPayload = (
-    decodedText: string,
-    source: PunchSource
-  ): TerminalResolution => {
-    const parsed = parseQrPayload(decodedText);
-    const inactiveTerminals = terminals.filter((t) => !t.active);
+    decodedText: string
+  ): { terminal: Terminal | null; error?: string } => {
+    const scopedMatch = findTerminalInList(activeTerminals, decodedText);
+    if (scopedMatch) {
+      return { terminal: scopedMatch };
+    }
 
-    if (parsed.kind === 'presenza_qr') {
-      const tid = parsed.terminalId || '';
-      const secret = parsed.qrSecret || '';
-      const secretLower = secret.toLowerCase();
-
-      const exactActive =
-        activeTerminals.find(
-          (t) => t.id === tid && t.qrSecret.trim().toLowerCase() === secretLower
-        ) ?? null;
-      if (exactActive) return { terminal: exactActive };
-
-      const inactiveMatch =
-        inactiveTerminals.find(
-          (t) =>
-            t.id === tid ||
-            (secretLower && t.qrSecret.trim().toLowerCase() === secretLower)
-        ) ?? null;
-      if (inactiveMatch) {
+    const fallbackPool = [
+      ...(allTerminals ?? []),
+      ...terminals,
+      ...getCachedTerminals(),
+    ];
+    const anyMatch = findTerminalInList(fallbackPool, decodedText);
+    if (anyMatch) {
+      if (!anyMatch.active) {
         return {
-          error: `Terminale "${inactiveMatch.name}" riconosciuto dal QR, ma risulta attualmente disattivato nel backend.`,
+          terminal: null,
+          error: `Il terminale "${anyMatch.name}" risulta disattivato nel pannello aziendale. Chiedi all'amministratore di attivarlo.`,
         };
       }
-
-      if (secretLower) {
-        const secretMatches = activeTerminals.filter(
-          (t) => t.qrSecret.trim().toLowerCase() === secretLower
-        );
-        if (secretMatches.length === 1) {
-          return { terminal: secretMatches[0] };
-        }
+      const empCompId = employee?.companyId;
+      const termCompId = anyMatch.companyId;
+      const isCompatible =
+        !termCompId ||
+        termCompId === 'main' ||
+        !empCompId ||
+        empCompId === 'main' ||
+        termCompId === empCompId;
+      if (isCompatible) {
+        return { terminal: anyMatch };
       }
-
       return {
-        error: `QR Code letto (${secret || tid || 'PresenzeQR'}), ma il terminale è stato eliminato o appartiene a un’altra azienda non abilitata.`,
-      };
-    }
-
-    const token = (parsed.qrSecret || parsed.raw).trim().toLowerCase();
-    if (!token) {
-      return { error: 'QR Code vuoto o non valido.' };
-    }
-
-    const bySecret =
-      activeTerminals.find(
-        (t) => t.qrSecret.trim().toLowerCase() === token || t.id.toLowerCase() === token
-      ) ?? null;
-    if (bySecret) return { terminal: bySecret };
-
-    const inactiveSecret =
-      inactiveTerminals.find(
-        (t) => t.qrSecret.trim().toLowerCase() === token || t.id.toLowerCase() === token
-      ) ?? null;
-    if (inactiveSecret) {
-      return {
-        error: `Terminale "${inactiveSecret.name}" riconosciuto, ma risulta attualmente disattivato nel backend.`,
+        terminal: null,
+        error: `Il terminale "${anyMatch.name}" appartiene a un'altra azienda.`,
       };
     }
 
     return {
+      terminal: null,
       error:
-        source === 'qr_code_manual'
-          ? `Codice terminale "${parsed.raw}" non trovato tra quelli attivi (es. QR-INGRESSO-01).`
-          : 'QR Code letto, ma non corrisponde a nessun terminale attivo di PresenzeQR.',
+        'QR Code non riconosciuto o terminale disattivato. Verifica nel pannello "Terminali QR" che il terminale sia attivo.',
     };
   };
 
@@ -388,23 +356,11 @@ export function QrScannerModal({
     await stopCamera();
 
     try {
-      const html5Qr = new Html5Qrcode(readerId, {
-        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
-        useBarCodeDetectorIfSupported: true,
-        verbose: false,
-      });
+      const html5Qr = new Html5Qrcode(readerId);
       scannerRef.current = html5Qr;
       await html5Qr.start(
         { facingMode: 'environment' },
-        {
-          fps: 15,
-          qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-            const size = Math.max(180, Math.min(320, Math.floor(minEdge * 0.75)));
-            return { width: size, height: size };
-          },
-          disableFlip: false,
-        },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
         (decodedText) => {
           void handleQrResolved(decodedText, 'qr_camera');
         },
@@ -429,17 +385,18 @@ export function QrScannerModal({
   const handleQrResolved = async (text: string, source: PunchSource) => {
     if (submitting) return;
     setValidationError('');
-    setAttemptResetNotice('');
     setTotpExpiredNotice(false);
     resetGpsRandomState();
-    const resolved = resolveTerminalFromPayload(text, source);
-    if (!resolved.terminal) {
-      setValidationError(resolved.error);
+    const { terminal, error } = resolveTerminalFromPayload(text);
+    if (!terminal) {
+      setValidationError(
+        error || 'QR Code o codice terminale non riconosciuto o disattivato.'
+      );
       return;
     }
 
     await stopCamera();
-    setSelectedTerminal(resolved.terminal);
+    setSelectedTerminal(terminal);
     setDetectedSource(source);
     setTotpCode('');
     setStep('totp');
@@ -451,11 +408,11 @@ export function QrScannerModal({
       setStep('scan');
       setSelectedTerminal(null);
       setTotpCode('');
+      setManualCode('');
       setNote('');
       setValidationError('');
       setCameraError('');
       setTotpExpiredNotice(false);
-      setAttemptResetNotice('');
       resetGpsRandomState();
       return;
     }
@@ -489,7 +446,7 @@ export function QrScannerModal({
     verifyPhysicalPresenceAndIssueCode,
   ]);
 
-  // Live smooth 30s countdown + 3-cycle auto-regeneration + immediate Step 1 reset
+  // Live countdown timer for GPS-generated random verification code
   useEffect(() => {
     if (
       !open ||
@@ -502,72 +459,53 @@ export function QrScannerModal({
     }
 
     const tick = () => {
-      const remainingMs = Math.max(0, gpsCodeExpiresAtMs - Date.now());
-      const remainingSec = Math.ceil(remainingMs / 1000);
-      setGpsRemainingMs(remainingMs);
-      setGpsCountdownSec(remainingSec);
-
-      if (remainingMs === 0) {
-        if (gpsCodeAttempt < GPS_RANDOM_MAX_ATTEMPTS) {
-          let nextCode = generateCryptoRandom6Digits();
-          for (let i = 0; i < 5 && nextCode === generatedRandomCode; i++) {
-            nextCode = generateCryptoRandom6Digits();
-          }
-          const nextAttempt = gpsCodeAttempt + 1;
-          const ttlMs = GPS_RANDOM_CODE_TTL_SECONDS * 1000;
-          setTotpCode('');
-          setValidationError('');
-          setGeneratedRandomCode(nextCode);
-          setGpsCodeAttempt(nextAttempt);
-          setGpsCodeExpiresAtMs(Date.now() + ttlMs);
-          setGpsRemainingMs(ttlMs);
-          setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
-          setGpsCycleNotice(
-            `Tempo scaduto: nuovo codice generato automaticamente (Tentativo ${nextAttempt} di ${GPS_RANDOM_MAX_ATTEMPTS}).`
-          );
-        } else {
-          setSelectedTerminal(null);
-          setTotpCode('');
-          setValidationError('');
-          resetGpsRandomState();
-          setAttemptResetNotice(
-            'Tempo scaduto per 3 codici consecutivi: ripeti la procedura dall’inizio (scansione QR o codice terminale).'
-          );
-          setStep('scan');
-        }
+      const remaining = Math.max(
+        0,
+        Math.ceil((gpsCodeExpiresAtMs - Date.now()) / 1000)
+      );
+      setGpsCountdownSec(remaining);
+      if (remaining === 0) {
+        setGeneratedRandomCode('');
+        setVerifiedGpsSnapshot(null);
+        setGpsPresenceError(
+          'Codice random di presenza scaduto. Rileva nuovamente il GPS per generare un nuovo codice.'
+        );
       }
     };
 
     tick();
-    const interval = setInterval(tick, 100);
+    const interval = setInterval(tick, 1000);
     return () => clearInterval(interval);
-  }, [
-    open,
-    step,
-    requireGpsRandomCode,
-    generatedRandomCode,
-    gpsCodeExpiresAtMs,
-    gpsCodeAttempt,
-    resetGpsRandomState,
-  ]);
+  }, [open, step, requireGpsRandomCode, generatedRandomCode, gpsCodeExpiresAtMs]);
 
-  // Smooth countdown bar sync for Display Sede TOTP mode
-  useEffect(() => {
-    if (!open || step !== 'totp' || !requireDisplayTotp) {
-      return;
+  const handleFileUpload = async (e: React.FormEvent<HTMLInputElement>) => {
+    const target = e.currentTarget;
+    const file = target.files?.[0];
+    if (!file) return;
+    setValidationError('');
+    try {
+      await stopCamera();
+      const tempId = `${readerId}_file`;
+      const tempEl = document.getElementById(tempId);
+      if (!tempEl) return;
+      const fileScanner = new Html5Qrcode(tempId);
+      const result = await fileScanner.scanFile(file, false);
+      fileScanner.clear();
+      await handleQrResolved(result, 'qr_file');
+    } catch {
+      setValidationError(
+        'Impossibile leggere un QR Code valido dall’immagine selezionata.'
+      );
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-    const periodMs = TOTP_PERIOD_SECONDS * 1000;
-    const tick = () => {
-      const anchoredNowMs = getAnchoredNow().anchoredNowMs;
-      const elapsed = ((anchoredNowMs % periodMs) + periodMs) % periodMs;
-      setDisplayTotpRemainingMs(Math.max(0, periodMs - elapsed));
-    };
-    tick();
-    const interval = setInterval(tick, 150);
-    return () => clearInterval(interval);
-  }, [open, step, requireDisplayTotp]);
+  };
 
-
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualCode.trim()) return;
+    await handleQrResolved(manualCode.trim(), 'qr_code_manual');
+  };
 
   /**
    * Step 2 submission:
@@ -761,6 +699,7 @@ export function QrScannerModal({
         isMockGps: false,
       });
 
+      setManualCode('');
       setTotpCode('');
       setNote('');
       setSelectedTerminal(null);
@@ -812,7 +751,7 @@ export function QrScannerModal({
             </h3>
             <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
               {step === 'scan'
-                ? 'Passaggio 1 di 2: inquadra il QR Code o inserisci il codice terminale'
+                ? 'Passaggio 1 di 2: inquadra il QR Code fisso della sede'
                 : requireDisplayTotp
                   ? 'Passaggio 2 di 2: inserisci il codice TOTP a 6 cifre e conferma'
                   : requireGpsRandomCode
@@ -886,23 +825,50 @@ export function QrScannerModal({
                 </div>
               )}
 
-              {attemptResetNotice && (
-                <div
-                  role="alert"
-                  className="text-xs text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/45 rounded-xl p-3 font-medium flex items-start gap-2"
-                >
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#D63F34]" />
-                  <span>{attemptResetNotice}</span>
-                </div>
-              )}
-
               {validationError && (
                 <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
                   {validationError}
                 </div>
               )}
 
+              <div className="pt-3 border-t border-[#E4E2DD] dark:border-[#332D27] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">
+                    Alternative al lettore camera
+                  </span>
+                  <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl cursor-pointer transition-colors whitespace-nowrap shrink-0">
+                    <ImageUp className="w-3.5 h-3.5" />
+                    Carica immagine QR
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
 
+                <form onSubmit={handleManualSubmit} className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <KeyRound className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={manualCode}
+                      onChange={(e) => setManualCode(e.target.value)}
+                      placeholder="Codice terminale (es. QR-INGRESSO-01)"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!manualCode.trim()}
+                    className="min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
+                  >
+                    Avanti
+                  </button>
+                </form>
+              </div>
             </>
           ) : (
             <form onSubmit={handleConfirmTotpAndPunch} className="space-y-4">
@@ -941,37 +907,11 @@ export function QrScannerModal({
               )}
 
               {requireDisplayTotp ? (
-                <div className="rounded-2xl border border-[#E6A100]/50 bg-[#E6A100]/10 p-4 space-y-3">
-                  {(() => {
-                    const totpRemSec = Math.max(1, Math.ceil(displayTotpRemainingMs / 1000));
-                    const totpRatio = Math.max(
-                      0,
-                      Math.min(1, displayTotpRemainingMs / (TOTP_PERIOD_SECONDS * 1000))
-                    );
-                    const visual = getCountdownVisualState(totpRemSec);
-                    return (
-                      <>
-                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                          <span className="inline-flex items-center gap-2">
-                            <Lock className="w-4 h-4 text-[#D63F34] shrink-0" />
-                            <span>Codice Display Sede a 6 cifre ({TOTP_PERIOD_SECONDS}s)</span>
-                          </span>
-                          <span className={`font-mono tabular-nums ${visual.textColorClass}`}>
-                            {visual.label} · {totpRemSec}s
-                          </span>
-                        </div>
-                        <div className="w-full h-2 bg-[#2D251F]/15 dark:bg-white/15 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-colors duration-200 ${visual.barColorClass}`}
-                            style={{
-                              transform: `scaleX(${totpRatio})`,
-                              transformOrigin: 'left',
-                            }}
-                          />
-                        </div>
-                      </>
-                    );
-                  })()}
+                <div className="rounded-2xl border border-[#E6A100]/50 bg-[#E6A100]/10 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                    <Lock className="w-4 h-4 text-[#D63F34] shrink-0" />
+                    <span>Codice Display Sede a 6 cifre (validità {TOTP_PERIOD_SECONDS}s)</span>
+                  </div>
                   <p className="text-xs text-[#5C4100] dark:text-[#F8D477] leading-relaxed">
                     Il QR fisso da solo non consente la timbratura. Digita manualmente
                     (copia-incolla disabilitato) il codice a 6 cifre mostrato sul display della sede.
@@ -1043,82 +983,41 @@ export function QrScannerModal({
                           <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                           <span>Presenza in loco rilevata (QR + GPS)</span>
                         </div>
-                        <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-300 tabular-nums">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-600/15 text-emerald-900 dark:text-emerald-300 tabular-nums">
                           {typeof verifiedGpsSnapshot.geo.distanceMeters === 'number'
                             ? `Distanza ${verifiedGpsSnapshot.geo.distanceMeters} m`
                             : `GPS ±${verifiedGpsSnapshot.accuracy} m`}
                         </span>
                       </div>
 
-                      {(() => {
-                        const visual = getCountdownVisualState(gpsCountdownSec);
-                        const progressRatio = Math.max(
-                          0,
-                          Math.min(
-                            1,
-                            gpsRemainingMs / (GPS_RANDOM_CODE_TTL_SECONDS * 1000)
-                          )
-                        );
-                        return (
-                          <div className="rounded-xl bg-[#2D251F] dark:bg-[#141210] text-white p-3.5 text-center space-y-2.5">
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider">
-                              <span className="text-[#E6A100]">
-                                Tentativo {gpsCodeAttempt} di {GPS_RANDOM_MAX_ATTEMPTS}
-                              </span>
-                              <span className={`font-mono tabular-nums ${visual.textColorClass}`}>
-                                {visual.label} · {gpsCountdownSec}s
-                              </span>
-                            </div>
-
-                            <div
-                              draggable={false}
-                              onCopy={(e) => e.preventDefault()}
-                              onCut={(e) => e.preventDefault()}
-                              onContextMenu={(e) => e.preventDefault()}
-                              onDragStart={(e) => e.preventDefault()}
-                              className="font-mono text-3xl sm:text-4xl font-bold tracking-[0.35em] tabular-nums text-white select-none cursor-default"
-                            >
-                              {generatedRandomCode}
-                            </div>
-
-                            <div className="space-y-1">
-                              <div className="w-full h-2.5 bg-white/15 rounded-full overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-colors duration-200 ${visual.barColorClass}`}
-                                  style={{
-                                    transform: `scaleX(${progressRatio})`,
-                                    transformOrigin: 'left',
-                                  }}
-                                />
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-[#B8B0A6]">
-                              <span>Validità {GPS_RANDOM_CODE_TTL_SECONDS}s · QR + GPS reale</span>
-                              {selectedTerminal && gpsCodeAttempt < GPS_RANDOM_MAX_ATTEMPTS ? (
-                                <button
-                                  type="button"
-                                  onClick={handleManualNextAttempt}
-                                  className="inline-flex items-center gap-1 font-semibold text-[#F8D477] hover:underline whitespace-nowrap"
-                                >
-                                  <RefreshCw className="w-3 h-3" />
-                                  Rigenera ({gpsCodeAttempt + 1}/{GPS_RANDOM_MAX_ATTEMPTS})
-                                </button>
-                              ) : (
-                                <span className="font-semibold text-red-400 whitespace-nowrap">
-                                  Ultimo tentativo
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      {gpsCycleNotice && (
-                        <div className="text-xs font-medium text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/45 rounded-xl px-3 py-2">
-                          {gpsCycleNotice}
+                      <div className="rounded-xl bg-[#2D251F] dark:bg-[#141210] text-white p-3.5 text-center space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#E6A100]">
+                          Codice Random Terminale · Valido {gpsCountdownSec}s
                         </div>
-                      )}
+                        <div
+                          draggable={false}
+                          onCopy={(e) => e.preventDefault()}
+                          onCut={(e) => e.preventDefault()}
+                          onContextMenu={(e) => e.preventDefault()}
+                          onDragStart={(e) => e.preventDefault()}
+                          className="font-mono text-3xl sm:text-4xl font-bold tracking-[0.35em] tabular-nums text-white select-none cursor-default"
+                        >
+                          {generatedRandomCode}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-[#B8B0A6]">
+                          <span>Generato da QR + GPS reale</span>
+                          {selectedTerminal && (
+                            <button
+                              type="button"
+                              onClick={() => void verifyPhysicalPresenceAndIssueCode(selectedTerminal)}
+                              className="inline-flex items-center gap-1 font-semibold text-[#F8D477] hover:underline whitespace-nowrap"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              Rigenera
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
                       <div className="space-y-1.5">
                         <label

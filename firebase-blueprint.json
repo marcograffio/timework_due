@@ -109,8 +109,6 @@
         "privacyConsentAt": { "type": "string", "maxLength": 40 },
         "privacyPolicyVersion": { "type": "string", "maxLength": 20 },
         "gpsConsentAccepted": { "type": "boolean" },
-        "workStartTime": { "type": "string", "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
-        "lateToleranceMinutes": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -150,7 +148,6 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_-]+$"
         },
-        "printCodeUnderQr": { "type": "boolean" },
         "totpSeed": {
           "type": "string",
           "minLength": 8,
@@ -217,7 +214,8 @@
         "isDeleted": { "type": "boolean" },
         "deletedAtMs": { "type": "number" },
         "deletedBy": { "type": "string", "maxLength": 150 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "employeeId",
@@ -261,7 +259,6 @@
         "notes": { "type": "string", "maxLength": 300 },
         "reviewedBy": { "type": "string", "maxLength": 150 },
         "linkedLogIds": { "type": "array" },
-        "hiddenByEmployee": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -403,37 +400,6 @@
         "createdAt",
         "updatedAt"
       ]
-    },
-    "CompanyBackup": {
-      "title": "CompanyBackup",
-      "description": "Automated daily, manual, or pre-restore snapshot of company attendance logs and leave requests.",
-      "type": "object",
-      "properties": {
-        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
-        "backupDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-        "kind": { "type": "string", "enum": ["auto_daily", "manual", "pre_restore"] },
-        "note": { "type": "string", "maxLength": 200 },
-        "createdBy": { "type": "string", "minLength": 3, "maxLength": 150 },
-        "createdAtMs": { "type": "number" },
-        "attendanceCount": { "type": "number" },
-        "leaveCount": { "type": "number" },
-        "attendanceLogsJson": { "type": "string", "maxLength": 350000 },
-        "leaveRequestsJson": { "type": "string", "maxLength": 350000 },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "companyId",
-        "backupDate",
-        "kind",
-        "note",
-        "createdBy",
-        "createdAtMs",
-        "attendanceCount",
-        "leaveCount",
-        "attendanceLogsJson",
-        "leaveRequestsJson",
-        "createdAt"
-      ]
     }
   },
   "firestore": {
@@ -472,10 +438,6 @@
     "/savedReports/{reportId}": {
       "schema": { "$ref": "#/entities/SavedReport" },
       "description": "Database-persisted attendance & payroll reports with Trash and Restore lifecycle."
-    },
-    "/companyBackups/{backupId}": {
-      "schema": { "$ref": "#/entities/CompanyBackup" },
-      "description": "Per-company daily automatic and manual restore snapshots for attendance logs and leave requests."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

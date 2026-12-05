@@ -9,7 +9,7 @@ const MAX_FALLBACK_ENTRIES = 100;
  * Masks an email address preserving only minimal diagnostic context (GDPR PII minimization).
  * Example: "mario.rossi@azienda.it" -> "ma***@azienda.it"
  */
-function maskEmail(email: string | null | undefined): string {
+export function maskEmail(email: string | null | undefined): string {
   if (!email) return 'utente-anonimo';
   const cleaned = email.trim().toLowerCase();
   const atIdx = cleaned.indexOf('@');
@@ -24,7 +24,7 @@ function maskEmail(email: string | null | undefined): string {
  * Masks sensitive Personal Identifiable Information (PII) and redacts any accidental
  * API keys, Bearer tokens, or password patterns before saving to the Audit Log.
  */
-function sanitizeAuditText(raw: string, maxLength = 480): string {
+export function sanitizeAuditText(raw: string, maxLength = 480): string {
   let out = raw;
 
   // 1. Vault Guard: redact any API keys, Bearer tokens, or password assignments
@@ -151,21 +151,3 @@ export async function recordAuditLog(params: RecordAuditParams): Promise<void> {
     // Non-blocking audit persistence
   }
 }
-
-const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-
-export function purgeExpiredAuditLogs(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const existing = getLocalAuditLogs();
-    const now = Date.now();
-    const fresh = existing.filter((e) => now - (e.createdAtMs || 0) <= AUDIT_RETENTION_MS);
-    if (fresh.length < existing.length) {
-      window.localStorage.setItem(AUDIT_FALLBACK_STORAGE_KEY, JSON.stringify(fresh));
-      window.dispatchEvent(new CustomEvent('presenzaqr-audit-changed'));
-    }
-  } catch {
-    // ignore
-  }
-}
-

@@ -23,7 +23,7 @@ export interface AnchoredClockSnapshot {
   clockAnomalyReason?: string;
 }
 
-function getStoredTimeAnchor(): TimeAnchor | null {
+export function getStoredTimeAnchor(): TimeAnchor | null {
   try {
     const raw = localStorage.getItem(TIME_ANCHOR_KEY);
     if (!raw) return null;
@@ -155,7 +155,7 @@ export function getOfflineQueue(): OfflinePunchRecord[] {
   }
 }
 
-function saveOfflineQueue(items: OfflinePunchRecord[]): void {
+export function saveOfflineQueue(items: OfflinePunchRecord[]): void {
   try {
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items));
     window.dispatchEvent(new CustomEvent('presenzaqr-queue-changed'));

@@ -179,7 +179,6 @@ export function AuthActionResetCard({
   return (
     <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
       <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
-        <div className="mac-titlebar-spacer" aria-hidden="true" />
         <OfflineIndicator />
         <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-4">
           <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] min-w-0">
@@ -187,7 +186,7 @@ export function AuthActionResetCard({
             <span className="truncate">PresenzeQR</span>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <RefreshButton />
+            <RefreshButton compact />
             <ThemeToggle theme={theme} onToggle={onToggleTheme} compact />
           </div>
         </header>

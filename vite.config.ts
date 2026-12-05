@@ -57,7 +57,6 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          globIgnores: ['assets/aistudio/**'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
         },
@@ -80,10 +79,6 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
-          }
-          const distChatAssets = path.resolve(distDir, 'assets/aistudio');
-          if (fs.existsSync(distChatAssets)) {
-            fs.rmSync(distChatAssets, { recursive: true, force: true });
           }
         },
       },

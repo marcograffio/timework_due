@@ -20,7 +20,8 @@ service cloud.firestore {
       return isVerifiedUser() &&
         request.auth.token.email in [
           'marco.madison@gmail.com',
-          'marcomadison@gmail.com'
+          'marcomadison@gmail.com',
+          'marcocanullo@gmail.com'
         ];
     }
 
@@ -201,7 +202,6 @@ service cloud.firestore {
           'inpsPosition', 'inailPosition', 'seniorityIncrements', 'nextIncrementDate',
           'qualification', 'jobTitle', 'companyId', 'totpSeed',
           'twoFactorEnabled', 'mustChangePassword', 'privacyConsentAt', 'privacyPolicyVersion', 'gpsConsentAccepted',
-          'workStartTime', 'lateToleranceMinutes',
           'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid.size() <= 128 &&
@@ -244,8 +244,6 @@ service cloud.firestore {
         (!('privacyConsentAt' in data) || (data.privacyConsentAt is string && data.privacyConsentAt.size() <= 40)) &&
         (!('privacyPolicyVersion' in data) || (data.privacyPolicyVersion is string && data.privacyPolicyVersion.size() <= 20)) &&
         (!('gpsConsentAccepted' in data) || data.gpsConsentAccepted is bool) &&
-        (!('workStartTime' in data) || (data.workStartTime is string && data.workStartTime.size() == 5 && data.workStartTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$'))) &&
-        (!('lateToleranceMinutes' in data) || (data.lateToleranceMinutes is number && data.lateToleranceMinutes >= 0 && data.lateToleranceMinutes <= 120)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -253,13 +251,12 @@ service cloud.firestore {
     function isValidTerminal(data) {
       return data.keys().hasAll(['name', 'location', 'qrSecret', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'name', 'location', 'qrSecret', 'printCodeUnderQr', 'totpSeed', 'active', 'createdBy',
+          'name', 'location', 'qrSecret', 'totpSeed', 'active', 'createdBy',
           'geoEnabled', 'latitude', 'longitude', 'radiusMeters', 'companyId', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         data.location is string && data.location.size() >= 1 && data.location.size() <= 120 &&
         data.qrSecret is string && data.qrSecret.size() >= 8 && data.qrSecret.size() <= 64 && data.qrSecret.matches('^[a-zA-Z0-9_\\-]+$') &&
-        (!('printCodeUnderQr' in data) || data.printCodeUnderQr is bool) &&
         (!('totpSeed' in data) || isValidTotpSeed(data.totpSeed)) &&
         data.active is bool &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
@@ -325,7 +322,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'employeeId', 'uid', 'employeeName', 'department', 'type',
           'startDate', 'endDate', 'hours', 'status', 'protocolCode',
-          'notes', 'reviewedBy', 'linkedLogIds', 'companyId', 'hiddenByEmployee', 'createdAt', 'updatedAt'
+          'notes', 'reviewedBy', 'linkedLogIds', 'companyId', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.employeeId) &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -341,7 +338,6 @@ service cloud.firestore {
         data.reviewedBy is string && data.reviewedBy.size() <= 150 &&
         (!('linkedLogIds' in data) || (data.linkedLogIds is list && data.linkedLogIds.size() <= 20 && (data.linkedLogIds.size() == 0 || data.linkedLogIds[0] is string))) &&
         (!('companyId' in data) || isValidId(data.companyId)) &&
-        (!('hiddenByEmployee' in data) || data.hiddenByEmployee is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -376,30 +372,6 @@ service cloud.firestore {
         (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 150)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
-    }
-
-    function isValidCompanyBackup(data) {
-      return data.keys().hasAll([
-          'companyId', 'backupDate', 'kind', 'note', 'createdBy',
-          'createdAtMs', 'attendanceCount', 'leaveCount',
-          'attendanceLogsJson', 'leaveRequestsJson', 'createdAt'
-        ]) &&
-        data.keys().hasOnly([
-          'companyId', 'backupDate', 'kind', 'note', 'createdBy',
-          'createdAtMs', 'attendanceCount', 'leaveCount',
-          'attendanceLogsJson', 'leaveRequestsJson', 'createdAt'
-        ]) &&
-        isValidId(data.companyId) &&
-        isIsoDate(data.backupDate) &&
-        data.kind in ['auto_daily', 'manual', 'pre_restore'] &&
-        data.note is string && data.note.size() <= 200 &&
-        data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 150 &&
-        data.createdAtMs is number && data.createdAtMs > 0 &&
-        data.attendanceCount is number && data.attendanceCount >= 0 && data.attendanceCount <= 1000000 &&
-        data.leaveCount is number && data.leaveCount >= 0 && data.leaveCount <= 1000000 &&
-        data.attendanceLogsJson is string && data.attendanceLogsJson.size() <= 350000 &&
-        data.leaveRequestsJson is string && data.leaveRequestsJson.size() <= 350000 &&
-        data.createdAt is timestamp;
     }
 
     function isValidAuditLog(data) {
@@ -592,18 +564,12 @@ service cloud.firestore {
             get(/databases/$(database)/documents/employees/$(incoming().employeeId)).data.status == 'active'
           )
         );
-      allow update: if isValidId(requestId) && isVerifiedUser() &&
+      allow update: if isValidId(requestId) && isAdmin() &&
         isValidLeaveRequest(incoming()) &&
         incoming().employeeId == existing().employeeId &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() || (
-            existing().uid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByEmployee', 'updatedAt']) &&
-            incoming().hiddenByEmployee is bool
-          )
-        );
+        incoming().updatedAt == request.time;
       allow delete: if isValidId(requestId) && isAdmin();
     }
 
@@ -618,16 +584,6 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(reportId) && isAdmin();
-    }
-
-    match /companyBackups/{backupId} {
-      allow get, list: if isAdmin();
-      allow create: if isValidId(backupId) && isAdmin() &&
-        isValidCompanyBackup(incoming()) &&
-        incoming().createdBy == request.auth.token.email &&
-        incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(backupId) && isAdmin();
     }
 
     match /auditLogs/{logId} {

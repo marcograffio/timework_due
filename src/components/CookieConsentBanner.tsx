@@ -74,6 +74,12 @@ export function saveStoredCookieConsent(params: {
   return payload;
 }
 
+export function openCookieConsentManager(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('presenzeqr-open-cookie-banner'));
+  }
+}
+
 interface CookieConsentBannerProps {
   onOpenPolicy: (tab: LegalTab) => void;
   onConsentSaved?: (consent: StoredCookieConsent) => void;
@@ -96,6 +102,19 @@ export function CookieConsentBanner({
       setAnalyticsCookies(existing.analyticsCookies);
       setMarketingCookies(existing.marketingCookies);
     }
+
+    const handleReopen = () => {
+      const current = getStoredCookieConsent();
+      setAnalyticsCookies(current?.analyticsCookies ?? false);
+      setMarketingCookies(current?.marketingCookies ?? false);
+      setShowCustom(true);
+      setVisible(true);
+    };
+
+    window.addEventListener('presenzeqr-open-cookie-banner', handleReopen);
+    return () => {
+      window.removeEventListener('presenzeqr-open-cookie-banner', handleReopen);
+    };
   }, []);
 
   if (!visible) return null;

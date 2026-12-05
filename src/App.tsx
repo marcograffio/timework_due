@@ -25,23 +25,30 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
+  ArrowLeft,
   Building2,
+  Check,
+  Circle,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
   Fingerprint,
+  KeyRound,
   Lock,
   LogOut,
+  Mail,
+  QrCode,
   Shield,
   ShieldAlert,
-  Smartphone,
+  UserCheck,
 } from 'lucide-react';
 import {
   AuthActionResetCard,
   type PendingEmailAction,
 } from './components/AuthActionResetCard';
-import {
-  AdminLoginView,
-  EmployeeLandingLoginView,
-} from './components/AuthPortalViews';
-import { BrandMark } from './components/BauhausArt';
+import { BauhausBanner, BrandMark } from './components/BauhausArt';
 import {
   CookieConsentBanner,
   getStoredCookieConsent,
@@ -57,14 +64,6 @@ import {
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RefreshButton } from './components/RefreshButton';
-import {
-  AccessDeniedGateView,
-  BiometricLockGateView,
-  EmailVerificationGateView,
-  EmployeeSelfRegisterGateView,
-  FirstPasswordChangeGateView,
-  SuspendedEmployeeGateView,
-} from './components/SessionGateViews';
 import { SuperadminBackend } from './components/SuperadminBackend';
 import { SuperadminMasterDashboard } from './components/SuperadminMasterDashboard';
 import { ThemeToggle } from './components/ThemeToggle';
@@ -83,11 +82,9 @@ import {
   OperationType,
   sendEmailVerificationWithReturn,
   sendPasswordResetWithReturn,
-  testConnection,
 } from './firebase';
 import type {
   AttendanceLog,
-  CompanyBackupSnapshot,
   CompanySettings,
   CompanyTenant,
   Employee,
@@ -97,12 +94,8 @@ import type {
   UserSecurityProfile,
 } from './types';
 import {
-  readCachedCompanyBackups,
-  writeCachedCompanyBackups,
-} from './utils/backupStorage';
-import {
-  enrollBiometricLock,
   getBiometricEnrollment,
+  isBiometricIframeBlocked,
   verifyBiometricUnlock,
   type BiometricEnrollment,
 } from './utils/biometrics';
@@ -112,19 +105,17 @@ import { syncOfflineQueue, syncServerTime } from './utils/offlineQueue';
 import { evaluatePasswordPolicy, PASSWORD_POLICY_ERROR } from './utils/passwordPolicy';
 import { readCachedSavedReports, writeCachedSavedReports } from './utils/reportStorage';
 import { recordAuditLog } from './utils/audit';
-import {
-  formatRemainingCountdown,
-  getRemainingBypassMs,
-  isDevSecurityBypassEnvironmentAllowed,
-  readDevSecurityBypassState,
-  touchDevSecurityBypassActivity,
-  writeDevSecurityBypassState,
-  type DevSecurityBypassState,
-} from './utils/devSecurityBypass';
-import { useMacInlineTitlebarSync, useTheme } from './utils/theme';
+import { useTheme } from './utils/theme';
 import { generateTotpSeed } from './utils/totp';
 
 type PortalRoute = 'employee' | 'company_admin' | 'superadmin';
+
+const PREVIEW_DEV_HOST =
+  'ais-dev-nstin5quahsnn3u5v4ssne-682213432869.europe-west3.run.app';
+const PREVIEW_SHARED_HOST =
+  'ais-pre-nstin5quahsnn3u5v4ssne-682213432869.europe-west3.run.app';
+const FIREBASE_AUTH_SETTINGS_URL =
+  'https://console.firebase.google.com/project/gen-lang-client-0213779749/authentication/settings';
 
 function parsePortalRoute(pathname: string): PortalRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -405,7 +396,6 @@ const DEFAULT_COMPANY: CompanySettings = {
 
 function AppContent() {
   const { theme, toggleTheme } = useTheme();
-  useMacInlineTitlebarSync();
   const [portalRoute, setPortalRoute] = useState<PortalRoute>(() =>
     typeof window !== 'undefined' ? parsePortalRoute(window.location.pathname) : 'employee'
   );
@@ -422,10 +412,7 @@ function AppContent() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authErrorCode, setAuthErrorCode] = useState('');
-
-  useEffect(() => {
-    void testConnection();
-  }, []);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const [company, setCompany] = useState<CompanySettings>(DEFAULT_COMPANY);
   const [employeeCompanyDoc, setEmployeeCompanyDoc] = useState<CompanySettings | null>(null);
@@ -446,12 +433,6 @@ function AppContent() {
   const [savedReports, setSavedReports] = useState<SavedReport[]>(() =>
     readCachedSavedReports()
   );
-  const [companyBackups, setCompanyBackups] = useState<CompanyBackupSnapshot[]>(() =>
-    readCachedCompanyBackups()
-  );
-  const [logsLoaded, setLogsLoaded] = useState(false);
-  const [leavesLoaded, setLeavesLoaded] = useState(false);
-  const [companyBackupsLoaded, setCompanyBackupsLoaded] = useState(false);
 
   // Security & Legal state
   const [userSecurity, setUserSecurity] = useState<UserSecurityProfile | null>(null);
@@ -477,8 +458,6 @@ function AppContent() {
   const [loginEmail, setLoginEmail] = useState(() => initialAuthReturn.initialEmail);
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [consentPrivacy, setConsentPrivacy] = useState(false);
   const [consentGps, setConsentGps] = useState(false);
   const [pendingConsentAt, setPendingConsentAt] = useState<string | null>(null);
@@ -511,163 +490,8 @@ function AppContent() {
   const justSignedInRef = useRef(false);
   const pendingSignOutRef = useRef<Promise<void> | null>(null);
 
-  // Superadmin Development Security Bypass (only in dev/localhost preview, auto-rearms after 15m idle)
-  const devBypassEnvAllowed = isDevSecurityBypassEnvironmentAllowed();
-  const [initialBypassBoot] = useState(() => readDevSecurityBypassState());
-  const [devBypassState, setDevBypassState] = useState<DevSecurityBypassState>(
-    () => initialBypassBoot.state
-  );
-  const [devBypassNowMs, setDevBypassNowMs] = useState(() => Date.now());
-  const [devSecurityNotice, setDevSecurityNotice] = useState(() =>
-    devBypassEnvAllowed && initialBypassBoot.autoReactivated
-      ? 'Sistema di sicurezza riattivato automaticamente dopo 15 minuti di inattività.'
-      : ''
-  );
-  const devBypassDisabledRef = useRef(
-    devBypassEnvAllowed && initialBypassBoot.state.disabled
-  );
-  const hasAutoRoutedDevRef = useRef(false);
-
-  useEffect(() => {
-    devBypassDisabledRef.current = devBypassEnvAllowed && devBypassState.disabled;
-  }, [devBypassEnvAllowed, devBypassState.disabled]);
-
   const isBootstrapSuperadmin =
     Boolean(user && isEmailVerified) && isBootstrapSuperadminEmail(user?.email);
-
-  const navigatePortal = (
-    target: PortalRoute,
-    options?: { clearSelectedCompany?: boolean }
-  ) => {
-    hasAutoRoutedDevRef.current = true;
-    if (options?.clearSelectedCompany) {
-      setSelectedCompany(null);
-    }
-    const targetPath =
-      target === 'superadmin'
-        ? '/superadmin'
-        : target === 'company_admin'
-          ? '/azienda'
-          : '/';
-    if (target === 'employee' && !myEmployee) {
-      setEmployeeChecked(false);
-    }
-    setPortalRoute(target);
-    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
-      window.history.pushState(null, '', targetPath);
-    }
-  };
-
-  const handleToggleDevSecurityBypass = (disableSecurity: boolean) => {
-    if (!isBootstrapSuperadmin || !devBypassEnvAllowed) return;
-    const next = writeDevSecurityBypassState(disableSecurity);
-    devBypassDisabledRef.current = next.disabled;
-    setDevBypassState(next);
-    setDevBypassNowMs(Date.now());
-    if (disableSecurity) {
-      setBiometricLocked(false);
-      setDevSecurityNotice('');
-      void recordAuditLog({
-        action: 'DEV_SECURITY_DISABLED',
-        severity: 'WARNING',
-        resource: 'system/security',
-        details:
-          'Sistema di sicurezza disattivato manualmente dal Superadmin (Modalità Sviluppo, auto-riattivazione 15 min)',
-        actorRole: 'SUPERADMIN',
-      });
-    } else {
-      setDevSecurityNotice('Sistema di sicurezza riattivato.');
-      void recordAuditLog({
-        action: 'DEV_SECURITY_ENABLED',
-        severity: 'INFO',
-        resource: 'system/security',
-        details: 'Sistema di sicurezza riattivato manualmente dal Superadmin',
-        actorRole: 'SUPERADMIN',
-      });
-    }
-  };
-
-  const remainingDevBypassMs = devBypassEnvAllowed
-    ? getRemainingBypassMs(devBypassState, devBypassNowMs)
-    : 0;
-
-  useEffect(() => {
-    if (
-      devBypassEnvAllowed &&
-      isBootstrapSuperadmin &&
-      devBypassState.disabled &&
-      biometricLocked
-    ) {
-      setBiometricLocked(false);
-    }
-  }, [devBypassEnvAllowed, isBootstrapSuperadmin, devBypassState.disabled, biometricLocked]);
-
-  useEffect(() => {
-    if (!devBypassEnvAllowed || !isBootstrapSuperadmin || !devBypassState.disabled) return;
-    let lastTouchMs = 0;
-
-    const markAutoReactivated = (nextState: DevSecurityBypassState) => {
-      devBypassDisabledRef.current = false;
-      setDevBypassState(nextState);
-      setDevSecurityNotice(
-        'Sistema di sicurezza riattivato automaticamente dopo 15 minuti di inattività.'
-      );
-      void recordAuditLog({
-        action: 'DEV_SECURITY_AUTO_REACTIVATED',
-        severity: 'INFO',
-        resource: 'system/security',
-        details:
-          'Sistema di sicurezza riattivato automaticamente dopo 15 minuti di inattività',
-        actorRole: 'SUPERADMIN',
-      });
-    };
-
-    const handleActivity = () => {
-      const now = Date.now();
-      if (now - lastTouchMs < 4000) return;
-      lastTouchMs = now;
-      const touched = touchDevSecurityBypassActivity(now);
-      setDevBypassNowMs(now);
-      if (touched.autoReactivated) {
-        markAutoReactivated(touched.state);
-      } else {
-        setDevBypassState(touched.state);
-      }
-    };
-
-    const events: (keyof WindowEventMap)[] = [
-      'pointerdown',
-      'keydown',
-      'mousemove',
-      'scroll',
-      'touchstart',
-    ];
-    for (const evt of events) {
-      window.addEventListener(evt, handleActivity, { passive: true });
-    }
-
-    const interval = window.setInterval(() => {
-      const now = Date.now();
-      setDevBypassNowMs(now);
-      const checked = readDevSecurityBypassState(now);
-      if (checked.autoReactivated || !checked.state.disabled) {
-        markAutoReactivated(checked.state);
-      }
-    }, 1000);
-
-    return () => {
-      for (const evt of events) {
-        window.removeEventListener(evt, handleActivity);
-      }
-      window.clearInterval(interval);
-    };
-  }, [devBypassEnvAllowed, isBootstrapSuperadmin, devBypassState.disabled]);
-
-  useEffect(() => {
-    if (!devSecurityNotice) return;
-    const t = window.setTimeout(() => setDevSecurityNotice(''), 6000);
-    return () => window.clearTimeout(t);
-  }, [devSecurityNotice]);
 
   const passwordRules = useMemo(
     () => evaluatePasswordPolicy(loginPassword),
@@ -715,27 +539,7 @@ function AppContent() {
           setCompanies([]);
         } else {
           setTwoFactorVerifiedLocal(getLocalUserTwoFactorStatus(nextUser.uid));
-          const devBypassApplies =
-            devBypassEnvAllowed &&
-            devBypassDisabledRef.current &&
-            Boolean(nextUser.emailVerified) &&
-            isBootstrapSuperadminEmail(nextUser.email);
-          if (devBypassApplies) {
-            setBiometricLocked(false);
-            if (!hasAutoRoutedDevRef.current) {
-              hasAutoRoutedDevRef.current = true;
-              const currentRoute =
-                typeof window !== 'undefined'
-                  ? parsePortalRoute(window.location.pathname)
-                  : 'employee';
-              if (currentRoute === 'employee') {
-                setPortalRoute('superadmin');
-                if (typeof window !== 'undefined') {
-                  window.history.replaceState(null, '', '/superadmin');
-                }
-              }
-            }
-          } else if (
+          if (
             enrollment &&
             enrollment.uid === nextUser.uid &&
             !justSignedInRef.current
@@ -1044,15 +848,18 @@ function AppContent() {
             ...(first.data() as Omit<CompanyTenant, 'id'>),
           };
           allowedAdmin = true;
-          if (!adminExists) {
-            void setDoc(doc(db, 'admins', user.uid), {
+        }
+        if (!adminExists && matchedCompany) {
+          await withTimeout(
+            setDoc(doc(db, 'admins', user.uid), {
               uid: user.uid,
               email: emailLower,
               role: 'admin',
-              companyId: first.id,
+              companyId: matchedCompany.id,
               createdAt: serverTimestamp(),
-            }).catch(() => {});
-          }
+            }),
+            SESSION_LOOKUP_TIMEOUT_MS
+          ).catch(() => {});
         }
       } catch {
         // Not an admin or rules block companies query for regular employees
@@ -1366,7 +1173,7 @@ function AppContent() {
 
     let unsubCompanies = () => {};
     const adminCompanyId = resolvedAdminCompany?.id;
-    if (isBootstrapSuperadmin) {
+    if (isBootstrapSuperadmin && portalRoute !== 'employee') {
       unsubCompanies = onSnapshot(
         collection(db, 'companies'),
         (snap) => {
@@ -1467,11 +1274,9 @@ function AppContent() {
             ...(d.data() as Omit<AttendanceLog, 'id'>),
           }))
         );
-        setLogsLoaded(true);
       },
       (error) => {
         reportListenerError(error, OperationType.LIST, 'attendanceLogs');
-        setLogsLoaded(true);
       }
     );
 
@@ -1488,17 +1293,14 @@ function AppContent() {
             ...(d.data() as Omit<LeaveRequest, 'id'>),
           }))
         );
-        setLeavesLoaded(true);
       },
       (error) => {
         reportListenerError(error, OperationType.LIST, 'leaveRequests');
-        setLeavesLoaded(true);
       }
     );
 
     // Saved Reports listener (falls back gracefully to local cache if rules haven't deployed on external project)
     let unsubSavedReports = () => {};
-    let unsubCompanyBackups = () => {};
     if (activeAdminMode) {
       unsubSavedReports = onSnapshot(
         collection(db, 'savedReports'),
@@ -1517,26 +1319,6 @@ function AppContent() {
           );
         }
       );
-
-      unsubCompanyBackups = onSnapshot(
-        collection(db, 'companyBackups'),
-        (snap) => {
-          const remoteBackups = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<CompanyBackupSnapshot, 'id'>),
-          }));
-          setCompanyBackups(remoteBackups);
-          writeCachedCompanyBackups(remoteBackups);
-          setCompanyBackupsLoaded(true);
-        },
-        (error) => {
-          console.warn(
-            'companyBackups listener fallback to local cache (deploy firestore.rules to enable cloud sync):',
-            error
-          );
-          setCompanyBackupsLoaded(true);
-        }
-      );
     }
 
     return () => {
@@ -1547,7 +1329,6 @@ function AppContent() {
       unsubLogs();
       unsubLeaves();
       unsubSavedReports();
-      unsubCompanyBackups();
     };
   }, [
     authReady,
@@ -1634,13 +1415,10 @@ function AppContent() {
   const activeTenant = useMemo<CompanyTenant | null>(() => {
     if (portalRoute === 'superadmin') return currentSelectedCompany;
     if (portalRoute === 'company_admin') {
-      if (isBootstrapSuperadmin) {
-        return currentSelectedCompany || resolvedAdminCompany || companies[0] || null;
-      }
       return resolvedAdminCompany || companies[0] || null;
     }
     return null;
-  }, [portalRoute, currentSelectedCompany, resolvedAdminCompany, companies, isBootstrapSuperadmin]);
+  }, [portalRoute, currentSelectedCompany, resolvedAdminCompany, companies]);
 
   const effectiveCompanySettings = useMemo<CompanySettings>(() => {
     if (!activeTenant) return company;
@@ -1741,57 +1519,33 @@ function AppContent() {
     );
   }, [savedReports, activeTenant, companies]);
 
-  const scopedCompanyBackups = useMemo(() => {
-    if (!activeTenant) return companyBackups;
-    const isPrimaryCompany = companies.length <= 1 || companies[0]?.id === activeTenant.id;
-    return companyBackups.filter(
-      (b) =>
-        b.companyId === activeTenant.id ||
-        (isPrimaryCompany && (!b.companyId || b.companyId === 'main'))
-    );
-  }, [companyBackups, activeTenant, companies]);
-
   const employeeScopedTerminals = useMemo(() => {
-    // Superadmin testing App Utenti can scan active terminals across any managed company
-    if (isBootstrapSuperadmin) return terminals;
     if (!myEmployee) return terminals;
-
-    const empCompId = myEmployee.companyId || resolvedAdminCompany?.id;
+    const empCompId = myEmployee.companyId;
+    const hasDedicated = Boolean(
+      empCompId && empCompId !== 'main' && terminals.some((t) => t.companyId === empCompId)
+    );
     const isPrimary =
       !empCompId ||
       empCompId === 'main' ||
-      (companies.length > 0 && companies[0].id === empCompId);
-
-    if (empCompId && empCompId !== 'main') {
-      const exactMatches = terminals.filter((t) => t.companyId === empCompId);
-      const legacyMainMatches = terminals.filter(
-        (t) => !t.companyId || t.companyId === 'main'
+      (companies.length > 0 && companies[0].id === empCompId) ||
+      !hasDedicated;
+    const filtered = terminals.filter(
+      (t) =>
+        (empCompId && t.companyId === empCompId) ||
+        (isPrimary && (!t.companyId || t.companyId === 'main'))
+    );
+    if (filtered.length > 0) return filtered;
+    if (!empCompId || empCompId === 'main') {
+      const distinctCompanyIds = Array.from(
+        new Set(terminals.map((t) => t.companyId).filter(Boolean))
       );
-      if (isPrimary || exactMatches.length === 0) {
-        const seen = new Set<string>();
-        return [...exactMatches, ...legacyMainMatches].filter((t) => {
-          if (seen.has(t.id)) return false;
-          seen.add(t.id);
-          return true;
-        });
+      if (distinctCompanyIds.length <= 1) {
+        return terminals;
       }
-      return exactMatches;
     }
-
-    const mainMatches = terminals.filter(
-      (t) => !t.companyId || t.companyId === 'main'
-    );
-    if (mainMatches.length > 0) return mainMatches;
-
-    // Self-registered employee in a single-company environment: allow that company's terminals
-    const distinctCompanyIds = new Set(
-      terminals.map((t) => t.companyId).filter((id): id is string => Boolean(id))
-    );
-    if (distinctCompanyIds.size <= 1) {
-      return terminals;
-    }
-    return mainMatches;
-  }, [terminals, myEmployee, companies, isBootstrapSuperadmin, resolvedAdminCompany]);
+    return filtered;
+  }, [terminals, myEmployee, companies]);
 
   // Helper to update local savedReports immediately + sync local cache
   const handleUpsertSavedReportLocal = (report: SavedReport) => {
@@ -1809,25 +1563,6 @@ function AppContent() {
     setSavedReports((prev) => {
       const next = prev.filter((r) => r.id !== reportId);
       writeCachedSavedReports(next);
-      return next;
-    });
-  };
-
-  const handleUpsertCompanyBackupLocal = (backup: CompanyBackupSnapshot) => {
-    setCompanyBackups((prev) => {
-      const exists = prev.some((b) => b.id === backup.id);
-      const next = exists
-        ? prev.map((b) => (b.id === backup.id ? backup : b))
-        : [backup, ...prev];
-      writeCachedCompanyBackups(next);
-      return next;
-    });
-  };
-
-  const handleRemoveCompanyBackupLocal = (backupId: string) => {
-    setCompanyBackups((prev) => {
-      const next = prev.filter((b) => b.id !== backupId);
-      writeCachedCompanyBackups(next);
       return next;
     });
   };
@@ -1878,6 +1613,17 @@ function AppContent() {
               ? err.message
               : 'Impossibile completare l’autenticazione.',
         };
+    }
+  };
+
+  const handleCopyCurrentHost = async () => {
+    const host = typeof window !== 'undefined' ? window.location.hostname : PREVIEW_DEV_HOST;
+    try {
+      await navigator.clipboard.writeText(host);
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -1963,18 +1709,7 @@ function AppContent() {
 
     const isEmployeeSignup = portalRoute === 'employee' && emailMode === 'signup';
     const isAdminSignup = (portalRoute === 'superadmin' || portalRoute === 'company_admin') && emailMode === 'signup';
-
-    if (emailMode === 'signup') {
-      if (!confirmPassword) {
-        setAuthError('Conferma la password digitandola una seconda volta.');
-        return;
-      }
-      if (loginPassword !== confirmPassword) {
-        setAuthError('Le password non coincidono. Verifica e riprova.');
-        return;
-      }
-    }
-
+    const isSignup = isEmployeeSignup || isAdminSignup;
     const cleanFirst = regFirstName.trim().slice(0, 60);
     const cleanLast = regLastName.trim().slice(0, 60);
     const cleanDept = regDepartment.trim().slice(0, 60) || 'Operativo';
@@ -2246,28 +1981,6 @@ function AppContent() {
     }
   };
 
-  const handleEnrollBiometricsForCurrentUser = async () => {
-    if (!user || !user.email) return;
-    setBiometricBusy(true);
-    setBiometricError('');
-    try {
-      const enrollment = await enrollBiometricLock({
-        uid: user.uid,
-        email: user.email,
-        displayName: user.displayName || user.email.split('@')[0],
-      });
-      setBioEnrollment(enrollment);
-    } catch (err) {
-      setBiometricError(
-        err instanceof Error
-          ? err.message
-          : 'Impossibile registrare Face ID / Impronta su questo dispositivo.'
-      );
-    } finally {
-      setBiometricBusy(false);
-    }
-  };
-
   const handleSelfRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !user.email) return;
@@ -2437,6 +2150,64 @@ function AppContent() {
     }
   };
 
+  const unauthorizedDomainHelpPanel = (authErrorCode === 'auth/unauthorized-domain' ||
+    authErrorCode === 'auth/unauthorized-continue-uri') && (
+    <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 rounded-xl p-3.5 space-y-2.5 text-xs text-amber-950 dark:text-amber-100">
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1">
+          <div className="font-bold">
+            {authErrorCode === 'auth/unauthorized-continue-uri'
+              ? 'Dominio da autorizzare per il ritorno automatico dalle email'
+              : 'Dominio da autorizzare per Google Sign-In'}
+          </div>
+          <p className="text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+            Copia questo hostname e aggiungilo in Firebase Console → Authentication → Settings → Authorized domains:
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#1D1A17] border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
+        <code className="text-[11px] font-mono truncate select-all text-[#2D251F] dark:text-[#F5F3EE]">
+          {typeof window !== 'undefined' ? window.location.hostname : PREVIEW_DEV_HOST}
+        </code>
+        <button
+          type="button"
+          onClick={() => void handleCopyCurrentHost()}
+          className="px-2 py-1 text-[11px] font-semibold bg-amber-100 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100 rounded-md inline-flex items-center gap-1 shrink-0"
+        >
+          {copiedDomain ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+          {copiedDomain ? 'Copiato' : 'Copia'}
+        </button>
+      </div>
+      <div className="text-[10px] text-amber-800 dark:text-amber-300 space-y-0.5 break-all">
+        <div>Preview dev: {PREVIEW_DEV_HOST}</div>
+        <div>Preview condiviso: {PREVIEW_SHARED_HOST}</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <a
+          href={FIREBASE_AUTH_SETTINGS_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[#2D251F] text-white rounded-lg hover:opacity-90"
+        >
+          <ExternalLink className="w-3 h-3" />
+          Apri Firebase Auth Settings
+        </a>
+        <button
+          type="button"
+          onClick={() => {
+            setAuthTab('email');
+            setAuthError('');
+            setAuthErrorCode('');
+          }}
+          className="px-2.5 py-1.5 text-[11px] font-semibold bg-white dark:bg-[#1D1A17] border border-amber-300 dark:border-amber-700 rounded-lg text-[#2D251F] dark:text-[#F5F3EE]"
+        >
+          Usa Email e Password ora
+        </button>
+      </div>
+    </div>
+  );
+
   const globalDialogs = (
     <>
       <LegalComplianceModal
@@ -2516,102 +2287,691 @@ function AppContent() {
   // UNAUTHENTICATED VIEWS — STRICTLY ISOLATED BY PORTAL ROUTE
   // ============================================================================
   if (!user) {
+    // 1A. COMPANY ADMIN BACKEND LOGIN (/azienda, /backend, /admin) OR SUPERADMIN LOGIN (/superadmin)
     if (portalRoute === 'company_admin' || portalRoute === 'superadmin') {
+      const isSuperadminRoute = portalRoute === 'superadmin';
       return (
-        <AdminLoginView
-          isSuperadminRoute={portalRoute === 'superadmin'}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          authError={authError}
-          authErrorCode={authErrorCode}
-          authNotice={authNotice}
-          authBusy={authBusy}
-          emailMode={emailMode}
-          loginEmail={loginEmail}
-          loginPassword={loginPassword}
-          showPassword={showPassword}
-          onToggleShowPassword={() => setShowPassword((prev) => !prev)}
-          confirmPassword={confirmPassword}
-          onSetConfirmPassword={setConfirmPassword}
-          showConfirmPassword={showConfirmPassword}
-          onToggleShowConfirmPassword={() => setShowConfirmPassword((prev) => !prev)}
-          onSetEmailMode={(mode) => {
-            setEmailMode(mode);
-            setConfirmPassword('');
-            setAuthError('');
-          }}
-          onSetLoginEmail={setLoginEmail}
-          onSetLoginPassword={setLoginPassword}
-          onClearFeedback={() => {
-            setAuthError('');
-            setAuthNotice('');
-          }}
-          onUseEmailAuthFallback={() => {
-            setAuthTab('email');
-            setAuthError('');
-            setAuthErrorCode('');
-          }}
-          onSubmitEmailAuth={(e) => void handleEmailAuth(e)}
-          onPasswordReset={() => void handlePasswordReset()}
-          onGoogleSignIn={() => void handleGoogleSignIn()}
-          onOpenLegalModal={openLegalModal}
-          globalDialogs={globalDialogs}
-        />
+        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+          <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+            <OfflineIndicator />
+            <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-4">
+              <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] min-w-0">
+                <BrandMark className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                <span className="truncate">
+                  {isSuperadminRoute
+                    ? 'PresenzeQR — Console Superadmin'
+                    : 'PresenzeQR — Backend Aziendale'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <RefreshButton compact />
+                <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
+              </div>
+            </header>
+          </div>
+
+          <main className="flex-1 flex items-center justify-center p-3 sm:p-6">
+            <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-5 sm:p-8 max-w-md w-full space-y-5 shadow-sm">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                    isSuperadminRoute
+                      ? 'bg-[#D63F34]/15 text-[#D63F34]'
+                      : 'bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100]'
+                  }`}
+                >
+                  {isSuperadminRoute ? (
+                    <Shield className="w-5 h-5" />
+                  ) : (
+                    <Building2 className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                    {isSuperadminRoute
+                      ? 'Accesso Superadmin Master'
+                      : 'Accesso Backend Aziendale'}
+                  </h1>
+                  <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5 leading-relaxed">
+                    {isSuperadminRoute
+                      ? 'Area riservata alla gestione globale aziende, abbonamenti e supporto tecnico.'
+                      : 'Area riservata ai responsabili HR e titolari d’azienda per gestire dipendenti, terminali QR, report e cestino.'}
+                  </p>
+                </div>
+              </div>
+
+              {authError && (
+                <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
+                  {authError}
+                </div>
+              )}
+              {unauthorizedDomainHelpPanel}
+              {authNotice && (
+                <div className="text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 font-medium">
+                  {authNotice}
+                </div>
+              )}
+
+              <div className="flex rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] p-1 border border-[#E4E2DD] dark:border-[#332D27]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailMode('signin');
+                    setAuthError('');
+                    setAuthNotice('');
+                  }}
+                  className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                    emailMode === 'signin'
+                      ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
+                      : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                  }`}
+                >
+                  Accedi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailMode('signup');
+                    setAuthError('');
+                    setAuthNotice('');
+                  }}
+                  className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                    emailMode === 'signup'
+                      ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
+                      : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                  }`}
+                >
+                  {isSuperadminRoute ? 'Primo Accesso (Crea Password)' : 'Primo Accesso Admin'}
+                </button>
+              </div>
+
+              <form onSubmit={handleEmailAuth} className="space-y-3.5">
+                <div>
+                  <label
+                    htmlFor="admin-email"
+                    className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                  >
+                    Email amministratore
+                  </label>
+                  <input
+                    id="admin-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="amministrazione@azienda.it"
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                  />
+                  {emailMode === 'signup' && isSuperadminRoute && (
+                    <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
+                      Email abilitate per Superadmin Master: marco.madison@gmail.com, marcomadison@gmail.com
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="admin-password"
+                      className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]"
+                    >
+                      {emailMode === 'signup' ? 'Crea Password' : 'Password'}
+                    </label>
+                    {emailMode === 'signin' && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePasswordReset()}
+                        className="text-xs font-medium text-[#D63F34] hover:underline"
+                      >
+                        Password dimenticata?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="admin-password"
+                    type="password"
+                    autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder={emailMode === 'signup' ? 'Scegli una password sicura' : 'Inserisci la tua password'}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                  />
+                  {emailMode === 'signup' && (
+                    <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
+                      Min. 8 caratteri, 1 maiuscola, 1 numero, 1 carattere speciale (es. !)
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-95 disabled:opacity-50 transition-opacity"
+                >
+                  <Mail className="w-4 h-4" />
+                  {authBusy
+                    ? 'Operazione in corso...'
+                    : emailMode === 'signup'
+                      ? isSuperadminRoute
+                        ? 'Crea Password e Accedi da Superadmin'
+                        : 'Crea Account Amministratore'
+                      : 'Accedi con Email e Password'}
+                </button>
+              </form>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-[#E4E2DD] dark:border-[#332D27]" />
+                <span className="shrink mx-3 text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                  oppure
+                </span>
+                <div className="flex-grow border-t border-[#E4E2DD] dark:border-[#332D27]" />
+              </div>
+
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#2D251F] bg-[#E6A100] rounded-xl hover:bg-[#CF8E00] disabled:opacity-50 transition-colors"
+              >
+                <QrCode className="w-4 h-4" />
+                Continua con Google
+              </button>
+
+              <div className="pt-2 border-t border-[#EFEFED] dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                <button
+                  type="button"
+                  onClick={() => openLegalModal('privacy')}
+                  className="hover:underline"
+                >
+                  Privacy GDPR &amp; Garante Lavoro
+                </button>
+                <a href="/" className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] hover:underline">
+                  App Dipendenti →
+                </a>
+              </div>
+            </div>
+          </main>
+          {globalDialogs}
+        </div>
       );
     }
 
+    // 1B. END-USER EMPLOYEE PWA LANDING (/) — ZERO ADMIN OR SUPERADMIN ELEMENTS VISIBLE
     return (
-      <EmployeeLandingLoginView
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        authTab={authTab}
-        onSetAuthTab={setAuthTab}
-        emailMode={emailMode}
-        onSetEmailMode={(mode) => {
-          setEmailMode(mode);
-          setConfirmPassword('');
-          setAuthError('');
-        }}
-        authError={authError}
-        authErrorCode={authErrorCode}
-        authNotice={authNotice}
-        authBusy={authBusy}
-        regFirstName={regFirstName}
-        onSetRegFirstName={setRegFirstName}
-        regLastName={regLastName}
-        onSetRegLastName={setRegLastName}
-        loginEmail={loginEmail}
-        onSetLoginEmail={setLoginEmail}
-        loginPassword={loginPassword}
-        onSetLoginPassword={setLoginPassword}
-        showPassword={showPassword}
-        onToggleShowPassword={() => setShowPassword((prev) => !prev)}
-        confirmPassword={confirmPassword}
-        onSetConfirmPassword={setConfirmPassword}
-        showConfirmPassword={showConfirmPassword}
-        onToggleShowConfirmPassword={() => setShowConfirmPassword((prev) => !prev)}
-        passwordRules={passwordRules}
-        consentPrivacy={consentPrivacy}
-        onSetConsentPrivacy={setConsentPrivacy}
-        consentGps={consentGps}
-        onSetConsentGps={setConsentGps}
-        bioEnrollment={bioEnrollment}
-        onClearError={() => {
-          setAuthError('');
-          setAuthErrorCode('');
-        }}
-        onUseEmailAuthFallback={() => {
-          setAuthTab('email');
-          setAuthError('');
-          setAuthErrorCode('');
-        }}
-        onSubmitEmailAuth={(e) => void handleEmailAuth(e)}
-        onPasswordReset={() => void handlePasswordReset()}
-        onGoogleSignIn={() => void handleGoogleSignIn()}
-        onSwitchToCompanyAdmin={() => setPortalRoute('company_admin')}
-        onOpenLegalModal={openLegalModal}
-        globalDialogs={globalDialogs}
-      />
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+          <OfflineIndicator />
+          <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="inline-flex items-center gap-2 text-base sm:text-lg font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
+              <BrandMark className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+              <span className="truncate">PresenzeQR</span>
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <PWAInstallButton />
+              <RefreshButton compact />
+              <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
+            </div>
+          </header>
+        </div>
+
+        <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-10 lg:py-12 flex flex-col justify-center">
+          <section className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 items-stretch">
+            {/* Left: Bauhaus Employee PWA Showcase */}
+            <div className="md:col-span-6 lg:col-span-6 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden flex flex-col justify-between shadow-xs min-w-0">
+              <div className="p-4 sm:p-8 space-y-3.5 sm:space-y-4">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#D63F34]">
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span>App Personale Dipendenti</span>
+                </div>
+                <h1 className="text-xl sm:text-3xl lg:text-4xl font-bold text-[#2D251F] dark:text-[#F5F3EE] tracking-tight leading-tight text-balance">
+                  Timbra in un attimo dal tuo smartphone o tablet
+                </h1>
+                <p className="text-xs sm:text-sm text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                  Scansiona il QR aziendale all’ingresso e all’uscita, controlla le tue ore
+                  lavorate, verifica i saldi di ferie e permessi e proteggi il tuo profilo con
+                  verifica email e sblocco biometrico Face ID / Impronta.
+                </p>
+                <div className="pt-1">
+                  <PWAInstallButton variant="banner" />
+                </div>
+              </div>
+              <div className="border-t border-[#EFEFED] dark:border-[#332D27]">
+                <BauhausBanner className="w-full h-36 sm:h-48 object-cover" />
+              </div>
+            </div>
+
+            {/* Right: Employee Login & Registration Card */}
+            <div className="md:col-span-6 lg:col-span-6 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-4 sm:p-7 flex flex-col justify-between gap-4 sm:gap-5 shadow-xs min-w-0">
+              <div className="space-y-4 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <h2 className="text-base sm:text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                    Area Personale
+                  </h2>
+                  <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-[#ECECE9] dark:bg-[#26221E] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('email');
+                        setAuthError('');
+                        setAuthErrorCode('');
+                      }}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 text-center ${
+                        authTab === 'email'
+                          ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
+                          : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
+                      }`}
+                    >
+                      Email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('google');
+                        setAuthError('');
+                        setAuthErrorCode('');
+                      }}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 text-center ${
+                        authTab === 'google'
+                          ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
+                          : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
+                      }`}
+                    >
+                      Google
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('biometric');
+                        setAuthError('');
+                        setAuthErrorCode('');
+                      }}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 text-center ${
+                        authTab === 'biometric'
+                          ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
+                          : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
+                      }`}
+                    >
+                      Face ID
+                    </button>
+                  </div>
+                </div>
+
+                {authError && (
+                  <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
+                    {authError}
+                  </div>
+                )}
+
+                {unauthorizedDomainHelpPanel}
+
+                {authNotice && (
+                  <div className="text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 font-medium">
+                    {authNotice}
+                  </div>
+                )}
+
+                {authTab === 'email' && (
+                  <form onSubmit={handleEmailAuth} className="space-y-3.5">
+                    <div className="inline-flex w-full p-1 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmailMode('signin');
+                          setAuthError('');
+                        }}
+                        className={`flex-1 min-h-[38px] py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                          emailMode === 'signin'
+                            ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white'
+                            : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                        }`}
+                      >
+                        Accedi
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmailMode('signup');
+                          setAuthError('');
+                        }}
+                        className={`flex-1 min-h-[38px] py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                          emailMode === 'signup'
+                            ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white'
+                            : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                        }`}
+                      >
+                        Registrati
+                      </button>
+                    </div>
+
+                    {emailMode === 'signup' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label
+                            htmlFor="reg-first-name"
+                            className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                          >
+                            Nome
+                          </label>
+                          <input
+                            id="reg-first-name"
+                            type="text"
+                            autoComplete="given-name"
+                            required
+                            maxLength={60}
+                            value={regFirstName}
+                            onChange={(e) => setRegFirstName(e.target.value)}
+                            placeholder="Mario"
+                            className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="reg-last-name"
+                            className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                          >
+                            Cognome
+                          </label>
+                          <input
+                            id="reg-last-name"
+                            type="text"
+                            autoComplete="family-name"
+                            required
+                            maxLength={60}
+                            value={regLastName}
+                            onChange={(e) => setRegLastName(e.target.value)}
+                            placeholder="Rossi"
+                            className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div>
+                      <label
+                        htmlFor="login-email"
+                        className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                      >
+                        Email personale o aziendale
+                      </label>
+                      <input
+                        id="login-email"
+                        type="email"
+                        autoComplete="email"
+                        required
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder="nome@azienda.it"
+                        className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="login-password"
+                          className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]"
+                        >
+                          Password
+                        </label>
+                        {emailMode === 'signin' && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePasswordReset()}
+                            className="text-xs font-medium text-[#D63F34] hover:underline"
+                          >
+                            Password dimenticata?
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete={
+                            emailMode === 'signup' ? 'new-password' : 'current-password'
+                          }
+                          required
+                          minLength={emailMode === 'signup' ? 8 : 6}
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder={
+                            emailMode === 'signup'
+                              ? 'Min. 8 caratteri, 1 Maiuscola, 1 Numero, 1 Speciale'
+                              : 'Inserisci la password'
+                          }
+                          className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Nascondi password' : 'Mostra password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {emailMode === 'signup' && (
+                      <>
+                        <div className="bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3 grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              passwordRules.minLength
+                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                            }`}
+                          >
+                            {passwordRules.minLength ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Almeno 8 caratteri</span>
+                          </div>
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              passwordRules.hasUppercase
+                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                            }`}
+                          >
+                            {passwordRules.hasUppercase ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>1 Lettera Maiuscola</span>
+                          </div>
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              passwordRules.hasDigit
+                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                            }`}
+                          >
+                            {passwordRules.hasDigit ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>1 Numero (0–9)</span>
+                          </div>
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              passwordRules.hasSpecial
+                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                            }`}
+                          >
+                            {passwordRules.hasSpecial ? (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Circle className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>1 Carattere Speciale</span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 pt-1 text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          <label className="flex items-start gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={consentPrivacy}
+                              onChange={(e) => setConsentPrivacy(e.target.checked)}
+                              className="mt-0.5 w-4 h-4 rounded border-[#E4E2DD] text-[#D63F34] focus:ring-[#D63F34]"
+                            />
+                            <span>
+                              Ho letto e accetto l’{' '}
+                              <button
+                                type="button"
+                                onClick={() => openLegalModal('privacy')}
+                                className="font-semibold text-[#D63F34] hover:underline"
+                              >
+                                Informativa Privacy GDPR (Art. 13)
+                              </button>{' '}
+                              per il trattamento dei dati di presenza lavorativa.
+                            </span>
+                          </label>
+                          <label className="flex items-start gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={consentGps}
+                              onChange={(e) => setConsentGps(e.target.checked)}
+                              className="mt-0.5 w-4 h-4 rounded border-[#E4E2DD] text-[#D63F34] focus:ring-[#D63F34]"
+                            />
+                            <span>
+                              Prendo atto dell’{' '}
+                              <button
+                                type="button"
+                                onClick={() => openLegalModal('gps')}
+                                className="font-semibold text-[#D63F34] hover:underline"
+                              >
+                                Informativa GPS &amp; Art. 4 Statuto Lavoratori
+                              </button>{' '}
+                              (verifica sede istantanea solo alla timbratura QR, nessun tracciamento continuo).
+                            </span>
+                          </label>
+                        </div>
+                      </>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={authBusy}
+                      className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] disabled:opacity-50 transition-colors"
+                    >
+                      <Mail className="w-4 h-4" />
+                      {authBusy
+                        ? 'Attendere...'
+                        : emailMode === 'signup'
+                          ? 'Registrati e Invia Conferma Email'
+                          : 'Accedi con Email'}
+                    </button>
+                  </form>
+                )}
+
+                {authTab === 'google' && (
+                  <div className="space-y-4 py-2">
+                    <p className="text-sm text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                      Entra rapidamente con il tuo account Google personale o aziendale.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={() => void handleGoogleSignIn()}
+                      className="w-full min-h-[48px] inline-flex items-center justify-center gap-2.5 px-5 py-3 text-sm font-semibold text-[#2D251F] bg-[#E6A100] rounded-xl hover:bg-[#CF8E00] disabled:opacity-50 transition-colors"
+                    >
+                      <QrCode className="w-4 h-4" />
+                      {authBusy ? 'Accesso in corso...' : 'Continua con Google'}
+                    </button>
+                  </div>
+                )}
+
+                {authTab === 'biometric' && (
+                  <div className="space-y-4 py-2">
+                    <div className="w-12 h-12 rounded-2xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center">
+                      <Fingerprint className="w-6 h-6" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <h3 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                        Face ID, Touch ID o Impronta Digitale
+                      </h3>
+                      <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                        {bioEnrollment
+                          ? `Dispositivo associato a ${bioEnrollment.email}. Dopo un logout completo, accedi una volta con Email o Google per riattivare la sessione protetta da biometria.`
+                          : 'Accedi prima con Email o Google, poi attiva Face ID / Impronta nella scheda Profilo: alle aperture successive l’app si sbloccherà direttamente con la tua biometria.'}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAuthTab('email')}
+                        className="flex-1 min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl"
+                      >
+                        Accedi con Email
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleGoogleSignIn()}
+                        className="flex-1 min-h-[44px] px-4 py-2 text-xs font-semibold text-[#2D251F] bg-[#E6A100] rounded-xl hover:bg-[#CF8E00]"
+                      >
+                        Google
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2 text-center">
+                <button
+                  type="button"
+                  onClick={() => setPortalRoute('company_admin')}
+                  className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE] transition-colors"
+                >
+                  ⚙️ Accesso Backend Aziendale / Admin
+                </button>
+              </div>
+
+              <div className="border-t border-[#EFEFED] dark:border-[#332D27] pt-3.5 text-[11px] text-[#6B635B] dark:text-[#B8B0A6] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openLegalModal('privacy')}
+                    className="hover:text-[#2D251F] dark:hover:text-[#F5F3EE] underline"
+                  >
+                    Privacy GDPR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openLegalModal('gps')}
+                    className="hover:text-[#2D251F] dark:hover:text-[#F5F3EE] underline"
+                  >
+                    GPS &amp; Art. 4
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openLegalModal('cookies')}
+                    className="hover:text-[#2D251F] dark:hover:text-[#F5F3EE] underline"
+                  >
+                    Cookie
+                  </button>
+                </div>
+                <span className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                  PWA Mobile &amp; Tablet
+                </span>
+              </div>
+            </div>
+          </section>
+        </main>
+        {globalDialogs}
+      </div>
     );
   }
 
@@ -2620,17 +2980,78 @@ function AppContent() {
   // ============================================================================
   if (biometricLocked && bioEnrollment) {
     return (
-      <BiometricLockGateView
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        userEmail={user.email}
-        bioEnrollment={bioEnrollment}
-        biometricError={biometricError}
-        biometricBusy={biometricBusy}
-        onUnlock={() => void handleUnlockWithBiometrics()}
-        onSignOut={() => void handleSignOut()}
-        globalDialogs={globalDialogs}
-      />
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+          <OfflineIndicator />
+          <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
+              <BrandMark className="w-5 h-5 shrink-0" />
+              <span className="truncate">PresenzeQR</span>
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <RefreshButton compact />
+              <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
+            </div>
+          </header>
+        </div>
+        <div className="flex-1 flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-5 sm:p-8 max-w-md w-full space-y-6 text-center shadow-sm">
+            <div className="flex justify-center">
+              <div className="w-16 h-16 rounded-2xl bg-[#2D251F] dark:bg-[#26221E] text-[#E6A100] flex items-center justify-center">
+                <Fingerprint className="w-8 h-8" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-xl font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                Bentornato, {bioEnrollment.displayName}
+              </h1>
+              <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
+                {user.email} · Sessione protetta con Face ID / Impronta
+              </p>
+            </div>
+
+            {biometricError && (
+              <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 text-left font-medium">
+                {biometricError}
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              {isBiometricIframeBlocked() && typeof window !== 'undefined' ? (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[50px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-[#2D251F] bg-[#E6A100] rounded-xl hover:bg-[#CF8E00] transition-colors"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Apri nel browser (Safari / Chrome) per Face ID
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled={biometricBusy}
+                  onClick={() => void handleUnlockWithBiometrics()}
+                  className="w-full min-h-[50px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] disabled:opacity-50 transition-colors"
+                >
+                  <Fingerprint className="w-5 h-5" />
+                  {biometricBusy
+                    ? 'Verifica in corso...'
+                    : 'Sblocca con Face ID / Impronta'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="w-full min-h-[44px] px-4 py-2.5 text-xs font-semibold text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+              >
+                Esci e usa Email o Google
+              </button>
+            </div>
+          </div>
+        </div>
+        {globalDialogs}
+      </div>
     );
   }
 
@@ -2639,159 +3060,132 @@ function AppContent() {
   // ============================================================================
   if (!isEmailVerified) {
     return (
-      <EmailVerificationGateView
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        userEmail={user.email}
-        isSuperadminEmail={isBootstrapSuperadminEmail(user?.email)}
-        authError={authError}
-        authNotice={authNotice}
-        verificationBusy={verificationBusy}
-        onRefreshVerification={() => void handleRefreshEmailVerification()}
-        onResendVerification={() => void handleResendVerification()}
-        onSignOut={() => void handleSignOut()}
-        globalDialogs={globalDialogs}
-      />
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+          <OfflineIndicator />
+          <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="inline-flex items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
+              <BrandMark className="w-5 h-5 shrink-0" />
+              <span className="truncate">PresenzeQR</span>
+            </div>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <RefreshButton compact />
+              <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
+            </div>
+          </header>
+        </div>
+        <div className="flex-1 flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-5 sm:p-8 max-w-md w-full space-y-5 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
+                <Mail className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                  Conferma la tua email
+                </h1>
+                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">{user.email}</p>
+              </div>
+            </div>
+
+            <p className="text-sm text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+              Ti abbiamo inviato un link di conferma via email. Clicca sul link ricevuto:
+              l’app rileverà la verifica in automatico {isBootstrapSuperadminEmail(user?.email) ? 'e ti farà accedere direttamente alla Console Superadmin' : 'e sbloccherà l’accesso'}.
+            </p>
+
+            <div className="flex items-center gap-2.5 p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded-xl text-xs text-emerald-900 dark:text-emerald-200">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+              <span>Rilevamento automatico attivo (ogni 2 sec): appena clicchi sul link ricevuto via email, l’app si sblocca da sola.</span>
+            </div>
+
+            {authError && (
+              <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
+                {authError}
+              </div>
+            )}
+
+            {authNotice && (
+              <div className="text-xs text-emerald-900 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3 font-medium">
+                {authNotice}
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={verificationBusy}
+                onClick={() => void handleRefreshEmailVerification()}
+                className="w-full min-h-[48px] px-4 py-3 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] disabled:opacity-50 transition-colors"
+              >
+                {verificationBusy ? 'Verifica in corso...' : 'Ho confermato, entra ora'}
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={verificationBusy}
+                  onClick={() => void handleResendVerification()}
+                  className="flex-1 min-h-[44px] px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+                >
+                  Invia di nuovo email
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="min-h-[44px] px-4 py-2 text-xs font-semibold text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                >
+                  Esci / Torna al Login
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        {globalDialogs}
+      </div>
     );
   }
 
   // ============================================================================
   // AUTHENTICATED TOP BAR (SCOPED STRICTLY PER PORTAL)
   // ============================================================================
-  const canSwitchAdminToEmployee = isBootstrapSuperadmin || companyAdminAllowed;
-
   const topBar = (
     <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
-      <div className="mac-titlebar-spacer" aria-hidden="true" />
       <OfflineIndicator />
-      {devBypassEnvAllowed && isBootstrapSuperadmin && devBypassState.disabled && (
-        <div
-          role="alert"
-          className="bg-[#D63F34] text-white px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold shadow-sm"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <ShieldAlert className="w-4 h-4 shrink-0 animate-pulse" />
-            <span className="uppercase tracking-wide font-bold">
-              ATTENZIONE: Sistema di sicurezza disattivato
-            </span>
-            <span className="hidden sm:inline opacity-95 font-normal">
-              (Modalità sviluppo — riattivazione automatica tra{' '}
-              <span className="font-mono font-bold tabular-nums">
-                {formatRemainingCountdown(remainingDevBypassMs)}
-              </span>{' '}
-              di inattività)
-            </span>
-            <span className="sm:hidden font-mono font-bold tabular-nums opacity-95">
-              ({formatRemainingCountdown(remainingDevBypassMs)})
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => handleToggleDevSecurityBypass(false)}
-            className="px-2.5 py-1 text-[11px] font-bold bg-white text-[#9E261E] rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer select-none touch-manipulation"
-          >
-            Riattiva sicurezza ora
-          </button>
-        </div>
-      )}
-      {devBypassEnvAllowed && isBootstrapSuperadmin && devSecurityNotice && !devBypassState.disabled && (
-        <div
-          role="status"
-          className="bg-emerald-700 text-white px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2 text-xs font-medium"
-        >
-          <span>{devSecurityNotice}</span>
-          <button
-            type="button"
-            onClick={() => setDevSecurityNotice('')}
-            className="text-[11px] underline shrink-0 cursor-pointer select-none touch-manipulation"
-          >
-            Chiudi
-          </button>
-        </div>
-      )}
-      {biometricError && (
-        <div
-          role="alert"
-          className="bg-[#D63F34] text-white px-3 sm:px-6 py-2 flex items-center justify-between gap-2 text-xs font-medium shadow-sm"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Fingerprint className="w-4 h-4 shrink-0" />
-            <span className="truncate">{biometricError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBiometricError('')}
-            className="text-[11px] underline shrink-0 cursor-pointer select-none touch-manipulation"
-          >
-            Chiudi
-          </button>
-        </div>
-      )}
       <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
             <BrandMark className="w-5 h-5 shrink-0" />
             <span className="truncate">PresenzeQR</span>
           </div>
-          {canSwitchAdminToEmployee && (
-            <nav
-              aria-label="Selettore area portale"
-              className="inline-flex items-center gap-1 p-1 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl shrink-0"
+          {portalRoute === 'superadmin' && isBootstrapSuperadmin && (
+            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#D63F34]/15 text-[#D63F34]">
+              Console Superadmin
+            </span>
+          )}
+          {portalRoute === 'company_admin' && companyAdminAllowed && (
+            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100]">
+              Backend Aziendale
+            </span>
+          )}
+          {portalRoute === 'superadmin' && selectedCompany && (
+            <button
+              type="button"
+              onClick={() => setSelectedCompany(null)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] shrink-0"
             >
-              {isBootstrapSuperadmin && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigatePortal('superadmin', { clearSelectedCompany: true })
-                  }
-                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer select-none touch-manipulation ${
-                    portalRoute === 'superadmin' && !selectedCompany
-                      ? 'bg-[#D63F34] text-white'
-                      : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                  }`}
-                >
-                  <Shield className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
-                  <span className="hidden sm:inline pointer-events-none">Superadmin</span>
-                </button>
-              )}
-              {!isBootstrapSuperadmin && (
-                <button
-                  type="button"
-                  onClick={() => navigatePortal('company_admin')}
-                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer select-none touch-manipulation ${
-                    portalRoute === 'company_admin'
-                      ? 'bg-[#E6A100] text-[#2D251F]'
-                      : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
-                  <span className="hidden sm:inline pointer-events-none">Backend Azienda</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => navigatePortal('employee')}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer select-none touch-manipulation ${
-                  portalRoute === 'employee'
-                    ? 'bg-[#2D251F] dark:bg-[#F5F3EE] text-white dark:text-[#141210]'
-                    : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                }`}
-              >
-                <Smartphone className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
-                <span className="hidden sm:inline pointer-events-none">App Utenti</span>
-              </button>
-            </nav>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Master Aziende</span>
+            </button>
           )}
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <span className="hidden lg:inline text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[180px]">
+          <span className="hidden md:inline text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[190px]">
             {user.email}
           </span>
           <PWAInstallButton />
-          <RefreshButton />
+          <RefreshButton compact />
           <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
-          {bioEnrollment && bioEnrollment.uid === user.uid ? (
+          {bioEnrollment && bioEnrollment.uid === user.uid && (
             <button
               type="button"
               onClick={() => {
@@ -2800,33 +3194,19 @@ function AppContent() {
               }}
               title="Blocca con Face ID / Impronta"
               aria-label="Blocca con Face ID o Impronta"
-              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#E6A100] bg-[#E6A100]/20 rounded-xl hover:bg-[#E6A100]/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
+              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#E6A100] bg-[#E6A100]/20 rounded-xl hover:bg-[#E6A100]/30 transition-colors whitespace-nowrap shrink-0"
             >
-              <Lock className="w-3.5 h-3.5 pointer-events-none" />
-              <span className="hidden sm:inline pointer-events-none">Blocca</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={biometricBusy}
-              onClick={() => void handleEnrollBiometricsForCurrentUser()}
-              title="Attiva Face ID / Impronta Digitale su questo dispositivo"
-              aria-label="Attiva Face ID o Impronta Digitale"
-              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#E4E2DD] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
-            >
-              <Fingerprint className="w-3.5 h-3.5 text-[#E6A100] shrink-0 pointer-events-none" />
-              <span className="hidden md:inline pointer-events-none">
-                {biometricBusy ? 'Attivazione...' : 'Attiva Face ID'}
-              </span>
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Blocca</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => void handleSignOut()}
-            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation"
+            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0"
           >
-            <LogOut className="w-3.5 h-3.5 shrink-0 pointer-events-none" />
-            <span className="pointer-events-none">Esci</span>
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span>Esci</span>
           </button>
         </div>
       </header>
@@ -2889,19 +3269,39 @@ function AppContent() {
   if (portalRoute === 'superadmin') {
     if (!isBootstrapSuperadmin) {
       return (
-        <AccessDeniedGateView
-          topBar={topBar}
-          globalDialogs={globalDialogs}
-          title="Accesso Superadmin Negato"
-          description={
-            <>
-              L’account <strong>{user.email}</strong> non dispone dei privilegi di Superadmin
-              Master per questa console.
-            </>
-          }
-          primaryCtaBgClass="bg-[#2D251F] dark:bg-[#D63F34]"
-          onSignOut={() => void handleSignOut()}
-        />
+        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+          {topBar}
+          <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white dark:bg-[#1D1A17] border border-[#D63F34]/35 rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-4 text-center">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-[#D63F34]/15 text-[#D63F34] flex items-center justify-center">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                Accesso Superadmin Negato
+              </h1>
+              <p className="text-xs sm:text-sm text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                L’account <strong>{user.email}</strong> non dispone dei privilegi di Superadmin
+                Master per questa console.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2 pt-2">
+                <a
+                  href="/"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl"
+                >
+                  Vai all’App Dipendenti
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="flex-1 min-h-[44px] px-4 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl"
+                >
+                  Cambia account
+                </button>
+              </div>
+            </div>
+          </main>
+          {globalDialogs}
+        </div>
       );
     }
 
@@ -2923,10 +3323,6 @@ function AppContent() {
             savedReports={scopedSavedReports}
             onUpsertSavedReportLocal={handleUpsertSavedReportLocal}
             onRemoveSavedReportLocal={handleRemoveSavedReportLocal}
-            companyBackups={scopedCompanyBackups}
-            backupsDataReady={logsLoaded && leavesLoaded && companyBackupsLoaded}
-            onUpsertCompanyBackupLocal={handleUpsertCompanyBackupLocal}
-            onRemoveCompanyBackupLocal={handleRemoveCompanyBackupLocal}
             onOpenLegalModal={openLegalModal}
           />
           {globalDialogs}
@@ -2941,12 +3337,6 @@ function AppContent() {
           currentUserEmail={user.email || BOOTSTRAP_SUPERADMIN_EMAIL}
           companies={companies}
           onSelectCompany={(comp) => setSelectedCompany(comp)}
-          onOpenEmployeeApp={() => navigatePortal('employee')}
-          devSecurityDisabled={devBypassEnvAllowed ? devBypassState.disabled : false}
-          devSecurityRemainingMs={devBypassEnvAllowed ? remainingDevBypassMs : 0}
-          onToggleDevSecurity={
-            devBypassEnvAllowed ? handleToggleDevSecurityBypass : undefined
-          }
         />
         {globalDialogs}
       </div>
@@ -2959,19 +3349,39 @@ function AppContent() {
   if (portalRoute === 'company_admin') {
     if (!isBootstrapSuperadmin && !companyAdminAllowed) {
       return (
-        <AccessDeniedGateView
-          topBar={topBar}
-          globalDialogs={globalDialogs}
-          title="Accesso Backend Aziendale Negato"
-          description={
-            <>
-              L’account <strong>{user.email}</strong> è registrato come dipendente e non è
-              abilitato all’area amministrativa aziendale.
-            </>
-          }
-          primaryCtaBgClass="bg-[#D63F34]"
-          onSignOut={() => void handleSignOut()}
-        />
+        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+          {topBar}
+          <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+            <div className="bg-white dark:bg-[#1D1A17] border border-[#D63F34]/35 rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-4 text-center">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-[#D63F34]/15 text-[#D63F34] flex items-center justify-center">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                Accesso Backend Aziendale Negato
+              </h1>
+              <p className="text-xs sm:text-sm text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                L’account <strong>{user.email}</strong> è registrato come dipendente e non è
+                abilitato all’area amministrativa aziendale.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2 pt-2">
+                <a
+                  href="/"
+                  className="flex-1 min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#D63F34] rounded-xl"
+                >
+                  Vai all’App Dipendenti
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="flex-1 min-h-[44px] px-4 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl"
+                >
+                  Cambia account
+                </button>
+              </div>
+            </div>
+          </main>
+          {globalDialogs}
+        </div>
       );
     }
 
@@ -2990,10 +3400,6 @@ function AppContent() {
           savedReports={scopedSavedReports}
           onUpsertSavedReportLocal={handleUpsertSavedReportLocal}
           onRemoveSavedReportLocal={handleRemoveSavedReportLocal}
-          companyBackups={scopedCompanyBackups}
-          backupsDataReady={logsLoaded && leavesLoaded && companyBackupsLoaded}
-          onUpsertCompanyBackupLocal={handleUpsertCompanyBackupLocal}
-          onRemoveCompanyBackupLocal={handleRemoveCompanyBackupLocal}
           onOpenLegalModal={openLegalModal}
         />
         {globalDialogs}
@@ -3006,50 +3412,258 @@ function AppContent() {
   // ============================================================================
   if (!myEmployee) {
     return (
-      <EmployeeSelfRegisterGateView
-        topBar={topBar}
-        globalDialogs={globalDialogs}
-        userEmail={user.email}
-        regFirstName={regFirstName}
-        regLastName={regLastName}
-        regDepartment={regDepartment}
-        regSubmitting={regSubmitting}
-        onSetRegFirstName={setRegFirstName}
-        onSetRegLastName={setRegLastName}
-        onSetRegDepartment={setRegDepartment}
-        onSubmit={(e) => void handleSelfRegister(e)}
-      />
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        {topBar}
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <form
+            onSubmit={handleSelfRegister}
+            className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 sm:p-7 max-w-md w-full space-y-4 shadow-sm"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                  Attiva il tuo Badge Dipendente
+                </h1>
+                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-1 leading-relaxed">
+                  Il tuo account ({user.email}) è verificato. Inserisci i tuoi dati per
+                  entrare subito nel tuo badge digitale.
+                </p>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                Nome
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={regFirstName}
+                onChange={(e) => setRegFirstName(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                Cognome
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={regLastName}
+                onChange={(e) => setRegLastName(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                Reparto
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={60}
+                value={regDepartment}
+                onChange={(e) => setRegDepartment(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={regSubmitting}
+              className="w-full min-h-[48px] px-4 py-3 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] disabled:opacity-50 transition-colors"
+            >
+              {regSubmitting ? 'Attivazione in corso...' : 'Attiva ed Entra'}
+            </button>
+          </form>
+        </main>
+        {globalDialogs}
+      </div>
     );
   }
 
   if (myEmployee.status === 'suspended') {
     return (
-      <SuspendedEmployeeGateView topBar={topBar} globalDialogs={globalDialogs} />
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        {topBar}
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 sm:p-7 max-w-md w-full space-y-4 text-center shadow-sm">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#D63F34]/15 text-[#D63F34] flex items-center justify-center">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+              Account dipendente sospeso
+            </h1>
+            <p className="text-sm text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+              Il tuo profilo risulta momentaneamente sospeso. Contatta la direzione aziendale.
+            </p>
+          </div>
+        </main>
+        {globalDialogs}
+      </div>
     );
   }
 
   if (myEmployee.mustChangePassword) {
     return (
-      <FirstPasswordChangeGateView
-        topBar={topBar}
-        globalDialogs={globalDialogs}
-        employeeFirstName={myEmployee.firstName}
-        personalPassError={personalPassError}
-        personalPassNeedsReauth={personalPassNeedsReauth}
-        personalPassCurrent={personalPassCurrent}
-        personalPassNew={personalPassNew}
-        personalPassConfirm={personalPassConfirm}
-        personalPassShow={personalPassShow}
-        personalPassConfirmShow={personalPassConfirmShow}
-        personalPassBusy={personalPassBusy}
-        personalPassRules={personalPassRules}
-        onSetCurrent={setPersonalPassCurrent}
-        onSetNew={setPersonalPassNew}
-        onSetConfirm={setPersonalPassConfirm}
-        onToggleShowNew={() => setPersonalPassShow((p) => !p)}
-        onToggleShowConfirm={() => setPersonalPassConfirmShow((p) => !p)}
-        onSubmit={(e) => void handleCompleteFirstPasswordChange(e)}
-      />
+      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        {topBar}
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <form
+            onSubmit={handleCompleteFirstPasswordChange}
+            className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 sm:p-7 max-w-md w-full space-y-4 shadow-sm"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                  Imposta la tua Password Personale
+                </h1>
+                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-1 leading-relaxed">
+                  Ciao <strong>{myEmployee.firstName}</strong>, il tuo account è stato preparato dall’azienda con una password provvisoria. Scegli ora la tua password personale per entrare nel badge.
+                </p>
+              </div>
+            </div>
+
+            {personalPassError && (
+              <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
+                {personalPassError}
+              </div>
+            )}
+
+            {personalPassNeedsReauth && (
+              <div>
+                <label
+                  htmlFor="first-pass-current"
+                  className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                >
+                  Password provvisoria attuale
+                </label>
+                <input
+                  id="first-pass-current"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={personalPassCurrent}
+                  onChange={(e) => setPersonalPassCurrent(e.target.value)}
+                  placeholder="Inserisci la password provvisoria"
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                />
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="first-pass-new"
+                className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+              >
+                Nuova Password Personale
+              </label>
+              <div className="relative">
+                <input
+                  id="first-pass-new"
+                  type={personalPassShow ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={personalPassNew}
+                  onChange={(e) => setPersonalPassNew(e.target.value)}
+                  placeholder="Min. 8 caratteri, 1 Maiuscola, 1 Numero, 1 Speciale"
+                  className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPersonalPassShow((p) => !p)}
+                  aria-label={personalPassShow ? 'Nascondi password' : 'Mostra password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6]"
+                >
+                  {personalPassShow ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="first-pass-confirm"
+                className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+              >
+                Conferma Nuova Password
+              </label>
+              <div className="relative">
+                <input
+                  id="first-pass-confirm"
+                  type={personalPassConfirmShow ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={personalPassConfirm}
+                  onChange={(e) => setPersonalPassConfirm(e.target.value)}
+                  placeholder="Ripeti esattamente la nuova password"
+                  className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPersonalPassConfirmShow((p) => !p)}
+                  aria-label={personalPassConfirmShow ? 'Nascondi password di conferma' : 'Mostra password di conferma'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6]"
+                >
+                  {personalPassConfirmShow ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {personalPassConfirm.length > 0 && (
+                <p
+                  className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${
+                    personalPassNew === personalPassConfirm
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-[#D63F34] dark:text-[#FFB4AC]'
+                  }`}
+                >
+                  {personalPassNew === personalPassConfirm ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Le password coincidono</span>
+                    </>
+                  ) : (
+                    <span>Le password non coincidono</span>
+                  )}
+                </p>
+              )}
+            </div>
+
+            <div className="bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3 grid grid-cols-2 gap-1.5 text-[11px]">
+              <div className={`flex items-center gap-1.5 ${personalPassRules.minLength ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                {personalPassRules.minLength ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
+                <span>Almeno 8 caratteri</span>
+              </div>
+              <div className={`flex items-center gap-1.5 ${personalPassRules.hasUppercase ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                {personalPassRules.hasUppercase ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
+                <span>1 Lettera Maiuscola</span>
+              </div>
+              <div className={`flex items-center gap-1.5 ${personalPassRules.hasDigit ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                {personalPassRules.hasDigit ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
+                <span>1 Numero (0–9)</span>
+              </div>
+              <div className={`flex items-center gap-1.5 ${personalPassRules.hasSpecial ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                {personalPassRules.hasSpecial ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
+                <span>1 Carattere Speciale</span>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={personalPassBusy}
+              className="w-full min-h-[48px] px-4 py-3 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] disabled:opacity-50 transition-colors"
+            >
+              {personalPassBusy ? 'Salvataggio in corso...' : 'Salva Password ed Entra'}
+            </button>
+          </form>
+        </main>
+        {globalDialogs}
+      </div>
     );
   }
 
@@ -3060,8 +3674,13 @@ function AppContent() {
         employee={myEmployee}
         company={effectiveEmployeeCompany}
         terminals={employeeScopedTerminals}
+        allTerminals={terminals}
         logs={logs}
         leaves={leaves}
+        onLockApp={() => {
+          setBiometricError('');
+          setBiometricLocked(true);
+        }}
         onBiometricChange={(enrolled) =>
           setBioEnrollment(enrolled ? getBiometricEnrollment() : null)
         }

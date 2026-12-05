@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   addDoc,
   collection,
@@ -9,23 +9,24 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
+  Building2,
+  Calendar,
   CheckCircle2,
+  Euro,
   Eye,
   LogIn,
   PauseCircle,
   PlayCircle,
   Plus,
-  ShieldAlert,
   ShieldCheck,
-  Smartphone,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { CompanyTenant, SubscriptionPlanType } from '../types';
 import { recordAuditLog } from '../utils/audit';
 import { formatDateIT, formatIsoDate } from '../utils/calculations';
-import { formatRemainingCountdown } from '../utils/devSecurityBypass';
 import { AuditLogViewer } from './AuditLogViewer';
 import {
   buildFormattedAddress,
@@ -38,10 +39,6 @@ interface SuperadminMasterDashboardProps {
   currentUserEmail: string;
   companies: CompanyTenant[];
   onSelectCompany: (company: CompanyTenant) => void;
-  onOpenEmployeeApp?: () => void;
-  devSecurityDisabled?: boolean;
-  devSecurityRemainingMs?: number;
-  onToggleDevSecurity?: (disabled: boolean) => void;
 }
 
 const PLAN_CONFIGS: Record<
@@ -96,21 +93,11 @@ export function SuperadminMasterDashboard({
   currentUserEmail,
   companies,
   onSelectCompany,
-  onOpenEmployeeApp,
-  devSecurityDisabled = false,
-  devSecurityRemainingMs = 0,
-  onToggleDevSecurity,
 }: SuperadminMasterDashboardProps) {
   const [banner, setBanner] = useState<{
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
-
-  useEffect(() => {
-    if (!banner || banner.kind !== 'success') return undefined;
-    const t = window.setTimeout(() => setBanner(null), 5000);
-    return () => window.clearTimeout(t);
-  }, [banner]);
   const [modalOpen, setModalOpen] = useState(false);
   const [viewingComp, setViewingComp] = useState<CompanyTenant | null>(null);
   const [confirmEditComp, setConfirmEditComp] = useState<CompanyTenant | null>(null);
@@ -406,90 +393,15 @@ export function SuperadminMasterDashboard({
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {onOpenEmployeeApp && (
-            <button
-              type="button"
-              onClick={onOpenEmployeeApp}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#26221E] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Smartphone className="w-4 h-4 text-[#D63F34]" />
-              Apri App Utenti
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={openCreate}
-            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            Registra Nuova Azienda
-          </button>
-        </div>
-      </div>
-
-      {onToggleDevSecurity && (
-        <div
-          className={`rounded-2xl border p-4 sm:p-5 transition-colors ${
-            devSecurityDisabled
-              ? 'bg-red-50/90 dark:bg-red-950/35 border-[#D63F34]/60'
-              : 'bg-white dark:bg-[#1D1A17] border-[#E4E2DD] dark:border-[#332D27]'
-          }`}
+        <button
+          type="button"
+          onClick={openCreate}
+          className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] transition-colors whitespace-nowrap shrink-0"
         >
-          <label className="flex items-start justify-between gap-4 cursor-pointer">
-            <div className="flex items-start gap-3 min-w-0">
-              <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                  devSecurityDisabled
-                    ? 'bg-[#D63F34] text-white'
-                    : 'bg-[#F7F7F5] dark:bg-[#26221E] text-[#6B635B] dark:text-[#B8B0A6]'
-                }`}
-              >
-                {devSecurityDisabled ? (
-                  <ShieldAlert className="w-4 h-4" />
-                ) : (
-                  <ShieldCheck className="w-4 h-4" />
-                )}
-              </div>
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                    Disattiva sistema di sicurezza (Modalità Sviluppo)
-                  </span>
-                  {devSecurityDisabled && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide bg-[#D63F34] text-white">
-                      Sicurezza Disattivata · {formatRemainingCountdown(devSecurityRemainingMs)}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                  Quando attivo, bypassa il blocco biometrico ai ricaricamenti e apre direttamente
-                  la Console Superadmin dopo ogni aggiornamento del codice. Si riattiva in
-                  automatico dopo <strong>15 minuti</strong> di inattività. Da disattivare prima
-                  della pubblicazione pubblica.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 pt-1">
-              <input
-                type="checkbox"
-                checked={devSecurityDisabled}
-                onChange={(e) => onToggleDevSecurity(e.target.checked)}
-                className="w-5 h-5 accent-[#D63F34] rounded cursor-pointer"
-              />
-              <span
-                className={`text-xs font-semibold hidden sm:inline ${
-                  devSecurityDisabled
-                    ? 'text-[#D63F34] dark:text-[#FFB4AC]'
-                    : 'text-[#6B635B] dark:text-[#B8B0A6]'
-                }`}
-              >
-                {devSecurityDisabled ? 'Disattivata' : 'Attiva'}
-              </span>
-            </div>
-          </label>
-        </div>
-      )}
+          <Plus className="w-4 h-4" />
+          Registra Nuova Azienda
+        </button>
+      </div>
 
       {banner && (
         <div
@@ -1227,32 +1139,6 @@ export function SuperadminMasterDashboard({
               </button>
             </div>
           </div>
-        </div>
-      )}
-      {banner && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border shadow-xl text-sm flex items-center gap-3 ${
-            banner.kind === 'success'
-              ? 'bg-emerald-950/95 text-emerald-100 border-emerald-700'
-              : 'bg-red-950/95 text-red-100 border-red-700'
-          }`}
-        >
-          {banner.kind === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-          )}
-          <span className="font-medium">{banner.text}</span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="p-1 opacity-75 hover:opacity-100 shrink-0"
-            aria-label="Chiudi notifica"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
       )}
     </div>

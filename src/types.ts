@@ -142,8 +142,6 @@ export interface Employee {
   privacyConsentAt?: string;
   privacyPolicyVersion?: string;
   gpsConsentAccepted?: boolean;
-  workStartTime?: string; // HH:MM for variable or custom start
-  lateToleranceMinutes?: number; // Tolerance minutes before late penalty kicks in
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -154,7 +152,6 @@ export interface Terminal {
   name: string;
   location: string;
   qrSecret: string;
-  printCodeUnderQr?: boolean;
   totpSeed?: string;
   active: boolean;
   createdBy: string;
@@ -195,6 +192,7 @@ export interface AttendanceLog {
   deletedAtMs?: number;
   deletedBy?: string;
   createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export interface LeaveRequest {
@@ -213,7 +211,6 @@ export interface LeaveRequest {
   notes: string;
   reviewedBy: string;
   linkedLogIds?: string[];
-  hiddenByEmployee?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -239,23 +236,6 @@ export interface SavedReport {
   deletedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
-}
-
-export type CompanyBackupKind = 'auto_daily' | 'manual' | 'pre_restore';
-
-export interface CompanyBackupSnapshot {
-  id: string;
-  companyId: string;
-  backupDate: string; // YYYY-MM-DD
-  kind: CompanyBackupKind;
-  note: string;
-  createdBy: string;
-  createdAtMs: number;
-  attendanceCount: number;
-  leaveCount: number;
-  attendanceLogsJson: string;
-  leaveRequestsJson: string;
-  createdAt?: Timestamp;
 }
 
 export type CookieConsentMode = 'all' | 'essential' | 'custom';

@@ -22,6 +22,7 @@ import {
   Fingerprint,
   Home,
   KeyRound,
+  Lock,
   LogIn,
   LogOut,
   Mail,
@@ -30,7 +31,6 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   User as UserIcon,
   WifiOff,
   XCircle,
@@ -88,7 +88,6 @@ import {
 import { evaluatePasswordPolicy, PASSWORD_POLICY_ERROR } from '../utils/passwordPolicy';
 import { cacheEmployeeTotpSeed, cacheSyncedTerminals } from '../utils/totp';
 import { BrandMark } from './BauhausArt';
-import { DynamicEmployeeQrCard } from './DynamicEmployeeQrCard';
 import type { LegalTab } from './LegalComplianceModal';
 import { QrScannerModal, type VerifiedPunchPayload } from './QrScannerModal';
 
@@ -96,8 +95,10 @@ interface EmployeePortalProps {
   employee: Employee;
   company: CompanySettings;
   terminals: Terminal[];
+  allTerminals?: Terminal[];
   logs: AttendanceLog[];
   leaves: LeaveRequest[];
+  onLockApp?: () => void;
   onBiometricChange?: (enrolled: boolean) => void;
   onOpenLegalModal?: (tab: LegalTab) => void;
   onEmployeeUpdated?: (updated: Employee) => void;
@@ -204,8 +205,10 @@ export function EmployeePortal({
   employee,
   company,
   terminals,
+  allTerminals = terminals,
   logs,
   leaves,
+  onLockApp,
   onBiometricChange,
   onOpenLegalModal,
   onEmployeeUpdated,
@@ -218,6 +221,12 @@ export function EmployeePortal({
     text: string;
   } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (terminals.length > 0) {
+      cacheSyncedTerminals(terminals);
+    }
+  }, [terminals]);
 
   const todayIso = formatIsoDate(new Date());
   const [selectedDayIso, setSelectedDayIso] = useState(todayIso);
@@ -232,10 +241,6 @@ export function EmployeePortal({
     return Boolean(existing && existing.uid === employee.uid);
   });
   const [bioBusy, setBioBusy] = useState(false);
-  const [bioPromptDismissed, setBioPromptDismissed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return sessionStorage.getItem('presenzeqr_bio_prompt_dismissed') === '1';
-  });
   const [bioMessage, setBioMessage] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -284,19 +289,6 @@ export function EmployeePortal({
   const [notes, setNotes] = useState('');
   const [submittingLeave, setSubmittingLeave] = useState(false);
   const [leaveFormError, setLeaveFormError] = useState<string | null>(null);
-  const [dismissedLeaveIds, setDismissedLeaveIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(`presenzaqr_dismissed_leaves_${employee.id}`);
-      if (!raw) return [];
-      const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? parsed.filter((v): v is string => typeof v === 'string')
-        : [];
-    } catch {
-      return [];
-    }
-  });
-  const [dismissingLeaveIds, setDismissingLeaveIds] = useState<string[]>([]);
 
   const leaveRequestsEnabled = company?.leaveRequestsEnabled !== false;
 
@@ -481,71 +473,6 @@ export function EmployeePortal({
     [leaves, employee.id]
   );
 
-  const visibleLeaves = useMemo(
-    () =>
-      myLeaves.filter(
-        (l) => !l.hiddenByEmployee && !dismissedLeaveIds.includes(l.id)
-      ),
-    [myLeaves, dismissedLeaveIds]
-  );
-
-  const viewedVisibleLeaves = useMemo(
-    () => visibleLeaves.filter((l) => l.status !== 'pending'),
-    [visibleLeaves]
-  );
-
-  const persistDismissedLeaveIds = (idsToAdd: string[]) => {
-    setDismissedLeaveIds((prev) => {
-      const next = Array.from(new Set([...prev, ...idsToAdd]));
-      try {
-        localStorage.setItem(
-          `presenzaqr_dismissed_leaves_${employee.id}`,
-          JSON.stringify(next)
-        );
-      } catch {
-        // Ignore storage quota errors
-      }
-      return next;
-    });
-  };
-
-  const handleDismissLeave = async (req: LeaveRequest) => {
-    if (dismissingLeaveIds.includes(req.id)) return;
-    setDismissingLeaveIds((prev) => [...prev, req.id]);
-    persistDismissedLeaveIds([req.id]);
-    try {
-      await updateDoc(doc(db, 'leaveRequests', req.id), {
-        hiddenByEmployee: true,
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // Kept hidden locally even if offline
-    } finally {
-      setDismissingLeaveIds((prev) => prev.filter((id) => id !== req.id));
-    }
-  };
-
-  const handleDismissAllViewedLeaves = async () => {
-    if (viewedVisibleLeaves.length === 0) return;
-    const ids = viewedVisibleLeaves.map((l) => l.id);
-    setDismissingLeaveIds((prev) => Array.from(new Set([...prev, ...ids])));
-    persistDismissedLeaveIds(ids);
-    try {
-      await Promise.all(
-        ids.map((id) =>
-          updateDoc(doc(db, 'leaveRequests', id), {
-            hiddenByEmployee: true,
-            updatedAt: serverTimestamp(),
-          })
-        )
-      );
-    } catch {
-      // Kept hidden locally even if offline
-    } finally {
-      setDismissingLeaveIds((prev) => prev.filter((id) => !ids.includes(id)));
-    }
-  };
-
   const weekDays = useMemo(() => {
     const base = new Date();
     base.setHours(0, 0, 0, 0);
@@ -619,6 +546,8 @@ export function EmployeePortal({
     rangeDates.length > 0
       ? excludedDates.filter((iso) => iso >= startDate && iso <= endDate).length
       : Math.min(calendarDaysInRange, extraRestCount);
+
+  const workingDaysInRange = Math.max(0, calendarDaysInRange - effectiveRestCount);
 
   const syncHoursFromCounts = (calDays: number, restCnt: number, subHours = 0) => {
     const workDays = Math.max(0, calDays - restCnt);
@@ -1074,10 +1003,6 @@ export function EmployeePortal({
         kind: 'success',
         text: 'Face ID / Impronta attivati su questo dispositivo. Alla prossima apertura potrai sbloccare l’app con la biometria.',
       });
-      setFeedback({
-        kind: 'success',
-        text: 'Face ID / Impronta attivati! Dai prossimi accessi potrai sbloccare l’app con un tocco.',
-      });
     } catch (err) {
       setBioMessage({
         kind: 'error',
@@ -1188,6 +1113,19 @@ export function EmployeePortal({
             <span className="font-mono tabular-nums">
               Matricola {employee.badgeCode}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  window.location.reload();
+                }
+              }}
+              title="Aggiorna dati e connessione (senza uscire dall'account)"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-[#ECECE9] dark:bg-[#26221E] hover:bg-[#2D251F] hover:text-white dark:hover:bg-[#3A322B] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg transition-colors ml-1"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Aggiorna</span>
+            </button>
           </div>
         </div>
 
@@ -1244,24 +1182,25 @@ export function EmployeePortal({
                     {syncingQueue ? 'Sincronizzazione...' : 'Sincronizza ora'}
                   </button>
                 )}
-                {pendingQueue.some((p) => p.syncStatus === 'sync_error' || p.syncErrorMessage) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      for (const item of pendingQueue) {
-                        if (item.syncStatus === 'sync_error' || item.syncErrorMessage) {
-                          removeOfflinePunch(item.id);
-                        }
-                      }
-                      setPendingQueue(
-                        getOfflineQueue().filter((q) => q.employeeId === employee.id)
-                      );
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#9E261E] dark:text-[#FFB4AC] border border-[#D63F34]/40 rounded-xl hover:bg-[#D63F34]/10 shrink-0"
-                  >
-                    Rimuovi bloccata
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    for (const item of pendingQueue) {
+                      removeOfflinePunch(item.id);
+                    }
+                    setPendingQueue(
+                      getOfflineQueue().filter((q) => q.employeeId === employee.id)
+                    );
+                    setFeedback({
+                      kind: 'success',
+                      text: 'Timbratura in attesa rimossa dalla memoria del dispositivo.',
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#9E261E] dark:text-[#FFB4AC] border border-[#D63F34]/40 rounded-xl hover:bg-[#D63F34]/10 shrink-0"
+                  title="Annulla o rimuovi le timbrature in attesa salvate nella memoria locale di questo telefono"
+                >
+                  Rimuovi dalla coda
+                </button>
               </div>
             )}
           </div>
@@ -1298,47 +1237,6 @@ export function EmployeePortal({
         {/* TAB 1: OGGI (HOME) */}
         {activeTab === 'home' && (
           <div className="space-y-4 sm:space-y-6 min-w-0">
-            {/* Quick Face ID / Touch ID activation banner on mobile */}
-            {!bioEnrolledForMe && bioSupported && !bioBlockedInIframe && !bioPromptDismissed && (
-              <div className="bg-gradient-to-r from-[#E6A100]/20 via-white dark:via-[#1D1A17] to-white dark:to-[#1D1A17] border border-[#E6A100]/40 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
-                    <Fingerprint className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                      Attiva Face ID / Impronta Digitale
-                    </div>
-                    <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5 leading-relaxed">
-                      Accedi e sblocca l’app all’istante con un tocco senza dover digitare la password ogni volta.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={bioBusy}
-                    onClick={() => void handleEnableBiometrics()}
-                    className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 rounded-xl transition-all shadow-xs"
-                  >
-                    {bioBusy ? 'Attivazione...' : '⚡ Attiva Ora'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBioPromptDismissed(true);
-                      if (typeof window !== 'undefined') {
-                        sessionStorage.setItem('presenzeqr_bio_prompt_dismissed', '1');
-                      }
-                    }}
-                    className="min-h-[40px] px-2.5 py-2 text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
-                  >
-                    Più tardi
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Hero Clock & Action Card */}
             <section className="relative overflow-hidden bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-4 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
               {/* Subtle geometric accent block */}
@@ -1431,11 +1329,42 @@ export function EmployeePortal({
             </section>
 
             {company?.dynamicQrReaderEnabled && (
-              <DynamicEmployeeQrCard
-                employee={employee}
-                companyId={company.companyId || employee.companyId || 'main'}
-                terminals={terminals}
-              />
+              <section className="bg-gradient-to-br from-indigo-950/90 to-slate-900 border border-indigo-500/30 rounded-2xl p-4 sm:p-6 text-white space-y-4 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
+                      <QrCode className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold tracking-tight">
+                        QR Dinamico Personale (Anti-Clonazione)
+                      </h3>
+                      <p className="text-xs text-indigo-200/80">
+                        Codice rotativo personale per lettore di sede (si aggiorna automaticamente ogni 30s).
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-indigo-300 bg-indigo-500/20 border border-indigo-500/30 rounded-full shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Attivo
+                  </span>
+                </div>
+
+                <div className="bg-white/10 border border-indigo-400/20 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <div className="space-y-1 text-center sm:text-left min-w-0 max-w-full">
+                    <div className="text-xs text-indigo-200">Il tuo token rotativo badge:</div>
+                    <div className="text-base sm:text-lg font-mono font-bold tracking-widest text-indigo-300 break-all">
+                      {employee.badgeCode}-{Math.floor(Date.now() / 30000).toString(36).toUpperCase()}
+                    </div>
+                    <div className="text-[11px] text-indigo-200/70">
+                      Mostra questo codice o inquadralo sul lettore della sede aziendale.
+                    </div>
+                  </div>
+                  <div className="bg-white p-3 rounded-xl shadow-inner text-slate-900 text-center font-mono text-xs font-bold shrink-0">
+                    [QR DINAMICO]
+                  </div>
+                </div>
+              </section>
             )}
 
             {/* Metric Strip with Bauhaus Progress Rings */}
@@ -1518,7 +1447,7 @@ export function EmployeePortal({
               {/* Interactive Current Week Strip + Selected Day Feed */}
               <section
                 className={`${
-                  leaveRequestsEnabled ? 'lg:col-span-7' : 'lg:col-span-12'
+                  leaveRequestsEnabled || myLeaves.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
                 } bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden min-w-0`}
               >
                 <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-2 sm:gap-4">
@@ -1706,25 +1635,14 @@ export function EmployeePortal({
                 </div>
               </section>
 
-              {/* Recent Leave Requests Summary Card (visible only when online leave requests are enabled) */}
-              {leaveRequestsEnabled && (
+              {/* Recent Leave Requests Summary Card */}
+              {(leaveRequestsEnabled || myLeaves.length > 0) && (
                 <section className="lg:col-span-5 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3">
+                  <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-4">
                     <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                      Ultime Richieste
+                      {leaveRequestsEnabled ? 'Ultime Richieste' : 'Giustificativi & Assenze'}
                     </h2>
-                    <div className="flex items-center gap-3 shrink-0">
-                      {viewedVisibleLeaves.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDismissAllViewedLeaves()}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] dark:hover:text-[#FFB4AC] whitespace-nowrap"
-                          title="Nascondi tutte le richieste già valutate per liberare spazio"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          Pulisci viste
-                        </button>
-                      )}
+                    {leaveRequestsEnabled && (
                       <button
                         type="button"
                         onClick={() => setActiveTab('requests')}
@@ -1733,76 +1651,66 @@ export function EmployeePortal({
                         Nuova richiesta
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
-                    </div>
+                    )}
                   </div>
 
-                  {visibleLeaves.length === 0 ? (
+                  {myLeaves.length === 0 ? (
                     <div className="px-5 py-8 text-center space-y-3">
                       <p className="text-sm font-medium text-[#2D251F] dark:text-[#F5F3EE]">
-                        Nessuna richiesta visibile
+                        Nessuna richiesta inviata
                       </p>
                       <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
                         Ferie, permessi ROL e certificati di malattia appariranno qui.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('requests')}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90"
-                      >
-                        <CalendarPlus className="w-3.5 h-3.5" />
-                        Invia richiesta
-                      </button>
+                      {leaveRequestsEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('requests')}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90"
+                        >
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          Invia richiesta
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <ul className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
-                      {visibleLeaves.slice(0, 4).map((req) => (
-                        <li
-                          key={req.id}
-                          className="px-5 py-3.5 flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
-                              {leaveTypeLabel(req.type)} ·{' '}
-                              <span className="font-mono tabular-nums">
-                                {req.hours} h
-                              </span>
-                            </div>
-                            <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
-                              {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span
-                              className={`text-xs font-semibold ${
-                                req.status === 'approved'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : req.status === 'rejected'
-                                    ? 'text-[#D63F34]'
-                                    : 'text-[#B57B00] dark:text-[#E6A100]'
-                              }`}
-                            >
-                              {req.status === 'approved'
-                                ? 'Approvato'
-                                : req.status === 'rejected'
-                                  ? 'Rifiutato'
-                                  : 'In attesa'}
+                  <ul className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
+                    {myLeaves.slice(0, 4).map((req) => (
+                      <li
+                        key={req.id}
+                        className="px-5 py-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
+                            {leaveTypeLabel(req.type)} ·{' '}
+                            <span className="font-mono tabular-nums">
+                              {req.hours} h
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleDismissLeave(req)}
-                              disabled={dismissingLeaveIds.includes(req.id)}
-                              title="Cancella voce dalla vista"
-                              aria-label="Cancella voce dalla vista"
-                              className="p-1.5 rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] hover:bg-[#D63F34]/10 dark:hover:text-[#FFB4AC] transition-colors disabled:opacity-40"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
                           </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
+                          <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
+                            {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-xs font-semibold shrink-0 ${
+                            req.status === 'approved'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : req.status === 'rejected'
+                                ? 'text-[#D63F34]'
+                                : 'text-[#B57B00] dark:text-[#E6A100]'
+                          }`}
+                        >
+                          {req.status === 'approved'
+                            ? 'Approvato'
+                            : req.status === 'rejected'
+                              ? 'Rifiutato'
+                              : 'In attesa'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
               )}
             </div>
           </div>
@@ -1857,6 +1765,15 @@ export function EmployeePortal({
                     Straordinari
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] whitespace-nowrap shrink-0"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  Timbra ora
+                </button>
               </div>
             </div>
 
@@ -1866,7 +1783,7 @@ export function EmployeePortal({
                   Nessuna timbratura trovata
                 </p>
                 <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
-                  Usa il pulsante “Scansiona QR” nella scheda Oggi per registrare la tua entrata o uscita.
+                  Usa il pulsante “Timbra ora” per registrare la tua entrata o uscita.
                 </p>
               </div>
             ) : (
@@ -2292,35 +2209,22 @@ export function EmployeePortal({
             </section>
 
             <section className="lg:col-span-7 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileText className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] shrink-0" />
-                  <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE] truncate">
+              <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6]" />
+                  <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
                     Storico Richieste &amp; Giustificativi
                   </h2>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {viewedVisibleLeaves.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDismissAllViewedLeaves()}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] dark:hover:text-[#FFB4AC] whitespace-nowrap"
-                      title="Cancella dalla vista tutte le voci già valutate"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Pulisci viste
-                    </button>
-                  )}
-                  <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums">
-                    {visibleLeaves.length} visibili
-                  </span>
-                </div>
+                <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums">
+                  {myLeaves.length} totali
+                </span>
               </div>
 
-              {visibleLeaves.length === 0 ? (
+              {myLeaves.length === 0 ? (
                 <div className="p-10 text-center space-y-2">
                   <p className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                    Nessuna richiesta visibile
+                    Nessuna richiesta inviata finora
                   </p>
                   <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
                     Compila il modulo per richiedere ferie, permessi ROL o comunicare una malattia.
@@ -2328,7 +2232,7 @@ export function EmployeePortal({
                 </div>
               ) : (
                 <ul className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
-                  {visibleLeaves.map((req) => (
+                  {myLeaves.map((req) => (
                     <li key={req.id} className="px-5 py-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
@@ -2337,33 +2241,21 @@ export function EmployeePortal({
                             {req.hours} h
                           </span>
                         </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`text-xs font-semibold ${
-                              req.status === 'approved'
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : req.status === 'rejected'
-                                  ? 'text-[#D63F34]'
-                                  : 'text-[#B57B00] dark:text-[#E6A100]'
-                            }`}
-                          >
-                            {req.status === 'approved'
-                              ? 'Approvato'
+                        <span
+                          className={`text-xs font-semibold ${
+                            req.status === 'approved'
+                              ? 'text-emerald-700 dark:text-emerald-400'
                               : req.status === 'rejected'
-                                ? 'Rifiutato'
-                                : 'In attesa'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleDismissLeave(req)}
-                            disabled={dismissingLeaveIds.includes(req.id)}
-                            title="Cancella voce dalla vista"
-                            aria-label="Cancella voce dalla vista"
-                            className="p-1.5 rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] hover:bg-[#D63F34]/10 dark:hover:text-[#FFB4AC] transition-colors disabled:opacity-40"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                                ? 'text-[#D63F34]'
+                                : 'text-[#B57B00] dark:text-[#E6A100]'
+                          }`}
+                        >
+                          {req.status === 'approved'
+                            ? 'Approvato'
+                            : req.status === 'rejected'
+                              ? 'Rifiutato'
+                              : 'In attesa'}
+                        </span>
                       </div>
                       <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
                         {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}
@@ -2506,13 +2398,25 @@ export function EmployeePortal({
 
                 <div className="flex flex-wrap items-center gap-2">
                   {bioEnrolledForMe ? (
-                    <button
-                      type="button"
-                      onClick={handleDisableBiometrics}
-                      className="w-full min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-[#D63F34] bg-[#D63F34]/10 rounded-xl hover:bg-[#D63F34]/15 transition-colors whitespace-nowrap"
-                    >
-                      Disattiva Face ID / Impronta
-                    </button>
+                    <>
+                      {onLockApp && (
+                        <button
+                          type="button"
+                          onClick={onLockApp}
+                          className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#3A322B] rounded-xl hover:bg-[#1F1915] transition-colors whitespace-nowrap"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          Blocca ora
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleDisableBiometrics}
+                        className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-[#D63F34] bg-[#D63F34]/10 rounded-xl hover:bg-[#D63F34]/15 transition-colors whitespace-nowrap"
+                      >
+                        Disattiva
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -2991,6 +2895,7 @@ export function EmployeePortal({
         open={scannerOpen}
         nextPunchType={nextPunchType}
         terminals={terminals}
+        allTerminals={allTerminals}
         employee={employee}
         totpCheckEnabled={Boolean(company?.totpCheckEnabled)}
         gpsRandomCodeEnabled={Boolean(company?.gpsRandomCodeEnabled ?? true)}

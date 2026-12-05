@@ -41,7 +41,7 @@ auth.languageCode = 'it';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-function buildAppReturnUrl(
+export function buildAppReturnUrl(
   returnPath?: string,
   params?: Record<string, string>
 ): string | null {
@@ -228,6 +228,7 @@ export const BOOTSTRAP_SUPERADMIN_EMAIL = 'marco.madison@gmail.com';
 export const BOOTSTRAP_SUPERADMIN_EMAILS = [
   'marco.madison@gmail.com',
   'marcomadison@gmail.com',
+  'marcocanullo@gmail.com',
 ] as const;
 
 export function isBootstrapSuperadminEmail(

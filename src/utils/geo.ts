@@ -49,7 +49,7 @@ interface ExtendedGeolocationCoordinates extends GeolocationCoordinates {
   isProducedByAccessory?: boolean; // iOS external simulated accessory
 }
 
-function detectMockGps(
+export function detectMockGps(
   pos: GeolocationPosition,
   anchoredNowMs = Date.now()
 ): { isMock: boolean; reason?: string } {
