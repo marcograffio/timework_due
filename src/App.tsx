@@ -457,7 +457,9 @@ function AppContent() {
   const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
   const [loginEmail, setLoginEmail] = useState(() => initialAuthReturn.initialEmail);
   const [loginPassword, setLoginPassword] = useState('');
+  const [loginConfirmPassword, setLoginConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [consentPrivacy, setConsentPrivacy] = useState(false);
   const [consentGps, setConsentGps] = useState(false);
   const [pendingConsentAt, setPendingConsentAt] = useState<string | null>(null);
@@ -1723,6 +1725,10 @@ function AppContent() {
         setAuthError(PASSWORD_POLICY_ERROR);
         return;
       }
+      if (loginPassword !== loginConfirmPassword) {
+        setAuthError('Le due password non coincidono. Controlla di averle scritte uguali.');
+        return;
+      }
       if (!consentPrivacy || !consentGps) {
         setAuthError(
           'Per registrarti devi accettare l’Informativa Privacy GDPR e l’Informativa GPS.'
@@ -1732,6 +1738,10 @@ function AppContent() {
     } else if (isAdminSignup) {
       if (!passwordRules.isValid) {
         setAuthError(PASSWORD_POLICY_ERROR);
+        return;
+      }
+      if (loginPassword !== loginConfirmPassword) {
+        setAuthError('Le due password non coincidono. Controlla di averle scritte uguali.');
         return;
       }
       if (portalRoute === 'superadmin' && !isBootstrapSuperadminEmail(trimmedEmail)) {
@@ -2357,6 +2367,7 @@ function AppContent() {
                   type="button"
                   onClick={() => {
                     setEmailMode('signin');
+                    setLoginConfirmPassword('');
                     setAuthError('');
                     setAuthNotice('');
                   }}
@@ -2372,6 +2383,7 @@ function AppContent() {
                   type="button"
                   onClick={() => {
                     setEmailMode('signup');
+                    setLoginConfirmPassword('');
                     setAuthError('');
                     setAuthNotice('');
                   }}
@@ -2405,7 +2417,7 @@ function AppContent() {
                   />
                   {emailMode === 'signup' && isSuperadminRoute && (
                     <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
-                      Email abilitate per Superadmin Master: marco.madison@gmail.com, marcomadison@gmail.com
+                      Email abilitate per Superadmin Master: marco.madison@gmail.com, marcomadison@gmail.com, marcocanullo@gmail.com
                     </p>
                   )}
                 </div>
@@ -2428,22 +2440,89 @@ function AppContent() {
                       </button>
                     )}
                   </div>
-                  <input
-                    id="admin-password"
-                    type="password"
-                    autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
-                    required
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder={emailMode === 'signup' ? 'Scegli una password sicura' : 'Inserisci la tua password'}
-                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-                  />
+                  <div className="relative">
+                    <input
+                      id="admin-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={emailMode === 'signup' ? 'new-password' : 'current-password'}
+                      required
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder={emailMode === 'signup' ? 'Scegli una password sicura' : 'Inserisci la tua password'}
+                      className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Nascondi password' : 'Mostra password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                   {emailMode === 'signup' && (
                     <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
                       Min. 8 caratteri, 1 maiuscola, 1 numero, 1 carattere speciale (es. !)
                     </p>
                   )}
                 </div>
+
+                {emailMode === 'signup' && (
+                  <div>
+                    <label
+                      htmlFor="admin-confirm-password"
+                      className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                    >
+                      Conferma Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="admin-confirm-password"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        value={loginConfirmPassword}
+                        onChange={(e) => setLoginConfirmPassword(e.target.value)}
+                        placeholder="Ripeti esattamente la password"
+                        className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        aria-label={showConfirmPassword ? 'Nascondi password di conferma' : 'Mostra password di conferma'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                    {loginConfirmPassword.length > 0 && (
+                      <p
+                        className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${
+                          loginPassword === loginConfirmPassword
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-[#D63F34] dark:text-[#FFB4AC]'
+                        }`}
+                      >
+                        {loginPassword === loginConfirmPassword ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>Le password coincidono</span>
+                          </>
+                        ) : (
+                          <span>Le password non coincidono</span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -2619,6 +2698,7 @@ function AppContent() {
                         type="button"
                         onClick={() => {
                           setEmailMode('signin');
+                          setLoginConfirmPassword('');
                           setAuthError('');
                         }}
                         className={`flex-1 min-h-[38px] py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -2633,6 +2713,7 @@ function AppContent() {
                         type="button"
                         onClick={() => {
                           setEmailMode('signup');
+                          setLoginConfirmPassword('');
                           setAuthError('');
                         }}
                         className={`flex-1 min-h-[38px] py-1.5 text-xs font-semibold rounded-lg transition-colors ${
@@ -2760,6 +2841,61 @@ function AppContent() {
 
                     {emailMode === 'signup' && (
                       <>
+                        <div>
+                          <label
+                            htmlFor="login-confirm-password"
+                            className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                          >
+                            Conferma Password
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="login-confirm-password"
+                              type={showConfirmPassword ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              required
+                              minLength={8}
+                              value={loginConfirmPassword}
+                              onChange={(e) => setLoginConfirmPassword(e.target.value)}
+                              placeholder="Ripeti esattamente la password"
+                              className="w-full min-h-[44px] pl-3 pr-11 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowConfirmPassword((prev) => !prev)}
+                              aria-label={
+                                showConfirmPassword
+                                  ? 'Nascondi password di conferma'
+                                  : 'Mostra password di conferma'
+                              }
+                              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center rounded-lg text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                            >
+                              {showConfirmPassword ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                          {loginConfirmPassword.length > 0 && (
+                            <p
+                              className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${
+                                loginPassword === loginConfirmPassword
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-[#D63F34] dark:text-[#FFB4AC]'
+                              }`}
+                            >
+                              {loginPassword === loginConfirmPassword ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Le password coincidono</span>
+                                </>
+                              ) : (
+                                <span>Le password non coincidono</span>
+                              )}
+                            </p>
+                          )}
+                        </div>
                         <div className="bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3 grid grid-cols-2 gap-1.5 text-[11px]">
                           <div
                             className={`flex items-center gap-1.5 ${

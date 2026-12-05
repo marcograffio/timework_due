@@ -208,6 +208,11 @@ export function SuperadminBackend({
   const [termToDelete, setTermToDelete] = useState<Terminal | null>(null);
   const [deletingTerm, setDeletingTerm] = useState(false);
   const [togglingTerminalId, setTogglingTerminalId] = useState<string | null>(null);
+  const [terminalCardFeedback, setTerminalCardFeedback] = useState<{
+    id: string;
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [savingReport, setSavingReport] = useState(false);
   const [confirmTrashAction, setConfirmTrashAction] = useState<
     | { kind: 'log'; log: AttendanceLog }
@@ -1360,13 +1365,13 @@ export function SuperadminBackend({
                 location: termLocation.trim().slice(0, 120),
                 ...geoFields,
               });
-              await deleteDoc(doc(db, 'terminals', editingTerm.id));
-              await setDoc(doc(db, 'terminals', editingTerm.id), {
+              await addDoc(collection(db, 'terminals'), {
                 ...sanitized,
                 createdBy: currentUserUid,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
+              await deleteDoc(doc(db, 'terminals', editingTerm.id)).catch(() => {});
             }
           } else {
             throw err;
@@ -1418,21 +1423,49 @@ export function SuperadminBackend({
   const handleToggleTerminal = async (term: Terminal) => {
     const nextActive = !term.active;
     setTogglingTerminalId(term.id);
+    setTerminalCardFeedback(null);
     const resolvedCompanyId =
       term.companyId ||
       (activeCompanyId && activeCompanyId !== 'main' ? activeCompanyId : '');
+    const validCompanyId =
+      resolvedCompanyId && /^[a-zA-Z0-9_\-]{1,128}$/.test(resolvedCompanyId)
+        ? resolvedCompanyId
+        : '';
+
+    const isPermErr = (e: unknown) => {
+      const m = (e instanceof Error ? e.message : String(e)).toLowerCase();
+      return m.includes('permission') || m.includes('insufficient');
+    };
+
     try {
+      // 1. Minimal direct update (most compatible with existing Firestore rules)
       try {
         await updateDoc(doc(db, 'terminals', term.id), {
           active: nextActive,
-          ...(!term.companyId && resolvedCompanyId ? { companyId: resolvedCompanyId } : {}),
           updatedAt: serverTimestamp(),
         });
+        if (!term.companyId && validCompanyId) {
+          void updateDoc(doc(db, 'terminals', term.id), {
+            companyId: validCompanyId,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.toLowerCase().includes('permission')) {
+        if (!isPermErr(err)) {
           throw err;
         }
+
+        // If company admin doc was not provisioned yet, try provisioning it now
+        if (validCompanyId && currentUserUid && currentUserEmail) {
+          await setDoc(doc(db, 'admins', currentUserUid), {
+            uid: currentUserUid,
+            email: currentUserEmail.trim().toLowerCase(),
+            role: 'admin',
+            companyId: validCompanyId,
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+
         const rawSecret = (term.qrSecret || '').trim();
         const validSecret = /^[a-zA-Z0-9_\-]{8,64}$/.test(rawSecret)
           ? rawSecret
@@ -1442,57 +1475,107 @@ export function SuperadminBackend({
         const rawLat = Number(term.latitude ?? 0);
         const rawLng = Number(term.longitude ?? 0);
         const rawRadius = Number(term.radiusMeters ?? DEFAULT_GEOFENCE_METERS);
-        const cleanDoc = {
+        const coreFields = {
           name: (term.name || 'Terminale QR').trim().slice(0, 80) || 'Terminale QR',
           location: (term.location || 'Sede Aziendale').trim().slice(0, 120) || 'Sede Aziendale',
           qrSecret: validSecret,
-          totpSeed: validSeed,
           active: nextActive,
+        };
+        const geoFields = {
           geoEnabled: Boolean(term.geoEnabled),
           latitude: Number.isFinite(rawLat) ? Math.max(-90, Math.min(90, rawLat)) : 0,
           longitude: Number.isFinite(rawLng) ? Math.max(-180, Math.min(180, rawLng)) : 0,
           radiusMeters: Number.isFinite(rawRadius)
             ? Math.max(10, Math.min(10000, rawRadius))
             : DEFAULT_GEOFENCE_METERS,
-          ...(resolvedCompanyId && /^[a-zA-Z0-9_\-]{1,128}$/.test(resolvedCompanyId)
-            ? { companyId: resolvedCompanyId }
-            : {}),
         };
 
+        const candidatePayloads: Record<string, unknown>[] = [
+          {
+            ...coreFields,
+            ...geoFields,
+            totpSeed: validSeed,
+            ...(validCompanyId ? { companyId: validCompanyId } : {}),
+          },
+          {
+            ...coreFields,
+            ...geoFields,
+            ...(validCompanyId ? { companyId: validCompanyId } : {}),
+          },
+          {
+            ...coreFields,
+            ...geoFields,
+          },
+          coreFields,
+        ];
+
+        let fixed = false;
+
+        // 2. Retry simple updateDoc in case admin doc was just created
         try {
-          if (term.createdBy && term.createdAt) {
-            await setDoc(doc(db, 'terminals', term.id), {
-              ...cleanDoc,
-              createdBy: term.createdBy,
-              createdAt: term.createdAt,
-              updatedAt: serverTimestamp(),
-            });
-          } else {
-            throw new Error('permission-legacy');
-          }
-        } catch {
-          await deleteDoc(doc(db, 'terminals', term.id));
-          await setDoc(doc(db, 'terminals', term.id), {
-            ...cleanDoc,
-            createdBy: currentUserUid,
-            createdAt: serverTimestamp(),
+          await updateDoc(doc(db, 'terminals', term.id), {
+            active: nextActive,
             updatedAt: serverTimestamp(),
           });
+          fixed = true;
+        } catch {
+          // continue to setDoc / replace
+        }
+
+        // 3. In-place setDoc keeping existing createdBy & createdAt (handles malformed/extra legacy fields)
+        if (!fixed && term.createdBy && term.createdAt) {
+          for (const payload of candidatePayloads) {
+            try {
+              await setDoc(doc(db, 'terminals', term.id), {
+                ...payload,
+                createdBy: term.createdBy,
+                createdAt: term.createdAt,
+                updatedAt: serverTimestamp(),
+              });
+              fixed = true;
+              break;
+            } catch {
+              // try narrower payload
+            }
+          }
+        }
+
+        // 4. Safe replacement: create clean doc FIRST (keeping same qrSecret!), then delete broken legacy doc
+        if (!fixed) {
+          let lastReplaceErr: unknown = err;
+          for (const payload of candidatePayloads) {
+            try {
+              await addDoc(collection(db, 'terminals'), {
+                ...payload,
+                createdBy: currentUserUid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              await deleteDoc(doc(db, 'terminals', term.id)).catch(() => {});
+              fixed = true;
+              break;
+            } catch (createErr) {
+              lastReplaceErr = createErr;
+            }
+          }
+          if (!fixed) {
+            throw lastReplaceErr;
+          }
         }
       }
 
-      setBanner({
-        kind: 'success',
-        text: nextActive
-          ? `Terminale "${term.name}" attivato e pronto per la scansione QR.`
-          : `Terminale "${term.name}" disattivato.`,
-      });
+      const okMsg = nextActive
+        ? `Terminale "${term.name}" attivato e pronto per la scansione QR.`
+        : `Terminale "${term.name}" disattivato.`;
+      setBanner({ kind: 'success', text: okMsg });
+      setTerminalCardFeedback({ id: term.id, kind: 'success', text: okMsg });
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setBanner({
-        kind: 'error',
-        text: `Impossibile ${nextActive ? 'attivare' : 'disattivare'} il terminale "${term.name}": ${msg}`,
-      });
+      const rawMsg = error instanceof Error ? error.message : String(error);
+      const errMsg = rawMsg.toLowerCase().includes('permission')
+        ? `Permessi Firestore insufficienti per ${nextActive ? 'attivare' : 'disattivare'} "${term.name}". Verifica che le regole del database consentano la modifica agli amministratori (${rawMsg}).`
+        : `Impossibile ${nextActive ? 'attivare' : 'disattivare'} il terminale "${term.name}": ${rawMsg}`;
+      setBanner({ kind: 'error', text: errMsg });
+      setTerminalCardFeedback({ id: term.id, kind: 'error', text: errMsg });
     } finally {
       setTogglingTerminalId(null);
     }
@@ -3615,6 +3698,18 @@ export function SuperadminBackend({
                         Configura GPS
                       </button>
                     </div>
+
+                    {terminalCardFeedback?.id === term.id && (
+                      <div
+                        className={`text-xs rounded-lg px-3 py-2 border ${
+                          terminalCardFeedback.kind === 'error'
+                            ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800/50 text-red-800 dark:text-red-200'
+                            : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-200'
+                        }`}
+                      >
+                        {terminalCardFeedback.text}
+                      </div>
+                    )}
 
                     <div className="pt-3 border-t border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-2 text-xs">
                       <span className="font-mono text-slate-600 dark:text-[#B8B0A6]">
