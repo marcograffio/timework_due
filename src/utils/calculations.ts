@@ -24,6 +24,30 @@ export function getMonthBounds(date = new Date()): { start: string; end: string 
   return { start: formatIsoDate(start), end: formatIsoDate(end) };
 }
 
+export function getPreviousMonthBounds(date = new Date()): { start: string; end: string } {
+  const start = new Date(date.getFullYear(), date.getMonth() - 1, 1);
+  const end = new Date(date.getFullYear(), date.getMonth(), 0);
+  return { start: formatIsoDate(start), end: formatIsoDate(end) };
+}
+
+export function getWeekBounds(referenceDate = new Date()): { start: string; end: string } {
+  const d = new Date(referenceDate);
+  const day = d.getDay();
+  // Monday is day 1, Sunday is day 7 (day 0 in JS Date)
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(d);
+  monday.setDate(d.getDate() + diffToMonday);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  return { start: formatIsoDate(monday), end: formatIsoDate(sunday) };
+}
+
+export function getPreviousWeekBounds(referenceDate = new Date()): { start: string; end: string } {
+  const d = new Date(referenceDate);
+  d.setDate(d.getDate() - 7);
+  return getWeekBounds(d);
+}
+
 export function formatTimeIT(ms: number): string {
   return new Date(ms).toLocaleTimeString('it-IT', {
     hour: '2-digit',

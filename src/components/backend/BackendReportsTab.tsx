@@ -1,6 +1,9 @@
 import {
   AlertTriangle,
   Archive,
+  Calendar,
+  CalendarDays,
+  Clock,
   Download,
   FileSpreadsheet,
   FileText,
@@ -20,10 +23,15 @@ import type {
   WorkSession,
 } from '../../types';
 import {
+  countCalendarDays,
   formatDateIT,
   formatHours,
   formatMinutesAsHHMM,
   formatTimeIT,
+  getMonthBounds,
+  getPreviousMonthBounds,
+  getPreviousWeekBounds,
+  getWeekBounds,
   validationStatusLabel,
 } from '../../utils/calculations';
 import {
@@ -103,32 +111,147 @@ export function BackendReportsTab({
   onCompleteExitForRow,
   onLinkLeaveForRow,
 }: BackendReportsTabProps) {
+  const currentWeek = getWeekBounds();
+  const previousWeek = getPreviousWeekBounds();
+  const currentMonth = getMonthBounds();
+  const previousMonth = getPreviousMonthBounds();
+
+  const isCurrentWeek = reportStart === currentWeek.start && reportEnd === currentWeek.end;
+  const isPreviousWeek = reportStart === previousWeek.start && reportEnd === previousWeek.end;
+  const isCurrentMonth = reportStart === currentMonth.start && reportEnd === currentMonth.end;
+  const isPreviousMonth = reportStart === previousMonth.start && reportEnd === previousMonth.end;
+  const daysSelected = countCalendarDays(reportStart, reportEnd);
+
   return (
     <div className="space-y-6">
       {/* Filter & Export Bar */}
       <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl p-5 space-y-4">
+        {/* Quick Period Selector for Weekly and Monthly Reports */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-200 dark:border-[#332D27]">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE]">
+            <CalendarDays className="w-4 h-4 text-[#D63F34]" />
+            <span>Filtro Rapido Periodo:</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setReportStart(currentWeek.start);
+                setReportEnd(currentWeek.end);
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
+                isCurrentWeek
+                  ? 'bg-[#2D251F] text-white dark:bg-[#E6A100] dark:text-[#2D251F] border-transparent shadow-xs'
+                  : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#332D27]'
+              }`}
+            >
+              📅 Questa Settimana (Lun - Dom)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReportStart(previousWeek.start);
+                setReportEnd(previousWeek.end);
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
+                isPreviousWeek
+                  ? 'bg-[#2D251F] text-white dark:bg-[#E6A100] dark:text-[#2D251F] border-transparent shadow-xs'
+                  : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#332D27]'
+              }`}
+            >
+              📅 Settimana Scorsa
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReportStart(currentMonth.start);
+                setReportEnd(currentMonth.end);
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
+                isCurrentMonth
+                  ? 'bg-[#2D251F] text-white dark:bg-[#E6A100] dark:text-[#2D251F] border-transparent shadow-xs'
+                  : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#332D27]'
+              }`}
+            >
+              🗓️ Questo Mese
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReportStart(previousMonth.start);
+                setReportEnd(previousMonth.end);
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all cursor-pointer ${
+                isPreviousMonth
+                  ? 'bg-[#2D251F] text-white dark:bg-[#E6A100] dark:text-[#2D251F] border-transparent shadow-xs'
+                  : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-50 dark:hover:bg-[#332D27]'
+              }`}
+            >
+              🗓️ Mese Scorso
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-              Data Inizio
+              Data Inizio (Da)
             </label>
-            <input
-              type="date"
-              value={reportStart}
-              onChange={(e) => setReportStart(e.target.value)}
-              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-            />
+            <div className="relative">
+              <input
+                id="report-date-start"
+                type="date"
+                value={reportStart}
+                onClick={(e) => (e.target as HTMLInputElement).showPicker?.()}
+                onChange={(e) => setReportStart(e.target.value)}
+                className="w-full pl-3 pr-9 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById(
+                    'report-date-start'
+                  ) as HTMLInputElement | null;
+                  el?.showPicker?.();
+                  el?.focus();
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-[#F5F3EE] p-1"
+                title="Apri calendario data inizio"
+                aria-label="Apri calendario data inizio"
+              >
+                <Calendar className="w-4 h-4 pointer-events-none" />
+              </button>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-              Data Fine
+              Data Fine (A)
             </label>
-            <input
-              type="date"
-              value={reportEnd}
-              onChange={(e) => setReportEnd(e.target.value)}
-              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-            />
+            <div className="relative">
+              <input
+                id="report-date-end"
+                type="date"
+                value={reportEnd}
+                onClick={(e) => (e.target as HTMLInputElement).showPicker?.()}
+                onChange={(e) => setReportEnd(e.target.value)}
+                className="w-full pl-3 pr-9 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700 cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById(
+                    'report-date-end'
+                  ) as HTMLInputElement | null;
+                  el?.showPicker?.();
+                  el?.focus();
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-[#F5F3EE] p-1"
+                title="Apri calendario data fine"
+                aria-label="Apri calendario data fine"
+              >
+                <Calendar className="w-4 h-4 pointer-events-none" />
+              </button>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
@@ -180,6 +303,24 @@ export function BackendReportsTab({
                 </option>
               ))}
             </select>
+          </div>
+        </div>
+
+        {/* Selected Period Info Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-[#F7F7F5] dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl text-xs">
+          <div className="flex items-center gap-2 text-slate-700 dark:text-[#F5F3EE]">
+            <Clock className="w-4 h-4 text-[#E6A100] shrink-0" />
+            <span>
+              Periodo selezionato:{' '}
+              <strong className="font-mono font-semibold">
+                {formatDateIT(reportStart)} → {formatDateIT(reportEnd)}
+              </strong>{' '}
+              ({daysSelected} {daysSelected === 1 ? 'giorno' : 'giorni'}
+              {daysSelected === 7 ? ' · 1 Settimana' : ''})
+            </span>
+          </div>
+          <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+            ✓ I report scaricati dividono automaticamente le ore per ciascun dipendente
           </div>
         </div>
 
