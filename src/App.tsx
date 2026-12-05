@@ -86,6 +86,7 @@ import {
 } from './firebase';
 import type {
   AttendanceLog,
+  CompanyBackupSnapshot,
   CompanySettings,
   CompanyTenant,
   Employee,
@@ -94,6 +95,10 @@ import type {
   Terminal,
   UserSecurityProfile,
 } from './types';
+import {
+  readCachedCompanyBackups,
+  writeCachedCompanyBackups,
+} from './utils/backupStorage';
 import {
   getBiometricEnrollment,
   isBiometricIframeBlocked,
@@ -443,6 +448,12 @@ function AppContent() {
   const [savedReports, setSavedReports] = useState<SavedReport[]>(() =>
     readCachedSavedReports()
   );
+  const [companyBackups, setCompanyBackups] = useState<CompanyBackupSnapshot[]>(() =>
+    readCachedCompanyBackups()
+  );
+  const [logsLoaded, setLogsLoaded] = useState(false);
+  const [leavesLoaded, setLeavesLoaded] = useState(false);
+  const [companyBackupsLoaded, setCompanyBackupsLoaded] = useState(false);
 
   // Security & Legal state
   const [userSecurity, setUserSecurity] = useState<UserSecurityProfile | null>(null);
@@ -1445,9 +1456,11 @@ function AppContent() {
             ...(d.data() as Omit<AttendanceLog, 'id'>),
           }))
         );
+        setLogsLoaded(true);
       },
       (error) => {
         reportListenerError(error, OperationType.LIST, 'attendanceLogs');
+        setLogsLoaded(true);
       }
     );
 
@@ -1464,14 +1477,17 @@ function AppContent() {
             ...(d.data() as Omit<LeaveRequest, 'id'>),
           }))
         );
+        setLeavesLoaded(true);
       },
       (error) => {
         reportListenerError(error, OperationType.LIST, 'leaveRequests');
+        setLeavesLoaded(true);
       }
     );
 
     // Saved Reports listener (falls back gracefully to local cache if rules haven't deployed on external project)
     let unsubSavedReports = () => {};
+    let unsubCompanyBackups = () => {};
     if (activeAdminMode) {
       unsubSavedReports = onSnapshot(
         collection(db, 'savedReports'),
@@ -1490,6 +1506,26 @@ function AppContent() {
           );
         }
       );
+
+      unsubCompanyBackups = onSnapshot(
+        collection(db, 'companyBackups'),
+        (snap) => {
+          const remoteBackups = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CompanyBackupSnapshot, 'id'>),
+          }));
+          setCompanyBackups(remoteBackups);
+          writeCachedCompanyBackups(remoteBackups);
+          setCompanyBackupsLoaded(true);
+        },
+        (error) => {
+          console.warn(
+            'companyBackups listener fallback to local cache (deploy firestore.rules to enable cloud sync):',
+            error
+          );
+          setCompanyBackupsLoaded(true);
+        }
+      );
     }
 
     return () => {
@@ -1500,6 +1536,7 @@ function AppContent() {
       unsubLogs();
       unsubLeaves();
       unsubSavedReports();
+      unsubCompanyBackups();
     };
   }, [
     authReady,
@@ -1693,6 +1730,16 @@ function AppContent() {
     );
   }, [savedReports, activeTenant, companies]);
 
+  const scopedCompanyBackups = useMemo(() => {
+    if (!activeTenant) return companyBackups;
+    const isPrimaryCompany = companies.length <= 1 || companies[0]?.id === activeTenant.id;
+    return companyBackups.filter(
+      (b) =>
+        b.companyId === activeTenant.id ||
+        (isPrimaryCompany && (!b.companyId || b.companyId === 'main'))
+    );
+  }, [companyBackups, activeTenant, companies]);
+
   const employeeScopedTerminals = useMemo(() => {
     // Superadmin testing App Utenti can scan active terminals across any managed company
     if (isBootstrapSuperadmin) return terminals;
@@ -1751,6 +1798,25 @@ function AppContent() {
     setSavedReports((prev) => {
       const next = prev.filter((r) => r.id !== reportId);
       writeCachedSavedReports(next);
+      return next;
+    });
+  };
+
+  const handleUpsertCompanyBackupLocal = (backup: CompanyBackupSnapshot) => {
+    setCompanyBackups((prev) => {
+      const exists = prev.some((b) => b.id === backup.id);
+      const next = exists
+        ? prev.map((b) => (b.id === backup.id ? backup : b))
+        : [backup, ...prev];
+      writeCachedCompanyBackups(next);
+      return next;
+    });
+  };
+
+  const handleRemoveCompanyBackupLocal = (backupId: string) => {
+    setCompanyBackups((prev) => {
+      const next = prev.filter((b) => b.id !== backupId);
+      writeCachedCompanyBackups(next);
       return next;
     });
   };
@@ -3445,35 +3511,6 @@ function AppContent() {
               </button>
             </nav>
           )}
-          {isBootstrapSuperadmin &&
-            (portalRoute === 'company_admin' ||
-              (portalRoute === 'superadmin' && Boolean(selectedCompany))) &&
-            companies.length > 0 && (
-              <div className="inline-flex items-center gap-1.5 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-2.5 py-1.5 min-h-[36px] shrink-0 max-w-[200px] sm:max-w-[240px]">
-                <Building2 className="w-3.5 h-3.5 text-[#D63F34] shrink-0 pointer-events-none" />
-                <select
-                  aria-label="Seleziona azienda"
-                  value={activeTenant?.id || companies[0]?.id || ''}
-                  onChange={(e) => {
-                    const target = companies.find((c) => c.id === e.target.value);
-                    if (target) {
-                      setSelectedCompany(target);
-                    }
-                  }}
-                  className="bg-transparent text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none cursor-pointer truncate pr-1 w-full"
-                >
-                  {companies.map((c) => (
-                    <option
-                      key={c.id}
-                      value={c.id}
-                      className="bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
-                    >
-                      {c.companyName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
           {portalRoute === 'superadmin' && selectedCompany && (
             <button
               type="button"
@@ -3622,8 +3659,6 @@ function AppContent() {
             currentUserUid={user.uid}
             company={effectiveCompanySettings}
             companyTenant={currentSelectedCompany}
-            availableCompanies={companies}
-            onSelectCompany={(comp) => setSelectedCompany(comp)}
             isSuperadminAssistMode
             onExitAssistMode={() => setSelectedCompany(null)}
             employees={scopedEmployees}
@@ -3633,6 +3668,10 @@ function AppContent() {
             savedReports={scopedSavedReports}
             onUpsertSavedReportLocal={handleUpsertSavedReportLocal}
             onRemoveSavedReportLocal={handleRemoveSavedReportLocal}
+            companyBackups={scopedCompanyBackups}
+            backupsDataReady={logsLoaded && leavesLoaded && companyBackupsLoaded}
+            onUpsertCompanyBackupLocal={handleUpsertCompanyBackupLocal}
+            onRemoveCompanyBackupLocal={handleRemoveCompanyBackupLocal}
             onOpenLegalModal={openLegalModal}
           />
           {globalDialogs}
@@ -3707,10 +3746,6 @@ function AppContent() {
           currentUserUid={user.uid}
           company={effectiveCompanySettings}
           companyTenant={activeTenant}
-          availableCompanies={isBootstrapSuperadmin ? companies : undefined}
-          onSelectCompany={
-            isBootstrapSuperadmin ? (comp) => setSelectedCompany(comp) : undefined
-          }
           employees={scopedEmployees}
           terminals={scopedTerminals}
           logs={scopedLogs}
@@ -3718,6 +3753,10 @@ function AppContent() {
           savedReports={scopedSavedReports}
           onUpsertSavedReportLocal={handleUpsertSavedReportLocal}
           onRemoveSavedReportLocal={handleRemoveSavedReportLocal}
+          companyBackups={scopedCompanyBackups}
+          backupsDataReady={logsLoaded && leavesLoaded && companyBackupsLoaded}
+          onUpsertCompanyBackupLocal={handleUpsertCompanyBackupLocal}
+          onRemoveCompanyBackupLocal={handleRemoveCompanyBackupLocal}
           onOpenLegalModal={openLegalModal}
         />
         {globalDialogs}

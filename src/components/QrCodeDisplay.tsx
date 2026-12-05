@@ -141,15 +141,25 @@ function wrapTextLines(
   return lines;
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 async function generateHdQrDataUrl(params: {
   payload: string;
   resolution: number;
   darkColor: string;
   logoDataUrl?: string;
   centerLogo?: boolean;
+  bottomCodeLabel?: string;
 }): Promise<string> {
-  const canvas = document.createElement('canvas');
-  await QRCode.toCanvas(canvas, params.payload, {
+  const qrCanvas = document.createElement('canvas');
+  await QRCode.toCanvas(qrCanvas, params.payload, {
     width: params.resolution,
     margin: 4,
     errorCorrectionLevel: 'H',
@@ -163,7 +173,7 @@ async function generateHdQrDataUrl(params: {
   if (params.centerLogo && safeLogo) {
     try {
       const img = await loadImage(safeLogo);
-      const ctx = canvas.getContext('2d');
+      const ctx = qrCanvas.getContext('2d');
       if (ctx) {
         const boxSize = Math.round(params.resolution * 0.15);
         const pad = Math.round(boxSize * 0.16);
@@ -202,7 +212,32 @@ async function generateHdQrDataUrl(params: {
     }
   }
 
-  return canvas.toDataURL('image/png');
+  const label = params.bottomCodeLabel?.trim();
+  if (!label) {
+    return qrCanvas.toDataURL('image/png');
+  }
+
+  const bandHeight = Math.round(params.resolution * 0.13);
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = params.resolution;
+  outCanvas.height = params.resolution + bandHeight;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) {
+    return qrCanvas.toDataURL('image/png');
+  }
+
+  outCtx.fillStyle = '#FFFFFF';
+  outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  outCtx.drawImage(qrCanvas, 0, 0);
+
+  const fontSize = Math.max(18, Math.round(params.resolution * 0.036));
+  outCtx.fillStyle = params.darkColor;
+  outCtx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+  outCtx.textAlign = 'center';
+  outCtx.textBaseline = 'middle';
+  outCtx.fillText(label, outCanvas.width / 2, params.resolution + bandHeight * 0.36);
+
+  return outCanvas.toDataURL('image/png');
 }
 
 interface QrCodeDisplayProps {
@@ -214,6 +249,7 @@ interface QrCodeDisplayProps {
   centerLogo?: boolean;
   size?: number;
   showActions?: boolean;
+  onTogglePrintCode?: (terminal: Terminal, nextPrintCodeUnderQr: boolean) => void | Promise<void>;
 }
 
 export function QrCodeDisplay({
@@ -225,9 +261,18 @@ export function QrCodeDisplay({
   centerLogo = true,
   size = 188,
   showActions = true,
+  onTogglePrintCode,
 }: QrCodeDisplayProps) {
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [exporting, setExporting] = useState<string | null>(null);
+  const [includeCodeUnderQr, setIncludeCodeUnderQr] = useState<boolean>(
+    Boolean(terminal.printCodeUnderQr)
+  );
+
+  useEffect(() => {
+    setIncludeCodeUnderQr(Boolean(terminal.printCodeUnderQr));
+  }, [terminal.id, terminal.printCodeUnderQr]);
+
   const payload = buildTerminalQrPayload(terminal);
   const palette = QR_THEME_PALETTES[theme] ?? QR_THEME_PALETTES.bauhaus;
   const safeLogo = sanitizeLogoDataUrl(logoDataUrl);
@@ -235,10 +280,12 @@ export function QrCodeDisplay({
   const cleanTagline = (
     tagline || 'Unico QR per tutti i dipendenti · Entrata e Uscita automatiche'
   ).trim();
-  const slug = terminal.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '') || 'terminale';
+  const slug =
+    terminal.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '') || 'terminale';
+  const terminalCodeText = `Codice terminale: ${terminal.qrSecret}`;
 
   useEffect(() => {
     let active = true;
@@ -260,6 +307,13 @@ export function QrCodeDisplay({
     };
   }, [payload, palette.ink, safeLogo, centerLogo]);
 
+  const handlePrintCodeCheckboxChange = (checked: boolean) => {
+    setIncludeCodeUnderQr(checked);
+    if (onTogglePrintCode) {
+      void onTogglePrintCode(terminal, checked);
+    }
+  };
+
   const triggerDownload = (href: string, filename: string) => {
     const link = document.createElement('a');
     link.href = href;
@@ -278,6 +332,7 @@ export function QrCodeDisplay({
         darkColor: palette.ink,
         logoDataUrl: safeLogo,
         centerLogo,
+        bottomCodeLabel: includeCodeUnderQr ? terminalCodeText : undefined,
       });
       triggerDownload(hdUrl, `qr_hd_2048px_${slug}.png`);
     } finally {
@@ -299,14 +354,28 @@ export function QrCodeDisplay({
         },
       });
 
+      const viewBoxMatch = svgStr.match(/viewBox="0 0 (\d+) (\d+)"/);
+      const vbW = viewBoxMatch ? Number(viewBoxMatch[1]) : 41;
+      const vbH = viewBoxMatch ? Number(viewBoxMatch[2]) : 41;
+
       if (centerLogo && safeLogo) {
-        const viewBoxMatch = svgStr.match(/viewBox="0 0 (\d+) (\d+)"/);
-        const vb = viewBoxMatch ? Number(viewBoxMatch[1]) : 41;
-        const box = vb * 0.15;
-        const pos = (vb - box) / 2;
+        const box = vbW * 0.15;
+        const pos = (vbW - box) / 2;
         const pad = box * 0.16;
-        const overlay = `<g><rect x="${pos.toFixed(2)}" y="${pos.toFixed(2)}" width="${box.toFixed(2)}" height="${box.toFixed(2)}" rx="${(box * 0.2).toFixed(2)}" fill="#FFFFFF" stroke="#E4E2DD" stroke-width="${(vb * 0.004).toFixed(2)}" /><image href="${safeLogo}" x="${(pos + pad).toFixed(2)}" y="${(pos + pad).toFixed(2)}" width="${(box - pad * 2).toFixed(2)}" height="${(box - pad * 2).toFixed(2)}" preserveAspectRatio="xMidYMid meet" /></g>`;
+        const overlay = `<g><rect x="${pos.toFixed(2)}" y="${pos.toFixed(2)}" width="${box.toFixed(2)}" height="${box.toFixed(2)}" rx="${(box * 0.2).toFixed(2)}" fill="#FFFFFF" stroke="#E4E2DD" stroke-width="${(vbW * 0.004).toFixed(2)}" /><image href="${safeLogo}" x="${(pos + pad).toFixed(2)}" y="${(pos + pad).toFixed(2)}" width="${(box - pad * 2).toFixed(2)}" height="${(box - pad * 2).toFixed(2)}" preserveAspectRatio="xMidYMid meet" /></g>`;
         svgStr = svgStr.replace('</svg>', `${overlay}</svg>`);
+      }
+
+      if (includeCodeUnderQr) {
+        const extraH = Math.max(6, Math.round(vbH * 0.14));
+        const newVbH = vbH + extraH;
+        svgStr = svgStr.replace(
+          /viewBox="0 0 \d+ \d+"/,
+          `viewBox="0 0 ${vbW} ${newVbH}"`
+        );
+        const fontSize = Math.max(1.4, vbW * 0.044);
+        const codeOverlay = `<rect x="0" y="${vbH}" width="${vbW}" height="${extraH}" fill="#FFFFFF" /><text x="${(vbW / 2).toFixed(2)}" y="${(vbH + extraH * 0.45).toFixed(2)}" text-anchor="middle" dominant-baseline="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-weight="700" font-size="${fontSize.toFixed(2)}" fill="${palette.ink}">${escapeXml(terminalCodeText)}</text>`;
+        svgStr = svgStr.replace('</svg>', `${codeOverlay}</svg>`);
       }
 
       const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
@@ -452,7 +521,7 @@ export function QrCodeDisplay({
         centerLogo,
       });
       const qrImg = await loadImage(hdQrUrl);
-      const qrBox = 1280;
+      const qrBox = 1240;
       const qrX = (W - qrBox) / 2;
       const qrY = cursorY;
 
@@ -464,7 +533,22 @@ export function QrCodeDisplay({
       ctx.stroke();
 
       ctx.drawImage(qrImg, qrX, qrY, qrBox, qrBox);
-      cursorY = qrY + qrBox + 110;
+      cursorY = qrY + qrBox + 98;
+
+      if (includeCodeUnderQr) {
+        ctx.font = 'bold 42px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        const codePillW = Math.min(cardW - 240, ctx.measureText(terminalCodeText).width + 110);
+        drawRoundedRect(ctx, (W - codePillW) / 2, cursorY - 26, codePillW, 78, 22);
+        ctx.fillStyle = palette.bg;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = palette.border;
+        ctx.stroke();
+
+        ctx.fillStyle = palette.ink;
+        ctx.fillText(terminalCodeText, W / 2, cursorY + 28);
+        cursorY += 116;
+      }
 
       // Tagline & instructions
       ctx.fillStyle = palette.ink;
@@ -484,16 +568,16 @@ export function QrCodeDisplay({
         cursorY
       );
 
-      // Footer code
-      ctx.fillStyle = palette.muted;
-      ctx.font = '600 32px monospace';
-      ctx.fillText(
-        `Codice terminale: ${terminal.qrSecret}${
-          terminal.geoEnabled ? `  ·  GPS raggio ${terminal.radiusMeters ?? 100} m` : ''
-        }`,
-        W / 2,
-        H - 205
-      );
+      // Footer note (only GPS info when enabled; never exposes terminal code unless flagged)
+      if (terminal.geoEnabled) {
+        ctx.fillStyle = palette.muted;
+        ctx.font = '600 30px Inter, system-ui, -apple-system, sans-serif';
+        ctx.fillText(
+          `Controllo GPS attivo · Raggio sede ${terminal.radiusMeters ?? 100} m`,
+          W / 2,
+          H - 205
+        );
+      }
 
       triggerDownload(
         canvas.toDataURL('image/png'),
@@ -593,14 +677,28 @@ export function QrCodeDisplay({
       y += 9;
 
       // QR frame + 2048px QR image
-      const qrSizeMm = 114;
+      const qrSizeMm = 112;
       const qrX = 105 - qrSizeMm / 2;
       pdf.setFillColor(255, 255, 255);
       pdf.setDrawColor(...palette.inkRgb);
       pdf.setLineWidth(0.6);
       pdf.roundedRect(qrX - 4, y - 4, qrSizeMm + 8, qrSizeMm + 8, 4, 4, 'FD');
       pdf.addImage(hdQrUrl, 'PNG', qrX, y, qrSizeMm, qrSizeMm);
-      y += qrSizeMm + 15;
+      y += qrSizeMm + 11;
+
+      if (includeCodeUnderQr) {
+        pdf.setFillColor(...palette.bgRgb);
+        pdf.setDrawColor(210, 206, 198);
+        pdf.setLineWidth(0.35);
+        pdf.roundedRect(46, y - 4.5, 118, 9.5, 2.5, 2.5, 'FD');
+        pdf.setFont('courier', 'bold');
+        pdf.setFontSize(10.5);
+        pdf.setTextColor(...palette.inkRgb);
+        pdf.text(terminalCodeText, 105, y + 1.8, { align: 'center' });
+        y += 13;
+      } else {
+        y += 4;
+      }
 
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(11);
@@ -619,17 +717,17 @@ export function QrCodeDisplay({
         { align: 'center' }
       );
 
-      pdf.setFont('courier', 'bold');
-      pdf.setFontSize(9);
-      pdf.setTextColor(107, 99, 91);
-      pdf.text(
-        `Codice terminale: ${terminal.qrSecret}${
-          terminal.geoEnabled ? `  |  GPS ${terminal.radiusMeters ?? 100} m` : ''
-        }`,
-        105,
-        271,
-        { align: 'center' }
-      );
+      if (terminal.geoEnabled) {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(8.5);
+        pdf.setTextColor(107, 99, 91);
+        pdf.text(
+          `Controllo GPS attivo · Raggio sede ${terminal.radiusMeters ?? 100} m`,
+          105,
+          271,
+          { align: 'center' }
+        );
+      }
 
       pdf.save(`cartello_a4_hd_${slug}.pdf`);
     } finally {
@@ -638,7 +736,7 @@ export function QrCodeDisplay({
   };
 
   return (
-    <div className="flex flex-col items-center gap-3.5 w-full">
+    <div className="flex flex-col items-center gap-3 w-full">
       {/* Mini poster preview card */}
       <div
         className="w-full rounded-2xl border p-4 flex flex-col items-center gap-2.5 text-center transition-colors"
@@ -684,6 +782,19 @@ export function QrCodeDisplay({
           />
         )}
 
+        {includeCodeUnderQr && (
+          <div
+            className="px-2.5 py-1 rounded-lg border font-mono text-[11px] font-bold tracking-wide"
+            style={{
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              color: palette.ink,
+            }}
+          >
+            {terminalCodeText}
+          </div>
+        )}
+
         <p
           className="text-[11px] leading-snug max-w-[230px]"
           style={{ color: palette.muted }}
@@ -693,44 +804,63 @@ export function QrCodeDisplay({
       </div>
 
       {showActions && (
-        <div className="grid grid-cols-2 gap-2 w-full">
-          <button
-            type="button"
-            onClick={() => void handleDownloadHdQrPng()}
-            disabled={!previewUrl || Boolean(exporting)}
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#2D251F] bg-white border border-[#E4E2DD] rounded-xl hover:bg-[#F7F7F5] disabled:opacity-50 transition-colors whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            {exporting === 'qr_png' ? 'Genero...' : 'QR HD (2048px)'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDownloadSvg()}
-            disabled={!previewUrl || Boolean(exporting)}
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#2D251F] bg-white border border-[#E4E2DD] rounded-xl hover:bg-[#F7F7F5] disabled:opacity-50 transition-colors whitespace-nowrap"
-          >
-            <FileCode2 className="w-3.5 h-3.5 shrink-0" />
-            {exporting === 'svg' ? 'Genero...' : 'Vettoriale SVG'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDownloadPosterPng()}
-            disabled={!previewUrl || Boolean(exporting)}
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#2D251F] bg-[#E6A100]/25 border border-[#E6A100]/50 rounded-xl hover:bg-[#E6A100]/35 disabled:opacity-50 transition-colors whitespace-nowrap"
-          >
-            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-            {exporting === 'poster_png' ? 'Genero...' : 'Cartello HD PNG'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDownloadPosterPDF()}
-            disabled={!previewUrl || Boolean(exporting)}
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-white bg-[#2D251F] rounded-xl hover:bg-[#1F1915] disabled:opacity-50 transition-colors whitespace-nowrap"
-          >
-            <Printer className="w-3.5 h-3.5 shrink-0" />
-            {exporting === 'pdf' ? 'Genero...' : 'Cartello PDF A4'}
-          </button>
-        </div>
+        <>
+          <label className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50 dark:bg-[#26221E] text-xs text-slate-700 dark:text-[#F5F3EE] cursor-pointer select-none">
+            <span className="flex items-center gap-2 min-w-0">
+              <input
+                type="checkbox"
+                checked={includeCodeUnderQr}
+                onChange={(e) => handlePrintCodeCheckboxChange(e.target.checked)}
+                className="rounded border-slate-300 text-slate-900 dark:text-[#D63F34] focus:ring-slate-900 shrink-0"
+              />
+              <span className="font-medium truncate">
+                Stampa codice terminale sotto il QR
+              </span>
+            </span>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-[#B8B0A6] shrink-0">
+              {terminal.qrSecret}
+            </span>
+          </label>
+
+          <div className="grid grid-cols-2 gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => void handleDownloadHdQrPng()}
+              disabled={!previewUrl || Boolean(exporting)}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#2D251F] bg-white border border-[#E4E2DD] rounded-xl hover:bg-[#F7F7F5] disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              {exporting === 'qr_png' ? 'Genero...' : 'QR HD (2048px)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadSvg()}
+              disabled={!previewUrl || Boolean(exporting)}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#2D251F] bg-white border border-[#E4E2DD] rounded-xl hover:bg-[#F7F7F5] disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+              {exporting === 'svg' ? 'Genero...' : 'Vettoriale SVG'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadPosterPng()}
+              disabled={!previewUrl || Boolean(exporting)}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-[#2D251F] bg-[#E6A100]/25 border border-[#E6A100]/50 rounded-xl hover:bg-[#E6A100]/35 disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+              {exporting === 'poster_png' ? 'Genero...' : 'Cartello HD PNG'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadPosterPDF()}
+              disabled={!previewUrl || Boolean(exporting)}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-white bg-[#2D251F] rounded-xl hover:bg-[#1F1915] disabled:opacity-50 transition-colors whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              {exporting === 'pdf' ? 'Genero...' : 'Cartello PDF A4'}
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

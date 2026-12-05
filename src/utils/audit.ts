@@ -151,3 +151,21 @@ export async function recordAuditLog(params: RecordAuditParams): Promise<void> {
     // Non-blocking audit persistence
   }
 }
+
+const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+export function purgeExpiredAuditLogs(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = getLocalAuditLogs();
+    const now = Date.now();
+    const fresh = existing.filter((e) => now - (e.createdAtMs || 0) <= AUDIT_RETENTION_MS);
+    if (fresh.length < existing.length) {
+      window.localStorage.setItem(AUDIT_FALLBACK_STORAGE_KEY, JSON.stringify(fresh));
+      window.dispatchEvent(new CustomEvent('presenzaqr-audit-changed'));
+    }
+  } catch {
+    // ignore
+  }
+}
+

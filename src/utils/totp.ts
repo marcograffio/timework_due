@@ -1,7 +1,39 @@
 import type { Employee, Terminal } from '../types';
 
-export const TOTP_PERIOD_SECONDS = 20;
+export const TOTP_PERIOD_SECONDS = 30;
 export const TOTP_DIGITS = 6;
+
+export interface CountdownVisualState {
+  tone: 'green' | 'orange' | 'red';
+  label: string;
+  barColorClass: string;
+  textColorClass: string;
+}
+
+export function getCountdownVisualState(remainingSeconds: number): CountdownVisualState {
+  if (remainingSeconds <= 5) {
+    return {
+      tone: 'red',
+      label: 'Ultimo istante',
+      barColorClass: 'bg-[#D63F34] dark:bg-red-500',
+      textColorClass: 'text-[#D63F34] dark:text-red-400',
+    };
+  }
+  if (remainingSeconds <= 10) {
+    return {
+      tone: 'orange',
+      label: 'In scadenza',
+      barColorClass: 'bg-orange-500 dark:bg-orange-400',
+      textColorClass: 'text-orange-600 dark:text-orange-400',
+    };
+  }
+  return {
+    tone: 'green',
+    label: 'Valido',
+    barColorClass: 'bg-emerald-600 dark:bg-emerald-500',
+    textColorClass: 'text-emerald-700 dark:text-emerald-400',
+  };
+}
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const SYNCED_TERMINALS_KEY = 'presenzaqr_synced_terminals_v1';

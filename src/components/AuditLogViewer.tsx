@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import type { AuditLogEntry, AuditSeverity } from '../types';
-import { getLocalAuditLogs } from '../utils/audit';
+import { getLocalAuditLogs, purgeExpiredAuditLogs } from '../utils/audit';
 
 interface AuditLogViewerProps {
   /** If provided, scopes entries to the given company; otherwise shows global platform audit logs (Superadmin). */
@@ -28,15 +28,19 @@ interface AuditLogViewerProps {
 export function AuditLogViewer({
   companyId,
   title = 'Registro Auto-Audit & Sicurezza',
-  subtitle = 'Tracciamento immutabile degli eventi critici con mascheramento automatico PII (GDPR).',
+  subtitle = 'Tracciamento immutabile eventi critici con conservazione automatica a 30 giorni e PII oscurate (GDPR).',
 }: AuditLogViewerProps) {
   const [remoteLogs, setRemoteLogs] = useState<AuditLogEntry[]>([]);
-  const [localLogs, setLocalLogs] = useState<AuditLogEntry[]>(() => getLocalAuditLogs());
+  const [localLogs, setLocalLogs] = useState<AuditLogEntry[]>(() => {
+    purgeExpiredAuditLogs();
+    return getLocalAuditLogs();
+  });
   const [severityFilter, setSeverityFilter] = useState<'ALL' | AuditSeverity>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [permissionNotice, setPermissionNotice] = useState(false);
 
   useEffect(() => {
+    purgeExpiredAuditLogs();
     const syncLocal = () => setLocalLogs(getLocalAuditLogs());
     window.addEventListener('presenzaqr-audit-changed', syncLocal);
     return () => {

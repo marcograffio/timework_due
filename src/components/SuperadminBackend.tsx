@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -20,6 +20,7 @@ import {
   Cookie,
   Copy,
   Crosshair,
+  DatabaseBackup,
   Download,
   ExternalLink,
   Eye,
@@ -69,6 +70,8 @@ import {
 } from '../utils/passwordPolicy';
 import type {
   AttendanceLog,
+  CompanyBackupKind,
+  CompanyBackupSnapshot,
   CompanySettings,
   CompanyTenant,
   ContractType,
@@ -104,11 +107,19 @@ import {
   validationStatusLabel,
 } from '../utils/calculations';
 import {
+  buildSavedReportSnapshotJson,
   exportReportCSV,
   exportReportExcel,
   exportReportPDF,
+  exportSavedReportAs,
   getCleanPayrollRows,
 } from '../utils/exports';
+import {
+  getDailyBackupSentinelDate,
+  serializeAttendanceLogsForBackup,
+  serializeLeaveRequestsForBackup,
+  setDailyBackupSentinelDate,
+} from '../utils/backupStorage';
 import {
   DEFAULT_GEOFENCE_METERS,
   formatGeoStatusLabel,
@@ -119,11 +130,13 @@ import { getAnchoredNow, syncServerTime } from '../utils/offlineQueue';
 import {
   generateTotpCode,
   generateTotpSeed,
+  getCountdownVisualState,
   resolveTerminalTotpSeed,
   TOTP_PERIOD_SECONDS,
 } from '../utils/totp';
 import { recordAuditLog } from '../utils/audit';
 import { AuditLogViewer } from './AuditLogViewer';
+import { CompanyBackupsPanel } from './CompanyBackupsPanel';
 import {
   buildFormattedAddress,
   COMPANY_CONTROL_CLASS,
@@ -151,6 +164,7 @@ type AdminTab =
   | 'leaves'
   | 'reports'
   | 'features'
+  | 'backups'
   | 'audit'
   | 'trash';
 
@@ -159,8 +173,6 @@ interface SuperadminBackendProps {
   currentUserUid: string;
   company: CompanySettings;
   companyTenant?: CompanyTenant | null;
-  availableCompanies?: CompanyTenant[];
-  onSelectCompany?: (company: CompanyTenant) => void;
   isSuperadminAssistMode?: boolean;
   onExitAssistMode?: () => void;
   employees: Employee[];
@@ -170,16 +182,26 @@ interface SuperadminBackendProps {
   savedReports?: SavedReport[];
   onUpsertSavedReportLocal?: (report: SavedReport) => void;
   onRemoveSavedReportLocal?: (reportId: string) => void;
+  companyBackups?: CompanyBackupSnapshot[];
+  backupsDataReady?: boolean;
+  onUpsertCompanyBackupLocal?: (backup: CompanyBackupSnapshot) => void;
+  onRemoveCompanyBackupLocal?: (backupId: string) => void;
   onOpenLegalModal?: (tab: LegalTab) => void;
 }
 
-function generateQrSecret(): string {
+function generateQrSecret(existingSecrets: Iterable<string> = []): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = 'QR-';
-  for (let i = 0; i < 10; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
+  const taken = new Set(Array.from(existingSecrets, (s) => s.trim().toLowerCase()));
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let out = 'QR-';
+    for (let i = 0; i < 10; i++) {
+      out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    if (!taken.has(out.toLowerCase())) {
+      return out;
+    }
   }
-  return out;
+  return `QR-${Date.now().toString(36).toUpperCase()}`;
 }
 
 export function SuperadminBackend({
@@ -187,8 +209,6 @@ export function SuperadminBackend({
   currentUserUid,
   company,
   companyTenant = null,
-  availableCompanies,
-  onSelectCompany,
   isSuperadminAssistMode = false,
   onExitAssistMode,
   employees,
@@ -198,14 +218,13 @@ export function SuperadminBackend({
   savedReports = [],
   onUpsertSavedReportLocal,
   onRemoveSavedReportLocal,
+  companyBackups = [],
+  backupsDataReady = false,
+  onUpsertCompanyBackupLocal,
+  onRemoveCompanyBackupLocal,
   onOpenLegalModal,
 }: SuperadminBackendProps) {
   const activeCompanyId = companyTenant?.id || company.companyId || 'main';
-  const showCompanySelector = Boolean(
-    availableCompanies && availableCompanies.length > 0 && onSelectCompany
-  );
-  const selectedCompanyDropdownId =
-    companyTenant?.id || availableCompanies?.[0]?.id || '';
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [banner, setBanner] = useState<{
@@ -218,6 +237,8 @@ export function SuperadminBackend({
   const [termToDelete, setTermToDelete] = useState<Terminal | null>(null);
   const [deletingTerm, setDeletingTerm] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const autoBackupInFlightRef = useRef<Record<string, boolean>>({});
   const [confirmTrashAction, setConfirmTrashAction] = useState<
     | { kind: 'log'; log: AttendanceLog }
     | { kind: 'report'; report: SavedReport }
@@ -286,6 +307,8 @@ export function SuperadminBackend({
     initialPermitHours: '0',
     totpSeed: '',
     mustChangePassword: true,
+    workStartTime: '',
+    lateToleranceMinutes: '15',
   });
   const [createAuthWithTempPass, setCreateAuthWithTempPass] = useState(true);
   const [tempPassword, setTempPassword] = useState('');
@@ -319,6 +342,9 @@ export function SuperadminBackend({
   const [editingTerm, setEditingTerm] = useState<Terminal | null>(null);
   const [termName, setTermName] = useState('');
   const [termLocation, setTermLocation] = useState('');
+  const [termQrSecret, setTermQrSecret] = useState('');
+  const [termPrintCodeUnderQr, setTermPrintCodeUnderQr] = useState(false);
+  const [copiedTermSecretId, setCopiedTermSecretId] = useState<string | null>(null);
   const [termGeoEnabled, setTermGeoEnabled] = useState(true);
   const [termLat, setTermLat] = useState('');
   const [termLng, setTermLng] = useState('');
@@ -790,6 +816,8 @@ export function SuperadminBackend({
       initialPermitHours: '0',
       totpSeed: '',
       mustChangePassword: true,
+      workStartTime: '',
+      lateToleranceMinutes: '15',
     });
     setEmpModalOpen(true);
   };
@@ -837,6 +865,8 @@ export function SuperadminBackend({
       initialPermitHours: String(emp.initialPermitHours),
       totpSeed: emp.totpSeed || '',
       mustChangePassword: Boolean(emp.mustChangePassword),
+      workStartTime: emp.workStartTime || '',
+      lateToleranceMinutes: String(emp.lateToleranceMinutes ?? 15),
     });
     setEmpModalOpen(true);
   };
@@ -1060,6 +1090,8 @@ export function SuperadminBackend({
       ),
       initialVacationHours: Number(empForm.initialVacationHours) || 0,
       initialPermitHours: Number(empForm.initialPermitHours) || 0,
+      workStartTime: empForm.workStartTime ? empForm.workStartTime.trim() : '',
+      lateToleranceMinutes: Math.max(0, Number(empForm.lateToleranceMinutes) || 0),
     };
     const withMustChange =
       !editingEmp && createAuthWithTempPass
@@ -1249,6 +1281,8 @@ export function SuperadminBackend({
     setEditingTerm(null);
     setTermName('');
     setTermLocation('');
+    setTermQrSecret(generateQrSecret(terminals.map((t) => t.qrSecret)));
+    setTermPrintCodeUnderQr(false);
     setTermGeoEnabled(true);
     setTermLat('');
     setTermLng('');
@@ -1261,6 +1295,8 @@ export function SuperadminBackend({
     setEditingTerm(term);
     setTermName(term.name);
     setTermLocation(term.location);
+    setTermQrSecret(term.qrSecret);
+    setTermPrintCodeUnderQr(Boolean(term.printCodeUnderQr));
     setTermGeoEnabled(Boolean(term.geoEnabled));
     setTermLat(
       typeof term.latitude === 'number' && term.latitude !== 0
@@ -1275,6 +1311,18 @@ export function SuperadminBackend({
     setTermRadius(String(term.radiusMeters ?? DEFAULT_GEOFENCE_METERS));
     setTermGeoError('');
     setTermModalOpen(true);
+  };
+
+  const handleCopyTerminalCode = async (secret: string, keyId: string) => {
+    try {
+      await navigator.clipboard.writeText(secret);
+      setCopiedTermSecretId(keyId);
+      setTimeout(() => {
+        setCopiedTermSecretId((prev) => (prev === keyId ? null : prev));
+      }, 2000);
+    } catch {
+      // ignore clipboard restrictions
+    }
   };
 
   const handleDetectTerminalGps = async () => {
@@ -1336,6 +1384,7 @@ export function SuperadminBackend({
         const updateBase = {
           name: termName.trim().slice(0, 80),
           location: termLocation.trim().slice(0, 120),
+          printCodeUnderQr: termPrintCodeUnderQr,
           ...geoFields,
           updatedAt: serverTimestamp(),
         };
@@ -1354,13 +1403,16 @@ export function SuperadminBackend({
         }
         setBanner({
           kind: 'success',
-          text: `Terminale "${termName.trim()}" e impostazioni GPS aggiornati.`,
+          text: `Terminale "${termName.trim()}" e impostazioni aggiornati.`,
         });
       } else {
+        const assignedSecret =
+          termQrSecret.trim() || generateQrSecret(terminals.map((t) => t.qrSecret));
         const baseCreate = {
           name: termName.trim().slice(0, 80),
           location: termLocation.trim().slice(0, 120),
-          qrSecret: generateQrSecret(),
+          qrSecret: assignedSecret,
+          printCodeUnderQr: termPrintCodeUnderQr,
           active: true,
           createdBy: currentUserUid,
           companyId: activeCompanyId,
@@ -1381,7 +1433,10 @@ export function SuperadminBackend({
             throw err;
           }
         }
-        setBanner({ kind: 'success', text: 'Nuovo terminale QR creato con codice TOTP a 6 cifre.' });
+        setBanner({
+          kind: 'success',
+          text: `Nuovo terminale QR creato · Codice univoco: ${assignedSecret}`,
+        });
       }
       setTermModalOpen(false);
     } catch (error) {
@@ -1392,6 +1447,20 @@ export function SuperadminBackend({
       );
     } finally {
       setSavingTerm(false);
+    }
+  };
+
+  const handleToggleTerminalPrintCode = async (
+    term: Terminal,
+    nextPrintCodeUnderQr: boolean
+  ) => {
+    try {
+      await updateDoc(doc(db, 'terminals', term.id), {
+        printCodeUnderQr: nextPrintCodeUnderQr,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `terminals/${term.id}`);
     }
   };
 
@@ -1776,33 +1845,21 @@ export function SuperadminBackend({
       customTitle?.trim() ||
       `Report ${format.toUpperCase()} (${formatDateIT(reportStart)} - ${formatDateIT(reportEnd)})`;
 
-    const summarySnapshot = {
-      companyName: companyTenant?.companyName || company.companyName,
-      periodStart: reportStart,
-      periodEnd: reportEnd,
-      generatedAt: new Date().toISOString(),
-      totals: {
-        employees: reportSummaries.length,
-        sessions: reportSessions.length,
-        cleanPayrollRows: cleanReportPayrollRows.length,
-        totalWorkedHours,
-        totalOvertimeHours,
+    const summaryJson = buildSavedReportSnapshotJson({
+      company: {
+        ...company,
+        companyName: companyTenant?.companyName || company.companyName,
       },
-      employees: reportSummaries.map((s) => ({
-        employeeId: s.employee.id,
-        name: `${s.employee.firstName} ${s.employee.lastName}`.trim(),
-        badgeCode: s.employee.badgeCode,
-        department: s.employee.department,
-        workedHours: Number(s.workedHours.toFixed(2)),
-        overtimeHours: Number(s.overtimeHours.toFixed(2)),
-        vacationBalanceHours: Number(s.vacationBalanceHours.toFixed(2)),
-        permitBalanceHours: Number(s.permitBalanceHours.toFixed(2)),
-        sickHours: Number(s.sickHours.toFixed(2)),
-        injuryHours: Number(s.injuryHours.toFixed(2)),
-      })),
-    };
+      startDate: reportStart,
+      endDate: reportEnd,
+      summaries: reportSummaries,
+      sessions: reportSessions,
+      payrollRows: reportPayrollRows,
+      leaves: reportLeaves,
+      totalWorkedHours,
+      totalOvertimeHours,
+    });
 
-    const summaryJson = JSON.stringify(summarySnapshot).slice(0, 15000);
     const reportRecordPayload = {
       companyId: activeCompanyId,
       title: title.slice(0, 120),
@@ -1846,7 +1903,7 @@ export function SuperadminBackend({
       if (!silent) {
         setBanner({
           kind: 'success',
-          text: `Report "${title}" salvato in archivio database.`,
+          text: `Snapshot "${title}" salvato in archivio: puoi scaricarlo in Excel, CSV o PDF quando vuoi.`,
         });
       }
     } catch (error) {
@@ -1918,19 +1975,117 @@ export function SuperadminBackend({
     }
   };
 
-  const handleDownloadReportJson = (report: SavedReport) => {
-    const blob = new Blob([report.summaryJson || '{}'], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${report.title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+  const handleCreateCompanyBackup = async (
+    kind: CompanyBackupKind,
+    note = '',
+    silent = false
+  ): Promise<CompanyBackupSnapshot | null> => {
+    setCreatingBackup(true);
+    const createdAtMs = Date.now();
+    const serializedLogs = serializeAttendanceLogsForBackup(logs);
+    const serializedLeaves = serializeLeaveRequestsForBackup(leaves);
+    const truncatedNotice =
+      serializedLogs.truncated || serializedLeaves.truncated ? ' (parziale)' : '';
+    const backupPayload = {
+      companyId: activeCompanyId,
+      backupDate: todayIso,
+      kind,
+      note: (note || (kind === 'auto_daily' ? 'Backup automatico giornaliero' : 'Backup manuale') + truncatedNotice).slice(0, 200),
+      createdBy: currentUserEmail,
+      createdAtMs,
+      attendanceCount: serializedLogs.count,
+      leaveCount: serializedLeaves.count,
+      attendanceLogsJson: serializedLogs.json,
+      leaveRequestsJson: serializedLeaves.json,
+    };
+
+    try {
+      let savedSnapshot: CompanyBackupSnapshot;
+      try {
+        const docRef = await addDoc(collection(db, 'companyBackups'), {
+          ...backupPayload,
+          createdAt: serverTimestamp(),
+        });
+        savedSnapshot = { id: docRef.id, ...backupPayload };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('permission')) {
+          savedSnapshot = { id: `local_bk_${createdAtMs}`, ...backupPayload };
+        } else {
+          throw err;
+        }
+      }
+
+      onUpsertCompanyBackupLocal?.(savedSnapshot);
+      if (kind === 'auto_daily') {
+        setDailyBackupSentinelDate(activeCompanyId, todayIso);
+      }
+
+      // Prune old automatic daily snapshots beyond the 30 most recent for this company
+      if (kind === 'auto_daily') {
+        const oldAutoBackups = [...companyBackups]
+          .filter((b) => b.kind === 'auto_daily' && b.id !== savedSnapshot.id)
+          .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
+          .slice(29);
+        for (const stale of oldAutoBackups) {
+          if (!stale.id.startsWith('local_')) {
+            deleteDoc(doc(db, 'companyBackups', stale.id)).catch(() => {});
+          }
+          onRemoveCompanyBackupLocal?.(stale.id);
+        }
+      }
+
+      await recordAuditLog({
+        actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
+        action: 'BACKUP_CREATED',
+        severity: 'INFO',
+        resource: `companyBackups/${savedSnapshot.id}`,
+        details: `${kind === 'auto_daily' ? 'Backup automatico giornaliero' : kind === 'pre_restore' ? 'Backup pre-ripristino' : 'Backup manuale'} creato per ${companyTenant?.companyName || company.companyName} (${serializedLogs.count} timbrature, ${serializedLeaves.count} giustificativi)`,
+        companyId: activeCompanyId,
+      });
+
+      if (!silent) {
+        setBanner({
+          kind: 'success',
+          text: `Backup creato correttamente (${serializedLogs.count} timbrature e ${serializedLeaves.count} giustificativi salvati).`,
+        });
+      }
+      return savedSnapshot;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'companyBackups');
+      if (!silent) {
+        setBanner({
+          kind: 'error',
+          text: 'Impossibile creare il backup in questo momento.',
+        });
+      }
+      return null;
+    } finally {
+      setCreatingBackup(false);
+    }
   };
+
+  useEffect(() => {
+    if (!backupsDataReady || !activeCompanyId) return;
+    if (logs.length === 0 && leaves.length === 0) return;
+
+    const sentinelKey = `${activeCompanyId}_${todayIso}`;
+    if (autoBackupInFlightRef.current[sentinelKey]) return;
+
+    const alreadyInHistory = companyBackups.some(
+      (b) => b.backupDate === todayIso && b.kind === 'auto_daily'
+    );
+    if (alreadyInHistory || getDailyBackupSentinelDate(activeCompanyId) === todayIso) {
+      return;
+    }
+
+    autoBackupInFlightRef.current[sentinelKey] = true;
+    void handleCreateCompanyBackup('auto_daily', 'Backup automatico giornaliero', true).finally(
+      () => {
+        autoBackupInFlightRef.current[sentinelKey] = false;
+      }
+    );
+  }, [backupsDataReady, activeCompanyId, todayIso, companyBackups, logs.length, leaves.length]);
 
   const toggleTrashLogSelection = (logId: string) => {
     setSelectedTrashLogIds((prev) =>
@@ -2362,6 +2517,12 @@ export function SuperadminBackend({
     { id: 'leaves', label: 'Ferie, ROL, Malattia, Infortuni', icon: CalendarClock },
     { id: 'reports', label: 'Report e Esportazioni', icon: FileSpreadsheet },
     { id: 'features', label: 'Funzioni & Regole App', icon: SlidersHorizontal },
+    {
+      id: 'backups',
+      label: 'Backup & Ripristino',
+      icon: DatabaseBackup,
+      badge: companyBackups.length > 0 ? companyBackups.length : undefined,
+    },
     { id: 'audit', label: 'Auto-Audit & Sicurezza', icon: ShieldCheck },
     {
       id: 'trash',
@@ -2374,11 +2535,13 @@ export function SuperadminBackend({
   const activeTabLabel =
     navItems.find((n) => n.id === activeTab)?.label ?? 'Panoramica';
 
+  const activeDisplayCompanyName = companyTenant?.companyName || company.companyName;
+
   return (
     <div className="min-h-[calc(100vh-57px)] flex flex-col bg-[#F7F7F5] dark:bg-[#141210] transition-colors">
-      {/* Superadmin Assist Mode Banner - Sticky, high-visibility red alert */}
+      {/* Superadmin Assist Mode Banner - Sticky, high-visibility red alert with centered company name */}
       {isSuperadminAssistMode && (
-        <div className="sticky top-14 z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
+        <div className="sticky top-14 z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 py-2.5 sm:py-3 grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-2.5 md:gap-4 border-b-2 border-red-500 shadow-xl shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center shrink-0 shadow-md ring-2 ring-red-400/50">
               <AlertTriangle className="w-5 h-5 text-white animate-pulse" />
@@ -2392,28 +2555,39 @@ export function SuperadminBackend({
                   MODALITÀ ASSISTENZA SUPERADMIN
                 </span>
               </div>
-              <div className="text-xs sm:text-sm text-slate-100 font-medium truncate">
-                Stai operando nel backend di{' '}
-                <strong className="text-yellow-300 font-bold text-sm sm:text-base underline decoration-red-400 decoration-2 underline-offset-2">
-                  {companyTenant?.companyName || company.companyName}
-                </strong>
-                {companyTenant?.ragioneSociale &&
-                companyTenant.ragioneSociale !== (companyTenant?.companyName || company.companyName)
-                  ? ` (${companyTenant.ragioneSociale})`
-                  : ''}
+              <div className="text-[11px] text-red-100/90 font-medium truncate">
+                Operazioni attive sul backend aziendale
               </div>
             </div>
           </div>
-          {onExitAssistMode && (
-            <button
-              type="button"
-              onClick={onExitAssistMode}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 border border-red-400/80 rounded-lg transition-all shadow-md active:scale-95 shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Torna alla Console Master</span>
-            </button>
-          )}
+
+          <div className="md:text-center min-w-0 px-2 md:px-4 py-1 rounded-lg bg-black/25 border border-red-400/40 shadow-inner">
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-200">
+              Azienda Attiva
+            </div>
+            <div className="text-base sm:text-lg font-extrabold tracking-tight text-yellow-300 truncate max-w-[340px] sm:max-w-[460px]">
+              {activeDisplayCompanyName}
+              {companyTenant?.ragioneSociale &&
+              companyTenant.ragioneSociale !== activeDisplayCompanyName ? (
+                <span className="ml-1.5 text-xs font-semibold text-red-100/90">
+                  ({companyTenant.ragioneSociale})
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="md:justify-self-end flex items-center">
+            {onExitAssistMode && (
+              <button
+                type="button"
+                onClick={onExitAssistMode}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 border border-red-400/80 rounded-lg transition-all shadow-md active:scale-95 shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Torna alla Console Master</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -2608,39 +2782,6 @@ export function SuperadminBackend({
             </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {showCompanySelector && availableCompanies && onSelectCompany && (
-              <div className="flex items-center gap-2 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-1.5 shadow-2xs">
-                <Building2 className="w-4 h-4 text-[#D63F34] shrink-0" />
-                <label
-                  htmlFor="backend-company-selector"
-                  className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] whitespace-nowrap"
-                >
-                  Azienda:
-                </label>
-                <select
-                  id="backend-company-selector"
-                  value={selectedCompanyDropdownId}
-                  onChange={(e) => {
-                    const target = availableCompanies.find((c) => c.id === e.target.value);
-                    if (target) {
-                      onSelectCompany(target);
-                    }
-                  }}
-                  className="bg-transparent text-xs sm:text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none cursor-pointer pr-1 max-w-[220px]"
-                >
-                  {availableCompanies.map((c) => (
-                    <option
-                      key={c.id}
-                      value={c.id}
-                      className="bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
-                    >
-                      {c.companyName}
-                      {c.status !== 'active' ? ` (${c.status === 'suspended' ? 'Sospesa' : 'Scaduta'})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
             {activeTab === 'employees' && (
               <div className="flex items-center gap-2">
                 <button
@@ -3556,14 +3697,15 @@ export function SuperadminBackend({
                       theme={qrBrandForm.qrTheme}
                       centerLogo={qrBrandForm.qrCenterLogo}
                       size={180}
+                      onTogglePrintCode={handleToggleTerminalPrintCode}
                     />
 
                     {/* Live 6-digit TOTP Code Box */}
                     {(() => {
                       const liveTotp = totpByTerminal[term.id];
-                      const pct = liveTotp
-                        ? Math.round((liveTotp.remainingSeconds / TOTP_PERIOD_SECONDS) * 100)
-                        : 100;
+                      const remSec = liveTotp ? liveTotp.remainingSeconds : TOTP_PERIOD_SECONDS;
+                      const ratio = Math.max(0, Math.min(1, remSec / TOTP_PERIOD_SECONDS));
+                      const visual = getCountdownVisualState(remSec);
                       return (
                         <div className="rounded-xl bg-slate-900 dark:bg-[#26221E] text-white p-3.5 space-y-2 border border-slate-800 dark:border-[#332D27]">
                           <div className="flex items-center justify-between text-[11px] text-slate-300">
@@ -3571,8 +3713,8 @@ export function SuperadminBackend({
                               <KeyRound className="w-3.5 h-3.5 text-amber-400" />
                               Codice Verifica 6 Cifre ({TOTP_PERIOD_SECONDS}s)
                             </span>
-                            <span className="font-mono tabular-nums text-amber-300 font-semibold">
-                              {liveTotp ? `${liveTotp.remainingSeconds}s` : `${TOTP_PERIOD_SECONDS}s`}
+                            <span className={`font-mono tabular-nums font-semibold ${visual.textColorClass}`}>
+                              {visual.label} · {remSec}s
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
@@ -3595,10 +3737,13 @@ export function SuperadminBackend({
                               Display Sede
                             </button>
                           </div>
-                          <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden">
+                          <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-amber-400 transition-all duration-500"
-                              style={{ width: `${pct}%` }}
+                              className={`h-full rounded-full transition-transform duration-500 ${visual.barColorClass}`}
+                              style={{
+                                transform: `scaleX(${ratio})`,
+                                transformOrigin: 'left',
+                              }}
                             />
                           </div>
                           {!settingsForm.totpCheckEnabled && (
@@ -3630,14 +3775,28 @@ export function SuperadminBackend({
                         onClick={() => openEditTerminal(term)}
                         className="font-medium text-blue-700 dark:text-[#E6A100] hover:underline whitespace-nowrap shrink-0"
                       >
-                        Configura GPS
+                        Modifica / GPS
                       </button>
                     </div>
 
                     <div className="pt-3 border-t border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono text-slate-600 dark:text-[#B8B0A6]">
-                        ID QR: {term.qrSecret}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono text-slate-600 dark:text-[#B8B0A6] truncate">
+                          Codice: <strong className="text-slate-900 dark:text-[#F5F3EE]">{term.qrSecret}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyTerminalCode(term.qrSecret, term.id)}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] hover:text-slate-900 dark:hover:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] rounded shrink-0"
+                          title="Copia codice terminale"
+                        >
+                          {copiedTermSecretId === term.id ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => void handleToggleTerminal(term)}
@@ -4187,26 +4346,32 @@ export function SuperadminBackend({
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs text-slate-600 dark:text-[#B8B0A6]">
-                  Anteprima di{' '}
-                  <strong className="text-slate-900 dark:text-[#F5F3EE]">
-                    {reportSummaries.length}
-                  </strong>{' '}
-                  dipendenti ·{' '}
-                  <strong className="text-slate-900 dark:text-[#F5F3EE]">
-                    {cleanReportPayrollRows.length}
-                  </strong>{' '}
-                  giornate pulite buste paga ·{' '}
-                  <strong className="text-slate-900 dark:text-[#F5F3EE]">
-                    {reportSessions.length}
-                  </strong>{' '}
-                  sessioni
+                <div className="space-y-0.5">
+                  <div className="text-xs text-slate-600 dark:text-[#B8B0A6]">
+                    Anteprima di{' '}
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {reportSummaries.length}
+                    </strong>{' '}
+                    dipendenti ·{' '}
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {cleanReportPayrollRows.length}
+                    </strong>{' '}
+                    giornate pulite buste paga ·{' '}
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {reportSessions.length}
+                    </strong>{' '}
+                    sessioni
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6]">
+                    &ldquo;Salva Snapshot Report&rdquo; congela i totali e il riepilogo del periodo nell&apos;archivio sottostante per scaricarli in Excel, CSV o PDF in qualsiasi momento.
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={savingReport}
                     onClick={() => void handleSaveReportSnapshot('snapshot')}
+                    title="Congela questo report nell'archivio per poterlo riscaricare in Excel, CSV o PDF anche dopo eventuali modifiche"
                     className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#E6A100]/20 dark:bg-[#E6A100]/15 border border-[#E6A100]/40 rounded-lg hover:bg-[#E6A100]/30 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     <Save className="w-4 h-4 text-[#B57D00] dark:text-[#E6A100]" />
@@ -4279,7 +4444,7 @@ export function SuperadminBackend({
                       Archivio Report Salvati su Database
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Tutti i report esportati o salvati rimangono protetti: se rimossi finiscono nel Cestino e sono sempre ripristinabili.
+                      Tutti i report esportati o salvati rimangono archiviati in formato pronto per il download in Excel, CSV o PDF; se rimossi finiscono nel Cestino.
                     </p>
                   </div>
                 </div>
@@ -4309,10 +4474,10 @@ export function SuperadminBackend({
                       <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
                         <th className="py-2.5 px-4">Titolo Report</th>
                         <th className="py-2.5 px-4">Periodo</th>
-                        <th className="py-2.5 px-4">Formato</th>
+                        <th className="py-2.5 px-4">Origine</th>
                         <th className="py-2.5 px-4 text-right">Dipendenti / Ore</th>
                         <th className="py-2.5 px-4">Creato da</th>
-                        <th className="py-2.5 px-4 text-right">Azioni</th>
+                        <th className="py-2.5 px-4 text-right">Scarica / Azioni</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
@@ -4326,7 +4491,7 @@ export function SuperadminBackend({
                           </td>
                           <td className="py-2.5 px-4">
                             <span className="inline-block px-2 py-0.5 rounded-md font-mono font-semibold uppercase bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#E6A100]">
-                              {rep.format}
+                              {rep.format === 'snapshot' ? 'Snapshot' : rep.format}
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-[#F5F3EE]">
@@ -4339,12 +4504,30 @@ export function SuperadminBackend({
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleDownloadReportJson(rep)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-md"
-                                title="Scarica snapshot dati JSON"
+                                onClick={() => exportSavedReportAs(rep, 'xlsx', company)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/60 rounded-md transition-colors"
+                                title="Scarica report in formato Excel (.xlsx)"
+                              >
+                                <FileSpreadsheet className="w-3 h-3" />
+                                Excel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => exportSavedReportAs(rep, 'csv', company)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] border border-slate-200 dark:border-[#332D27] rounded-md transition-colors"
+                                title="Scarica report in formato CSV"
                               >
                                 <Download className="w-3 h-3" />
-                                Dati
+                                CSV
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => exportSavedReportAs(rep, 'pdf', company)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 dark:bg-[#D63F34] hover:bg-slate-800 dark:hover:bg-[#b53228] rounded-md transition-colors"
+                                title="Scarica report in formato PDF"
+                              >
+                                <FileText className="w-3 h-3" />
+                                PDF
                               </button>
                               <button
                                 type="button"
@@ -5276,6 +5459,26 @@ export function SuperadminBackend({
           </form>
         )}
 
+        {activeTab === 'backups' && (
+          <CompanyBackupsPanel
+            companyId={activeCompanyId}
+            companyName={activeDisplayCompanyName}
+            currentUserEmail={currentUserEmail}
+            currentUserUid={currentUserUid}
+            isSuperadminAssistMode={isSuperadminAssistMode}
+            todayIso={todayIso}
+            logs={logs}
+            leaves={leaves}
+            employees={employees}
+            terminals={terminals}
+            backups={companyBackups}
+            creatingBackup={creatingBackup}
+            onCreateBackup={handleCreateCompanyBackup}
+            onRemoveBackupLocal={(backupId) => onRemoveCompanyBackupLocal?.(backupId)}
+            onBanner={setBanner}
+          />
+        )}
+
         {activeTab === 'audit' && (
           <AuditLogViewer
             companyId={activeCompanyId}
@@ -5774,6 +5977,37 @@ export function SuperadminBackend({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Ingresso Turno
+                    </label>
+                    <input
+                      type="time"
+                      value={empForm.workStartTime}
+                      onChange={(e) =>
+                        setEmpForm({ ...empForm, workStartTime: e.target.value })
+                      }
+                      title="Lascia vuoto se turni variabili/flessibili senza orario fisso"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                    />
+                    <span className="block text-[10px] text-slate-400 mt-0.5">Vuoto = flessibile</span>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Tolleranza (min)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="120"
+                      step="1"
+                      value={empForm.lateToleranceMinutes}
+                      onChange={(e) =>
+                        setEmpForm({ ...empForm, lateToleranceMinutes: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                    />
+                  </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                       Ore Sett.
@@ -6316,7 +6550,7 @@ export function SuperadminBackend({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Posizione / Sede
                   </label>
                   <input
@@ -6326,12 +6560,76 @@ export function SuperadminBackend({
                     value={termLocation}
                     onChange={(e) => setTermLocation(e.target.value)}
                     placeholder="Es. Via Roma 10, Milano - Reception"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                   />
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-200 space-y-3">
+              <div className="rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50 dark:bg-[#26221E] p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                      Codice Univoco Terminale (QR + Accesso Manuale)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6]">
+                      Associato in modo univoco a questo QR; l’eventuale accesso manuale da timbratura richiede comunque il doppio controllo.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] font-mono text-xs font-bold text-slate-900 dark:text-[#F5F3EE]">
+                      {termQrSecret}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyTerminalCode(termQrSecret, 'modal')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27]"
+                    >
+                      {copiedTermSecretId === 'modal' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          Copiato
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          Copia
+                        </>
+                      )}
+                    </button>
+                    {!editingTerm && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTermQrSecret(
+                            generateQrSecret(terminals.map((t) => t.qrSecret))
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27]"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Rigenera
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-slate-200 dark:border-[#332D27]">
+                  <input
+                    type="checkbox"
+                    checked={termPrintCodeUnderQr}
+                    onChange={(e) => setTermPrintCodeUnderQr(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-slate-900 dark:text-[#D63F34] focus:ring-slate-900"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-[#B8B0A6]">
+                    <strong className="block text-slate-900 dark:text-[#F5F3EE]">
+                      Stampa il codice terminale sotto il QR Code
+                    </strong>
+                    Se attivo, il codice univoco verrà stampato sotto il QR nelle esportazioni PNG, SVG e Cartello A4 (modificabile anche prima della stampa).
+                  </span>
+                </label>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-[#332D27] space-y-3">
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -7580,13 +7878,14 @@ export function SuperadminBackend({
                 theme={qrBrandForm.qrTheme}
                 centerLogo={qrBrandForm.qrCenterLogo}
                 size={210}
+                onTogglePrintCode={handleToggleTerminalPrintCode}
               />
 
               {(() => {
                 const liveTotp = totpByTerminal[kioskTerminal.id];
-                const pct = liveTotp
-                  ? Math.round((liveTotp.remainingSeconds / TOTP_PERIOD_SECONDS) * 100)
-                  : 100;
+                const remSec = liveTotp ? liveTotp.remainingSeconds : TOTP_PERIOD_SECONDS;
+                const ratio = Math.max(0, Math.min(1, remSec / TOTP_PERIOD_SECONDS));
+                const visual = getCountdownVisualState(remSec);
                 return (
                   <div className="w-full rounded-2xl bg-slate-900 dark:bg-[#26221E] text-white p-5 text-center space-y-3">
                     <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
@@ -7602,17 +7901,20 @@ export function SuperadminBackend({
                     >
                       {liveTotp ? liveTotp.code : '------'}
                     </div>
-                    <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
+                    <div className="w-full h-2.5 bg-slate-700 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-amber-400 transition-all duration-500"
-                        style={{ width: `${pct}%` }}
+                        className={`h-full rounded-full transition-transform duration-500 ${visual.barColorClass}`}
+                        style={{
+                          transform: `scaleX(${ratio})`,
+                          transformOrigin: 'left',
+                        }}
                       />
                     </div>
                     <div className="text-xs text-slate-300 tabular-nums">
+                      <span className={`font-semibold ${visual.textColorClass}`}>{visual.label}</span>
+                      {' · '}
                       Aggiornamento automatico tra{' '}
-                      <strong className="text-white">
-                        {liveTotp ? liveTotp.remainingSeconds : TOTP_PERIOD_SECONDS}s
-                      </strong>
+                      <strong className="text-white">{remSec}s</strong>
                     </div>
                     <div className="text-[11px] text-slate-400">
                       {settingsForm.totpCheckEnabled

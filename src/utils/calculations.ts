@@ -217,12 +217,21 @@ export function buildWorkSessions(
   }
 
   const computeLateForInLog = (inLog: AttendanceLog): number => {
-    if (penaltyStartMin === null) return 0;
+    if (latePenaltyConfig?.enabled !== true) return 0;
     const key = `${inLog.employeeId}_${inLog.date}`;
     if (firstInLogIdByEmpDate.get(key) !== inLog.id) return 0;
+
+    const emp = employeesById.get(inLog.employeeId);
+    const rawStart = emp?.workStartTime !== undefined ? emp.workStartTime : latePenaltyConfig?.workStartTime;
+    const startMin = parseTimeMinutes(rawStart || '09:00');
+    if (startMin === null) return 0; // flexible/variable hours with no fixed start time
+
+    const tolerance = emp?.lateToleranceMinutes !== undefined ? emp.lateToleranceMinutes : 0;
+    const effectiveStartMin = startMin + tolerance;
+
     const d = new Date(inLog.timestampMs);
     const inMinutesOfDay = d.getHours() * 60 + d.getMinutes();
-    return inMinutesOfDay > penaltyStartMin ? inMinutesOfDay - penaltyStartMin : 0;
+    return inMinutesOfDay > effectiveStartMin ? inMinutesOfDay - effectiveStartMin : 0;
   };
 
   for (const log of sorted) {

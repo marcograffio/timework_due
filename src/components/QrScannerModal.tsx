@@ -26,12 +26,14 @@ import { decodeQrFromImageFile, parseQrPayload } from '../utils/qrImageDecoder';
 import {
   getCachedEmployeeTotpSeed,
   getCachedTerminals,
+  getCountdownVisualState,
   resolveEffectiveTotpSeed,
   TOTP_PERIOD_SECONDS,
   verifyTotpLocal,
 } from '../utils/totp';
 
-const GPS_RANDOM_CODE_TTL_SECONDS = 180;
+const GPS_RANDOM_CODE_TTL_SECONDS = 30;
+const GPS_RANDOM_MAX_ATTEMPTS = 3;
 
 function generateCryptoRandom6Digits(): string {
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
@@ -117,13 +119,22 @@ export function QrScannerModal({
   const [gpsPresenceError, setGpsPresenceError] = useState('');
   const [generatedRandomCode, setGeneratedRandomCode] = useState('');
   const [gpsCodeExpiresAtMs, setGpsCodeExpiresAtMs] = useState(0);
+  const [gpsRemainingMs, setGpsRemainingMs] = useState(0);
   const [gpsCountdownSec, setGpsCountdownSec] = useState(0);
+  const [gpsCodeAttempt, setGpsCodeAttempt] = useState(1);
+  const [gpsCycleNotice, setGpsCycleNotice] = useState('');
+  const [attemptResetNotice, setAttemptResetNotice] = useState('');
+  const [displayTotpRemainingMs, setDisplayTotpRemainingMs] = useState(
+    TOTP_PERIOD_SECONDS * 1000
+  );
   const [verifiedGpsSnapshot, setVerifiedGpsSnapshot] = useState<VerifiedGpsSnapshot | null>(
     null
   );
 
   const requireDisplayTotp = Boolean(totpCheckEnabled);
-  const requireGpsRandomCode = !requireDisplayTotp && Boolean(gpsRandomCodeEnabled);
+  const requireGpsRandomCode =
+    !requireDisplayTotp &&
+    (Boolean(gpsRandomCodeEnabled) || detectedSource === 'qr_code_manual');
 
   // Merge live terminals with cached offline terminals so QR scanning works offline too,
   // while preferring live Firestore terminals whenever available online.
@@ -153,7 +164,10 @@ export function QrScannerModal({
     setGpsPresenceError('');
     setGeneratedRandomCode('');
     setGpsCodeExpiresAtMs(0);
+    setGpsRemainingMs(0);
     setGpsCountdownSec(0);
+    setGpsCodeAttempt(1);
+    setGpsCycleNotice('');
     setVerifiedGpsSnapshot(null);
   }, []);
 
@@ -220,6 +234,7 @@ export function QrScannerModal({
         // Code is ONLY generated after BOTH valid QR terminal resolution AND real non-mock GPS verification
         const randomCode = generateCryptoRandom6Digits();
         const nowMs = Date.now();
+        const ttlMs = GPS_RANDOM_CODE_TTL_SECONDS * 1000;
         setVerifiedGpsSnapshot({
           geo: {
             geoStatus: 'verified',
@@ -231,14 +246,20 @@ export function QrScannerModal({
           verifiedAtMs: nowMs,
         });
         setGeneratedRandomCode(randomCode);
-        setGpsCodeExpiresAtMs(nowMs + GPS_RANDOM_CODE_TTL_SECONDS * 1000);
+        setGpsCodeAttempt(1);
+        setGpsCycleNotice('');
+        setGpsCodeExpiresAtMs(nowMs + ttlMs);
+        setGpsRemainingMs(ttlMs);
         setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
       } catch (err) {
         if (seq !== gpsCheckSeqRef.current) return;
         setGeneratedRandomCode('');
         setVerifiedGpsSnapshot(null);
         setGpsCodeExpiresAtMs(0);
+        setGpsRemainingMs(0);
         setGpsCountdownSec(0);
+        setGpsCodeAttempt(1);
+        setGpsCycleNotice('');
         setGpsPresenceError(
           err instanceof Error
             ? err.message
@@ -252,6 +273,26 @@ export function QrScannerModal({
     },
     []
   );
+
+  const handleManualNextAttempt = useCallback(() => {
+    if (!selectedTerminal || gpsCodeAttempt >= GPS_RANDOM_MAX_ATTEMPTS) return;
+    let nextCode = generateCryptoRandom6Digits();
+    for (let i = 0; i < 5 && nextCode === generatedRandomCode; i++) {
+      nextCode = generateCryptoRandom6Digits();
+    }
+    const nextAttempt = gpsCodeAttempt + 1;
+    const ttlMs = GPS_RANDOM_CODE_TTL_SECONDS * 1000;
+    setTotpCode('');
+    setValidationError('');
+    setGeneratedRandomCode(nextCode);
+    setGpsCodeAttempt(nextAttempt);
+    setGpsCodeExpiresAtMs(Date.now() + ttlMs);
+    setGpsRemainingMs(ttlMs);
+    setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
+    setGpsCycleNotice(
+      `Nuovo codice generato (Tentativo ${nextAttempt} di ${GPS_RANDOM_MAX_ATTEMPTS}).`
+    );
+  }, [selectedTerminal, gpsCodeAttempt, generatedRandomCode]);
 
   type TerminalResolution =
     | { terminal: Terminal; error?: undefined }
@@ -393,6 +434,7 @@ export function QrScannerModal({
   const handleQrResolved = async (text: string, source: PunchSource) => {
     if (submitting) return;
     setValidationError('');
+    setAttemptResetNotice('');
     setTotpExpiredNotice(false);
     resetGpsRandomState();
     const resolved = resolveTerminalFromPayload(text, source);
@@ -420,6 +462,7 @@ export function QrScannerModal({
       setValidationError('');
       setCameraError('');
       setTotpExpiredNotice(false);
+      setAttemptResetNotice('');
       resetGpsRandomState();
       return;
     }
@@ -453,7 +496,7 @@ export function QrScannerModal({
     verifyPhysicalPresenceAndIssueCode,
   ]);
 
-  // Live countdown timer for GPS-generated random verification code
+  // Live smooth 30s countdown + 3-cycle auto-regeneration + immediate Step 1 reset
   useEffect(() => {
     if (
       !open ||
@@ -466,24 +509,70 @@ export function QrScannerModal({
     }
 
     const tick = () => {
-      const remaining = Math.max(
-        0,
-        Math.ceil((gpsCodeExpiresAtMs - Date.now()) / 1000)
-      );
-      setGpsCountdownSec(remaining);
-      if (remaining === 0) {
-        setGeneratedRandomCode('');
-        setVerifiedGpsSnapshot(null);
-        setGpsPresenceError(
-          'Codice random di presenza scaduto. Rileva nuovamente il GPS per generare un nuovo codice.'
-        );
+      const remainingMs = Math.max(0, gpsCodeExpiresAtMs - Date.now());
+      const remainingSec = Math.ceil(remainingMs / 1000);
+      setGpsRemainingMs(remainingMs);
+      setGpsCountdownSec(remainingSec);
+
+      if (remainingMs === 0) {
+        if (gpsCodeAttempt < GPS_RANDOM_MAX_ATTEMPTS) {
+          let nextCode = generateCryptoRandom6Digits();
+          for (let i = 0; i < 5 && nextCode === generatedRandomCode; i++) {
+            nextCode = generateCryptoRandom6Digits();
+          }
+          const nextAttempt = gpsCodeAttempt + 1;
+          const ttlMs = GPS_RANDOM_CODE_TTL_SECONDS * 1000;
+          setTotpCode('');
+          setValidationError('');
+          setGeneratedRandomCode(nextCode);
+          setGpsCodeAttempt(nextAttempt);
+          setGpsCodeExpiresAtMs(Date.now() + ttlMs);
+          setGpsRemainingMs(ttlMs);
+          setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
+          setGpsCycleNotice(
+            `Tempo scaduto: nuovo codice generato automaticamente (Tentativo ${nextAttempt} di ${GPS_RANDOM_MAX_ATTEMPTS}).`
+          );
+        } else {
+          setSelectedTerminal(null);
+          setTotpCode('');
+          setValidationError('');
+          resetGpsRandomState();
+          setAttemptResetNotice(
+            'Tempo scaduto per 3 codici consecutivi: ripeti la procedura dall’inizio (scansione QR o codice terminale).'
+          );
+          setStep('scan');
+        }
       }
     };
 
     tick();
-    const interval = setInterval(tick, 1000);
+    const interval = setInterval(tick, 100);
     return () => clearInterval(interval);
-  }, [open, step, requireGpsRandomCode, generatedRandomCode, gpsCodeExpiresAtMs]);
+  }, [
+    open,
+    step,
+    requireGpsRandomCode,
+    generatedRandomCode,
+    gpsCodeExpiresAtMs,
+    gpsCodeAttempt,
+    resetGpsRandomState,
+  ]);
+
+  // Smooth countdown bar sync for Display Sede TOTP mode
+  useEffect(() => {
+    if (!open || step !== 'totp' || !requireDisplayTotp) {
+      return;
+    }
+    const periodMs = TOTP_PERIOD_SECONDS * 1000;
+    const tick = () => {
+      const anchoredNowMs = getAnchoredNow().anchoredNowMs;
+      const elapsed = ((anchoredNowMs % periodMs) + periodMs) % periodMs;
+      setDisplayTotpRemainingMs(Math.max(0, periodMs - elapsed));
+    };
+    tick();
+    const interval = setInterval(tick, 150);
+    return () => clearInterval(interval);
+  }, [open, step, requireDisplayTotp]);
 
   const handleFileUpload = async (e: React.FormEvent<HTMLInputElement>) => {
     const target = e.currentTarget;
@@ -761,7 +850,7 @@ export function QrScannerModal({
             </h3>
             <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
               {step === 'scan'
-                ? 'Passaggio 1 di 2: inquadra il QR Code fisso della sede'
+                ? 'Passaggio 1 di 2: inquadra il QR Code o inserisci il codice terminale'
                 : requireDisplayTotp
                   ? 'Passaggio 2 di 2: inserisci il codice TOTP a 6 cifre e conferma'
                   : requireGpsRandomCode
@@ -835,6 +924,16 @@ export function QrScannerModal({
                 </div>
               )}
 
+              {attemptResetNotice && (
+                <div
+                  role="alert"
+                  className="text-xs text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/45 rounded-xl p-3 font-medium flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#D63F34]" />
+                  <span>{attemptResetNotice}</span>
+                </div>
+              )}
+
               {validationError && (
                 <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
                   {validationError}
@@ -892,6 +991,9 @@ export function QrScannerModal({
                     Avanti
                   </button>
                 </form>
+                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                  L’accesso con codice terminale richiede comunque il doppio controllo (codice Display Sede TOTP oppure verifica GPS + codice random).
+                </p>
               </div>
             </>
           ) : (
@@ -931,11 +1033,37 @@ export function QrScannerModal({
               )}
 
               {requireDisplayTotp ? (
-                <div className="rounded-2xl border border-[#E6A100]/50 bg-[#E6A100]/10 p-4 space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                    <Lock className="w-4 h-4 text-[#D63F34] shrink-0" />
-                    <span>Codice Display Sede a 6 cifre (validità {TOTP_PERIOD_SECONDS}s)</span>
-                  </div>
+                <div className="rounded-2xl border border-[#E6A100]/50 bg-[#E6A100]/10 p-4 space-y-3">
+                  {(() => {
+                    const totpRemSec = Math.max(1, Math.ceil(displayTotpRemainingMs / 1000));
+                    const totpRatio = Math.max(
+                      0,
+                      Math.min(1, displayTotpRemainingMs / (TOTP_PERIOD_SECONDS * 1000))
+                    );
+                    const visual = getCountdownVisualState(totpRemSec);
+                    return (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                          <span className="inline-flex items-center gap-2">
+                            <Lock className="w-4 h-4 text-[#D63F34] shrink-0" />
+                            <span>Codice Display Sede a 6 cifre ({TOTP_PERIOD_SECONDS}s)</span>
+                          </span>
+                          <span className={`font-mono tabular-nums ${visual.textColorClass}`}>
+                            {visual.label} · {totpRemSec}s
+                          </span>
+                        </div>
+                        <div className="w-full h-2 bg-[#2D251F]/15 dark:bg-white/15 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-colors duration-200 ${visual.barColorClass}`}
+                            style={{
+                              transform: `scaleX(${totpRatio})`,
+                              transformOrigin: 'left',
+                            }}
+                          />
+                        </div>
+                      </>
+                    );
+                  })()}
                   <p className="text-xs text-[#5C4100] dark:text-[#F8D477] leading-relaxed">
                     Il QR fisso da solo non consente la timbratura. Digita manualmente
                     (copia-incolla disabilitato) il codice a 6 cifre mostrato sul display della sede.
@@ -1007,41 +1135,82 @@ export function QrScannerModal({
                           <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                           <span>Presenza in loco rilevata (QR + GPS)</span>
                         </div>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-600/15 text-emerald-900 dark:text-emerald-300 tabular-nums">
+                        <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-300 tabular-nums">
                           {typeof verifiedGpsSnapshot.geo.distanceMeters === 'number'
                             ? `Distanza ${verifiedGpsSnapshot.geo.distanceMeters} m`
                             : `GPS ±${verifiedGpsSnapshot.accuracy} m`}
                         </span>
                       </div>
 
-                      <div className="rounded-xl bg-[#2D251F] dark:bg-[#141210] text-white p-3.5 text-center space-y-2">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#E6A100]">
-                          Codice Random Terminale · Valido {gpsCountdownSec}s
-                        </div>
-                        <div
-                          draggable={false}
-                          onCopy={(e) => e.preventDefault()}
-                          onCut={(e) => e.preventDefault()}
-                          onContextMenu={(e) => e.preventDefault()}
-                          onDragStart={(e) => e.preventDefault()}
-                          className="font-mono text-3xl sm:text-4xl font-bold tracking-[0.35em] tabular-nums text-white select-none cursor-default"
-                        >
-                          {generatedRandomCode}
-                        </div>
-                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-[#B8B0A6]">
-                          <span>Generato da QR + GPS reale</span>
-                          {selectedTerminal && (
-                            <button
-                              type="button"
-                              onClick={() => void verifyPhysicalPresenceAndIssueCode(selectedTerminal)}
-                              className="inline-flex items-center gap-1 font-semibold text-[#F8D477] hover:underline whitespace-nowrap"
+                      {(() => {
+                        const visual = getCountdownVisualState(gpsCountdownSec);
+                        const progressRatio = Math.max(
+                          0,
+                          Math.min(
+                            1,
+                            gpsRemainingMs / (GPS_RANDOM_CODE_TTL_SECONDS * 1000)
+                          )
+                        );
+                        return (
+                          <div className="rounded-xl bg-[#2D251F] dark:bg-[#141210] text-white p-3.5 text-center space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider">
+                              <span className="text-[#E6A100]">
+                                Tentativo {gpsCodeAttempt} di {GPS_RANDOM_MAX_ATTEMPTS}
+                              </span>
+                              <span className={`font-mono tabular-nums ${visual.textColorClass}`}>
+                                {visual.label} · {gpsCountdownSec}s
+                              </span>
+                            </div>
+
+                            <div
+                              draggable={false}
+                              onCopy={(e) => e.preventDefault()}
+                              onCut={(e) => e.preventDefault()}
+                              onContextMenu={(e) => e.preventDefault()}
+                              onDragStart={(e) => e.preventDefault()}
+                              className="font-mono text-3xl sm:text-4xl font-bold tracking-[0.35em] tabular-nums text-white select-none cursor-default"
                             >
-                              <RefreshCw className="w-3 h-3" />
-                              Rigenera
-                            </button>
-                          )}
+                              {generatedRandomCode}
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="w-full h-2.5 bg-white/15 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-colors duration-200 ${visual.barColorClass}`}
+                                  style={{
+                                    transform: `scaleX(${progressRatio})`,
+                                    transformOrigin: 'left',
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-[#B8B0A6]">
+                              <span>Validità {GPS_RANDOM_CODE_TTL_SECONDS}s · QR + GPS reale</span>
+                              {selectedTerminal && gpsCodeAttempt < GPS_RANDOM_MAX_ATTEMPTS ? (
+                                <button
+                                  type="button"
+                                  onClick={handleManualNextAttempt}
+                                  className="inline-flex items-center gap-1 font-semibold text-[#F8D477] hover:underline whitespace-nowrap"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  Rigenera ({gpsCodeAttempt + 1}/{GPS_RANDOM_MAX_ATTEMPTS})
+                                </button>
+                              ) : (
+                                <span className="font-semibold text-red-400 whitespace-nowrap">
+                                  Ultimo tentativo
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {gpsCycleNotice && (
+                        <div className="text-xs font-medium text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/45 rounded-xl px-3 py-2">
+                          {gpsCycleNotice}
                         </div>
-                      </div>
+                      )}
 
                       <div className="space-y-1.5">
                         <label
