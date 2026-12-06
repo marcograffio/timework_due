@@ -406,6 +406,19 @@ export function SuperadminBackend({
 
   // Manual attendance log & forgotten exit closure modal state
   const [manualLogOpen, setManualLogOpen] = useState(false);
+  const [manualLogMode, setManualLogMode] = useState<'shift' | 'single'>('shift');
+  const [manualShiftForm, setManualShiftForm] = useState({
+    employeeId: '',
+    terminalId: '',
+    startDate: todayIso,
+    endDate: todayIso,
+    inTime1: '09:00',
+    outTime1: '13:00',
+    hasSecondShift: false,
+    inTime2: '15:00',
+    outTime2: '19:00',
+    note: 'Inserimento manuale amministrazione',
+  });
   const [manualLogForm, setManualLogForm] = useState({
     employeeId: '',
     terminalId: '',
@@ -1758,6 +1771,7 @@ export function SuperadminBackend({
     const stdH = emp ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek) : 8;
     const targetOutHour = Math.min(22, Math.max(12, Math.round(9 + stdH)));
     setManualLogError('');
+    setManualLogMode('single');
     setManualLogForm({
       employeeId: targetEmpId,
       terminalId:
@@ -1812,9 +1826,146 @@ export function SuperadminBackend({
     setLeaveModalOpen(true);
   };
 
+  const shiftDayIso = (isoDate: string, deltaDays: number): string => {
+    const base = new Date(`${isoDate}T00:00:00`);
+    base.setDate(base.getDate() + deltaDays);
+    return formatIsoDate(base);
+  };
+
   const handleSaveManualLog = async (e: React.FormEvent) => {
     e.preventDefault();
     setManualLogError('');
+
+    const createManualLogDoc = async (payload: Record<string, unknown>) => {
+      try {
+        await addDoc(collection(db, 'attendanceLogs'), {
+          ...payload,
+          validationStatus: 'approved',
+          approvedBy: currentUserEmail,
+          totpVerified: true,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('permission')) {
+          await addDoc(collection(db, 'attendanceLogs'), payload);
+        } else {
+          throw err;
+        }
+      }
+    };
+
+    if (manualLogMode === 'shift') {
+      const emp = employees.find((x) => x.id === manualShiftForm.employeeId);
+      const term = terminals.find((x) => x.id === manualShiftForm.terminalId);
+      if (!emp || !term) {
+        setManualLogError('Seleziona un dipendente e un terminale validi.');
+        return;
+      }
+
+      const startIso = manualShiftForm.startDate;
+      const endIso = manualShiftForm.endDate || startIso;
+      if (!startIso || !endIso || endIso < startIso) {
+        setManualLogError('Verifica l’intervallo di date (la data finale non può precedere quella iniziale).');
+        return;
+      }
+      const days = listDatesInRange(startIso, endIso, 31);
+      if (days.length === 0) {
+        setManualLogError('Puoi inserire al massimo 31 giorni alla volta.');
+        return;
+      }
+
+      if (!manualShiftForm.inTime1 || !manualShiftForm.outTime1) {
+        setManualLogError('Inserisci l’orario di entrata e uscita del 1° turno.');
+        return;
+      }
+      if (
+        manualShiftForm.hasSecondShift &&
+        (!manualShiftForm.inTime2 || !manualShiftForm.outTime2)
+      ) {
+        setManualLogError('Inserisci entrata e uscita anche per il 2° turno oppure disattiva il doppio turno.');
+        return;
+      }
+
+      const pendingLogs: Array<Record<string, unknown>> = [];
+      const cleanNote = (manualShiftForm.note.trim() || 'Inserimento manuale amministrazione').slice(0, 200);
+
+      for (const d of days) {
+        const in1Ms = new Date(`${d.iso}T${manualShiftForm.inTime1}:00`).getTime();
+        const crossesMidnight1 = manualShiftForm.outTime1 <= manualShiftForm.inTime1;
+        const out1DateIso = crossesMidnight1 ? shiftDayIso(d.iso, 1) : d.iso;
+        const out1Ms = new Date(`${out1DateIso}T${manualShiftForm.outTime1}:00`).getTime();
+        if (Number.isNaN(in1Ms) || Number.isNaN(out1Ms) || out1Ms <= in1Ms) {
+          setManualLogError('Orari del 1° turno non validi.');
+          return;
+        }
+        if ((out1Ms - in1Ms) / 3600000 > 20) {
+          setManualLogError('La durata del 1° turno supera 20 ore: controlla gli orari.');
+          return;
+        }
+
+        const baseCommon = {
+          employeeId: emp.id,
+          uid: emp.uid || currentUserUid,
+          employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+          badgeCode: emp.badgeCode,
+          department: emp.department,
+          terminalId: term.id,
+          terminalName: term.name,
+          companyId: activeCompanyId,
+          source: 'admin_manual',
+          note: cleanNote,
+          geoStatus: 'admin_override',
+          createdAt: serverTimestamp(),
+        };
+
+        pendingLogs.push(
+          { ...baseCommon, type: 'IN', date: d.iso, timestampMs: in1Ms },
+          { ...baseCommon, type: 'OUT', date: out1DateIso, timestampMs: out1Ms }
+        );
+
+        if (manualShiftForm.hasSecondShift) {
+          const in2Ms = new Date(`${d.iso}T${manualShiftForm.inTime2}:00`).getTime();
+          if (Number.isNaN(in2Ms) || in2Ms <= out1Ms) {
+            setManualLogError(
+              'Il 2° turno deve iniziare nella stessa giornata dopo la chiusura del 1° turno.'
+            );
+            return;
+          }
+          const crossesMidnight2 = manualShiftForm.outTime2 <= manualShiftForm.inTime2;
+          const out2DateIso = crossesMidnight2 ? shiftDayIso(d.iso, 1) : d.iso;
+          const out2Ms = new Date(`${out2DateIso}T${manualShiftForm.outTime2}:00`).getTime();
+          if (Number.isNaN(out2Ms) || out2Ms <= in2Ms || (out2Ms - in2Ms) / 3600000 > 20) {
+            setManualLogError('Orari del 2° turno non validi.');
+            return;
+          }
+
+          pendingLogs.push(
+            { ...baseCommon, type: 'IN', date: d.iso, timestampMs: in2Ms },
+            { ...baseCommon, type: 'OUT', date: out2DateIso, timestampMs: out2Ms }
+          );
+        }
+      }
+
+      setSavingManualLog(true);
+      try {
+        await Promise.all(pendingLogs.map((payload) => createManualLogDoc(payload)));
+        setManualLogOpen(false);
+        const dayText =
+          days.length === 1
+            ? `il ${formatDateIT(startIso)}`
+            : `dal ${formatDateIT(startIso)} al ${formatDateIT(endIso)} (${days.length} giorni)`;
+        setBanner({
+          kind: 'success',
+          text: `Registrat${manualShiftForm.hasSecondShift ? 'o doppio turno' : 'o turno'} ${dayText} (${pendingLogs.length} timbrature) per ${emp.firstName} ${emp.lastName}.`,
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, 'attendanceLogs');
+      } finally {
+        setSavingManualLog(false);
+      }
+      return;
+    }
+
     const emp = employees.find((x) => x.id === manualLogForm.employeeId);
     const term = terminals.find((x) => x.id === manualLogForm.terminalId);
     if (!emp || !term) {
@@ -1831,17 +1982,18 @@ export function SuperadminBackend({
     }
 
     if (manualLogForm.type === 'OUT') {
-      const sameDayOpen = allSessions.find(
-        (s) =>
-          s.isOpen &&
-          s.employeeId === emp.id &&
-          s.date === manualLogForm.date
-      );
-      if (sameDayOpen && timestampMs <= sameDayOpen.inTimeMs) {
+      const openForEmp =
+        allSessions.find(
+          (s) =>
+            s.isOpen &&
+            s.employeeId === emp.id &&
+            s.date === manualLogForm.date
+        ) || openSessionByEmployeeId.get(emp.id);
+      if (openForEmp && timestampMs <= openForEmp.inTimeMs) {
         setManualLogError(
-          `L’ora di uscita (${manualLogForm.time}) deve essere successiva all’entrata delle ${formatTimeIT(
-            sameDayOpen.inTimeMs
-          )}.`
+          `L’ora di uscita (${formatDateIT(manualLogForm.date)} ${manualLogForm.time}) deve essere successiva all’entrata del ${formatDateIT(
+            openForEmp.date
+          )} alle ${formatTimeIT(openForEmp.inTimeMs)}.`
         );
         return;
       }
@@ -1875,21 +2027,7 @@ export function SuperadminBackend({
       createdAt: serverTimestamp(),
     };
     try {
-      try {
-        await addDoc(collection(db, 'attendanceLogs'), {
-          ...basePayload,
-          validationStatus: 'approved',
-          approvedBy: currentUserEmail,
-          totpVerified: true,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.toLowerCase().includes('permission')) {
-          await addDoc(collection(db, 'attendanceLogs'), basePayload);
-        } else {
-          throw err;
-        }
-      }
+      await createManualLogDoc(basePayload);
       setManualLogOpen(false);
       setBanner({
         kind: 'success',
@@ -2974,10 +3112,25 @@ export function SuperadminBackend({
                 <button
                   type="button"
                   onClick={() => {
+                    const defaultEmpId = sortedCompanyEmployees[0]?.id || '';
+                    const defaultTermId = terminals[0]?.id || '';
                     setManualLogError('');
+                    setManualLogMode('shift');
+                    setManualShiftForm({
+                      employeeId: defaultEmpId,
+                      terminalId: defaultTermId,
+                      startDate: todayIso,
+                      endDate: todayIso,
+                      inTime1: '09:00',
+                      outTime1: '13:00',
+                      hasSecondShift: false,
+                      inTime2: '15:00',
+                      outTime2: '19:00',
+                      note: 'Inserimento manuale amministrazione',
+                    });
                     setManualLogForm({
-                      employeeId: sortedCompanyEmployees[0]?.id || '',
-                      terminalId: terminals[0]?.id || '',
+                      employeeId: defaultEmpId,
+                      terminalId: defaultTermId,
                       type: 'IN',
                       date: todayIso,
                       time: '09:00',
@@ -6978,7 +7131,7 @@ export function SuperadminBackend({
         </div>
       )}
 
-      {/* MANUAL LOG & CLOSE FORGOTTEN PUNCH MODAL */}
+      {/* MANUAL LOG, DOUBLE SHIFT & CLOSE FORGOTTEN PUNCH MODAL */}
       {manualLogOpen && (() => {
         const selectedOpenShift = allSessions.find(
           (s) =>
@@ -6987,17 +7140,46 @@ export function SuperadminBackend({
             s.date === manualLogForm.date
         );
         const anyOpenForEmp = openSessionByEmployeeId.get(manualLogForm.employeeId);
+
+        const computeShiftPreview = () => {
+          const calcDurationMin = (inT: string, outT: string): { min: number; midnight: boolean } | null => {
+            if (!inT || !outT) return null;
+            const inMs = new Date(`2026-01-01T${inT}:00`).getTime();
+            const midnight = outT <= inT;
+            const outMs = new Date(`2026-01-${midnight ? '02' : '01'}T${outT}:00`).getTime();
+            if (Number.isNaN(inMs) || Number.isNaN(outMs) || outMs <= inMs) return null;
+            return { min: Math.round((outMs - inMs) / 60000), midnight };
+          };
+          const s1 = calcDurationMin(manualShiftForm.inTime1, manualShiftForm.outTime1);
+          const s2 = manualShiftForm.hasSecondShift
+            ? calcDurationMin(manualShiftForm.inTime2, manualShiftForm.outTime2)
+            : null;
+          const dayCount =
+            manualShiftForm.startDate &&
+            (manualShiftForm.endDate || manualShiftForm.startDate) >= manualShiftForm.startDate
+              ? countCalendarDays(
+                  manualShiftForm.startDate,
+                  manualShiftForm.endDate || manualShiftForm.startDate
+                )
+              : 0;
+          const totalMinPerDay = (s1?.min ?? 0) + (s2?.min ?? 0);
+          return { s1, s2, dayCount, totalMinPerDay };
+        };
+        const shiftPreview = computeShiftPreview();
+
         return (
           <div
             className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
             role="dialog"
             aria-modal="true"
           >
-            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full overflow-hidden shadow-xl">
+            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    {manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
+                  <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    {manualLogMode === 'single' &&
+                    manualLogForm.type === 'OUT' &&
+                    manualLogForm.forgottenExit
                       ? 'Chiudi Timbratura · Uscita Dimenticata'
                       : 'Inserimento Timbratura Manuale'}
                   </h3>
@@ -7008,212 +7190,506 @@ export function SuperadminBackend({
                 <button
                   type="button"
                   onClick={() => setManualLogOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700"
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-[#B8B0A6] dark:hover:text-[#F5F3EE] rounded-lg"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <form onSubmit={handleSaveManualLog} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    Dipendente dell’azienda
-                  </label>
-                  <select
-                    required
-                    value={manualLogForm.employeeId}
-                    onChange={(e) => {
-                      const nextEmpId = e.target.value;
-                      const openShift = openSessionByEmployeeId.get(nextEmpId);
-                      setManualLogError('');
-                      setManualLogForm((prev) => ({
-                        ...prev,
-                        employeeId: nextEmpId,
-                        ...(prev.type === 'OUT' && openShift
-                          ? {
-                              date: openShift.date,
-                              terminalId: openShift.inTerminalId || prev.terminalId,
-                            }
-                          : {}),
-                      }));
-                    }}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
-                  >
-                    {sortedCompanyEmployees.map((emp) => {
-                      const empOpen = openSessionByEmployeeId.get(emp.id);
-                      return (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.lastName} {emp.firstName} ({emp.badgeCode})
-                          {empOpen
-                            ? ` — Turno aperto ${formatDateIT(empOpen.date)} (${formatTimeIT(
-                                empOpen.inTimeMs
-                              )})`
-                            : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
 
-                {manualLogForm.type === 'OUT' && (
-                  <div
-                    className={`rounded-lg border px-3 py-2.5 text-xs ${
-                      selectedOpenShift
-                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
-                        : 'bg-slate-50 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] text-slate-600 dark:text-[#B8B0A6]'
+              <form onSubmit={handleSaveManualLog} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+                {/* Mode switcher */}
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualLogError('');
+                      setManualLogMode('shift');
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                      manualLogMode === 'shift'
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-[#B8B0A6] hover:text-slate-900 dark:hover:text-[#F5F3EE]'
                     }`}
                   >
-                    {selectedOpenShift ? (
-                      <span>
-                        Entrata aperta rilevata il{' '}
-                        <strong className="font-mono">
-                          {formatDateIT(selectedOpenShift.date)}
-                        </strong>{' '}
-                        alle{' '}
-                        <strong className="font-mono">
-                          {formatTimeIT(selectedOpenShift.inTimeMs)}
-                        </strong>{' '}
-                        ({selectedOpenShift.inTerminal}): verrà chiusa con questa uscita.
-                      </span>
-                    ) : anyOpenForEmp ? (
-                      <span>
-                        Nota: il dipendente ha un turno aperto il{' '}
-                        <strong className="font-mono">
-                          {formatDateIT(anyOpenForEmp.date)}
-                        </strong>{' '}
-                        alle{' '}
-                        <strong className="font-mono">
-                          {formatTimeIT(anyOpenForEmp.inTimeMs)}
-                        </strong>
-                        . Verifica il giorno di riferimento qui sotto.
-                      </span>
-                    ) : (
-                      <span>
-                        Nessuna entrata aperta risultante per il{' '}
-                        {formatDateIT(manualLogForm.date)}: l’uscita verrà comunque salvata sul giorno scelto.
-                      </span>
+                    Turno / Doppio Turno
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualLogError('');
+                      setManualLogMode('single');
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                      manualLogMode === 'single'
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-[#B8B0A6] hover:text-slate-900 dark:hover:text-[#F5F3EE]'
+                    }`}
+                  >
+                    Singola (Entrata o Uscita)
+                  </button>
+                </div>
+
+                {manualLogMode === 'shift' ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Dipendente dell’azienda
+                        </label>
+                        <select
+                          required
+                          value={manualShiftForm.employeeId}
+                          onChange={(e) => {
+                            setManualLogError('');
+                            setManualShiftForm({
+                              ...manualShiftForm,
+                              employeeId: e.target.value,
+                            });
+                          }}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        >
+                          {sortedCompanyEmployees.map((emp) => (
+                            <option key={emp.id} value={emp.id}>
+                              {emp.lastName} {emp.firstName} ({emp.badgeCode})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Terminale
+                        </label>
+                        <select
+                          required
+                          value={manualShiftForm.terminalId}
+                          onChange={(e) =>
+                            setManualShiftForm({
+                              ...manualShiftForm,
+                              terminalId: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        >
+                          {terminals.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Dal giorno
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={manualShiftForm.startDate}
+                          onClick={openNativeDatePicker}
+                          onChange={(e) => {
+                            const nextStart = e.target.value;
+                            setManualLogError('');
+                            setManualShiftForm((prev) => ({
+                              ...prev,
+                              startDate: nextStart,
+                              endDate:
+                                !prev.endDate || prev.endDate < nextStart || prev.endDate === prev.startDate
+                                  ? nextStart
+                                  : prev.endDate,
+                            }));
+                          }}
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Al giorno (anche più giorni)
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          min={manualShiftForm.startDate}
+                          value={manualShiftForm.endDate}
+                          onClick={openNativeDatePicker}
+                          onChange={(e) => {
+                            setManualLogError('');
+                            setManualShiftForm({
+                              ...manualShiftForm,
+                              endDate: e.target.value,
+                            });
+                          }}
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Shift 1 */}
+                    <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50/70 dark:bg-[#26221E] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-[#F5F3EE]">
+                          1° Turno
+                        </span>
+                        {shiftPreview.s1 && (
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 font-mono">
+                            {formatMinutesAsHHMM(shiftPreview.s1.min)}
+                            {shiftPreview.s1.midnight ? ' (+1g oltre mezzanotte)' : ''}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
+                            Entrata
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={manualShiftForm.inTime1}
+                            onChange={(e) => {
+                              setManualLogError('');
+                              setManualShiftForm({
+                                ...manualShiftForm,
+                                inTime1: e.target.value,
+                              });
+                            }}
+                            className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
+                            Uscita
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={manualShiftForm.outTime1}
+                            onChange={(e) => {
+                              setManualLogError('');
+                              setManualShiftForm({
+                                ...manualShiftForm,
+                                outTime1: e.target.value,
+                              });
+                            }}
+                            className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Double Shift Toggle + Shift 2 */}
+                    <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50/70 dark:bg-[#26221E] space-y-3">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={manualShiftForm.hasSecondShift}
+                            onChange={(e) => {
+                              setManualLogError('');
+                              setManualShiftForm({
+                                ...manualShiftForm,
+                                hasSecondShift: e.target.checked,
+                              });
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4139] text-[#D63F34] focus:ring-[#D63F34]"
+                          />
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-[#F5F3EE]">
+                            Doppio Turno (2° Turno stesso giorno)
+                          </span>
+                        </span>
+                        {manualShiftForm.hasSecondShift && shiftPreview.s2 && (
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 font-mono">
+                            {formatMinutesAsHHMM(shiftPreview.s2.min)}
+                            {shiftPreview.s2.midnight ? ' (+1g oltre mezzanotte)' : ''}
+                          </span>
+                        )}
+                      </label>
+
+                      {manualShiftForm.hasSecondShift && (
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
+                              2° Turno · Entrata
+                            </label>
+                            <input
+                              type="time"
+                              required
+                              value={manualShiftForm.inTime2}
+                              onChange={(e) => {
+                                setManualLogError('');
+                                setManualShiftForm({
+                                  ...manualShiftForm,
+                                  inTime2: e.target.value,
+                                });
+                              }}
+                              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
+                              2° Turno · Uscita
+                            </label>
+                            <input
+                              type="time"
+                              required
+                              value={manualShiftForm.outTime2}
+                              onChange={(e) => {
+                                setManualLogError('');
+                                setManualShiftForm({
+                                  ...manualShiftForm,
+                                  outTime2: e.target.value,
+                                });
+                              }}
+                              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {shiftPreview.dayCount > 0 && shiftPreview.totalMinPerDay > 0 && (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          Riepilogo:{' '}
+                          <strong className="font-mono">
+                            {formatMinutesAsHHMM(shiftPreview.totalMinPerDay)}
+                          </strong>
+                          /giorno
+                          {shiftPreview.dayCount > 1
+                            ? ` × ${shiftPreview.dayCount} giorni`
+                            : ''}
+                        </span>
+                        <span className="font-mono font-semibold">
+                          {shiftPreview.dayCount * (manualShiftForm.hasSecondShift ? 4 : 2)} timbrature totali
+                        </span>
+                      </div>
                     )}
-                  </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
+                        Motivazione / Nota
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={175}
+                        value={manualShiftForm.note}
+                        onChange={(e) =>
+                          setManualShiftForm({
+                            ...manualShiftForm,
+                            note: e.target.value,
+                          })
+                        }
+                        placeholder="Es. Turni pregressi inseriti da amministrazione"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                        Dipendente dell’azienda
+                      </label>
+                      <select
+                        required
+                        value={manualLogForm.employeeId}
+                        onChange={(e) => {
+                          const nextEmpId = e.target.value;
+                          const openShift = openSessionByEmployeeId.get(nextEmpId);
+                          setManualLogError('');
+                          setManualLogForm((prev) => ({
+                            ...prev,
+                            employeeId: nextEmpId,
+                            ...(prev.type === 'OUT' && openShift
+                              ? {
+                                  date: openShift.date,
+                                  terminalId: openShift.inTerminalId || prev.terminalId,
+                                }
+                              : {}),
+                          }));
+                        }}
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                      >
+                        {sortedCompanyEmployees.map((emp) => {
+                          const empOpen = openSessionByEmployeeId.get(emp.id);
+                          return (
+                            <option key={emp.id} value={emp.id}>
+                              {emp.lastName} {emp.firstName} ({emp.badgeCode})
+                              {empOpen
+                                ? ` — Turno aperto ${formatDateIT(empOpen.date)} (${formatTimeIT(
+                                    empOpen.inTimeMs
+                                  )})`
+                                : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {manualLogForm.type === 'OUT' && (
+                      <div
+                        className={`rounded-lg border px-3 py-2.5 text-xs ${
+                          selectedOpenShift
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-slate-50 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] text-slate-600 dark:text-[#B8B0A6]'
+                        }`}
+                      >
+                        {selectedOpenShift ? (
+                          <span>
+                            Entrata aperta rilevata il{' '}
+                            <strong className="font-mono">
+                              {formatDateIT(selectedOpenShift.date)}
+                            </strong>{' '}
+                            alle{' '}
+                            <strong className="font-mono">
+                              {formatTimeIT(selectedOpenShift.inTimeMs)}
+                            </strong>{' '}
+                            ({selectedOpenShift.inTerminal}): verrà chiusa con questa uscita.
+                          </span>
+                        ) : anyOpenForEmp ? (
+                          <span>
+                            Nota: il dipendente ha un turno aperto il{' '}
+                            <strong className="font-mono">
+                              {formatDateIT(anyOpenForEmp.date)}
+                            </strong>{' '}
+                            alle{' '}
+                            <strong className="font-mono">
+                              {formatTimeIT(anyOpenForEmp.inTimeMs)}
+                            </strong>
+                            . Verifica il giorno di riferimento qui sotto.
+                          </span>
+                        ) : (
+                          <span>
+                            Nessuna entrata aperta risultante per il{' '}
+                            {formatDateIT(manualLogForm.date)}: l’uscita verrà comunque salvata sul giorno scelto.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Tipo timbratura
+                        </label>
+                        <select
+                          value={manualLogForm.type}
+                          onChange={(e) => {
+                            const nextType = e.target.value as PunchType;
+                            setManualLogError('');
+                            setManualLogForm((prev) => ({
+                              ...prev,
+                              type: nextType,
+                              forgottenExit: nextType === 'OUT' ? true : false,
+                            }));
+                          }}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        >
+                          <option value="OUT">Uscita / Chiusura (OUT)</option>
+                          <option value="IN">Entrata (IN)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Terminale
+                        </label>
+                        <select
+                          required
+                          value={manualLogForm.terminalId}
+                          onChange={(e) =>
+                            setManualLogForm({
+                              ...manualLogForm,
+                              terminalId: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        >
+                          {terminals.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          Giorno di riferimento timbratura
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={manualLogForm.date}
+                          onClick={openNativeDatePicker}
+                          onChange={(e) => {
+                            setManualLogError('');
+                            setManualLogForm({ ...manualLogForm, date: e.target.value });
+                          }}
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                          {manualLogForm.type === 'OUT' ? 'Ora di chiusura' : 'Ora'}
+                        </label>
+                        <input
+                          type="time"
+                          required
+                          value={manualLogForm.time}
+                          onChange={(e) => {
+                            setManualLogError('');
+                            setManualLogForm({ ...manualLogForm, time: e.target.value });
+                          }}
+                          className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        />
+                      </div>
+                    </div>
+
+                    {manualLogForm.type === 'OUT' && (
+                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={manualLogForm.forgottenExit}
+                          onChange={(e) =>
+                            setManualLogForm({
+                              ...manualLogForm,
+                              forgottenExit: e.target.checked,
+                            })
+                          }
+                          className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                        />
+                        <span className="text-xs text-amber-950 dark:text-amber-200">
+                          <strong className="block">Evidenzia come “Chiusura dimenticata”</strong>
+                          <span className="text-[11px] text-amber-800 dark:text-amber-300/90">
+                            Segna automaticamente la timbratura e il report giornaliero con il tag evidenziato di uscita dimenticata comunicata al responsabile.
+                          </span>
+                        </span>
+                      </label>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                        {manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
+                          ? 'Dettaglio aggiuntivo (es. Avvisato il responsabile)'
+                          : 'Motivazione / Nota'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={175}
+                        value={manualLogForm.note}
+                        onChange={(e) =>
+                          setManualLogForm({ ...manualLogForm, note: e.target.value })
+                        }
+                        placeholder="Es. Avvisato il responsabile alle 18:10"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                      />
+                    </div>
+                  </>
                 )}
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                      Tipo timbratura
-                    </label>
-                    <select
-                      value={manualLogForm.type}
-                      onChange={(e) => {
-                        const nextType = e.target.value as PunchType;
-                        setManualLogError('');
-                        setManualLogForm((prev) => ({
-                          ...prev,
-                          type: nextType,
-                          forgottenExit: nextType === 'OUT' ? true : false,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
-                    >
-                      <option value="OUT">Uscita / Chiusura (OUT)</option>
-                      <option value="IN">Entrata (IN)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                      Terminale
-                    </label>
-                    <select
-                      required
-                      value={manualLogForm.terminalId}
-                      onChange={(e) =>
-                        setManualLogForm({
-                          ...manualLogForm,
-                          terminalId: e.target.value,
-                        })
-                      }
-                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
-                    >
-                      {terminals.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                      Giorno di riferimento timbratura
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={manualLogForm.date}
-                      onClick={openNativeDatePicker}
-                      onChange={(e) => {
-                        setManualLogError('');
-                        setManualLogForm({ ...manualLogForm, date: e.target.value });
-                      }}
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                      {manualLogForm.type === 'OUT' ? 'Ora di chiusura' : 'Ora'}
-                    </label>
-                    <input
-                      type="time"
-                      required
-                      value={manualLogForm.time}
-                      onChange={(e) => {
-                        setManualLogError('');
-                        setManualLogForm({ ...manualLogForm, time: e.target.value });
-                      }}
-                      className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                {manualLogForm.type === 'OUT' && (
-                  <label className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={manualLogForm.forgottenExit}
-                      onChange={(e) =>
-                        setManualLogForm({
-                          ...manualLogForm,
-                          forgottenExit: e.target.checked,
-                        })
-                      }
-                      className="mt-0.5 w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-                    />
-                    <span className="text-xs text-amber-950 dark:text-amber-200">
-                      <strong className="block">Evidenzia come “Chiusura dimenticata”</strong>
-                      <span className="text-[11px] text-amber-800 dark:text-amber-300/90">
-                        Segna automaticamente la timbratura e il report giornaliero con il tag evidenziato di uscita dimenticata comunicata al responsabile.
-                      </span>
-                    </span>
-                  </label>
-                )}
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
-                    {manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
-                      ? 'Dettaglio aggiuntivo (es. Avvisato il responsabile)'
-                      : 'Motivazione / Nota'}
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={175}
-                    value={manualLogForm.note}
-                    onChange={(e) =>
-                      setManualLogForm({ ...manualLogForm, note: e.target.value })
-                    }
-                    placeholder="Es. Avvisato il responsabile alle 18:10"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
-                  />
-                </div>
 
                 {manualLogError && (
                   <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg p-3 font-medium">
@@ -7233,16 +7709,22 @@ export function SuperadminBackend({
                     type="submit"
                     disabled={savingManualLog}
                     className={`px-4 py-2 text-sm font-semibold text-white rounded-lg disabled:opacity-50 ${
-                      manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
+                      manualLogMode === 'single' &&
+                      manualLogForm.type === 'OUT' &&
+                      manualLogForm.forgottenExit
                         ? 'bg-[#D63F34] hover:bg-[#BC3329]'
-                        : 'bg-blue-700 hover:bg-blue-800'
+                        : 'bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-95'
                     }`}
                   >
                     {savingManualLog
                       ? 'Salvataggio...'
-                      : manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
-                        ? 'Chiudi Uscita Dimenticata'
-                        : 'Registra Timbratura'}
+                      : manualLogMode === 'shift'
+                        ? manualShiftForm.hasSecondShift
+                          ? 'Registra Doppio Turno'
+                          : 'Registra Turno'
+                        : manualLogForm.type === 'OUT' && manualLogForm.forgottenExit
+                          ? 'Chiudi Uscita Dimenticata'
+                          : 'Registra Timbratura'}
                   </button>
                 </div>
               </form>
