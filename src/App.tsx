@@ -1164,6 +1164,23 @@ function AppContent() {
     (portalRoute === 'superadmin' && isBootstrapSuperadmin) ||
     (portalRoute === 'company_admin' && (isBootstrapSuperadmin || companyAdminAllowed));
 
+  // Un Superadmin Bootstrap entra sempre nella Console Superadmin (/superadmin) prima di scegliere il backend aziendale
+  useEffect(() => {
+    if (
+      authReady &&
+      user &&
+      isEmailVerified &&
+      isBootstrapSuperadmin &&
+      portalRoute === 'company_admin'
+    ) {
+      setSelectedCompany(null);
+      setPortalRoute('superadmin');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/superadmin');
+      }
+    }
+  }, [authReady, user, isEmailVerified, isBootstrapSuperadmin, portalRoute]);
+
   const loggedDeniedPortalRef = useRef<string>('');
   useEffect(() => {
     if (!authReady || !user || !isEmailVerified || !employeeChecked) return;
@@ -1730,7 +1747,8 @@ function AppContent() {
       const res = await signInWithPopup(auth, googleProvider);
       if (res.user) {
         applyAuthenticatedUser(res.user);
-        if (isBootstrapSuperadminEmail(res.user.email) && portalRoute !== 'company_admin') {
+        if (isBootstrapSuperadminEmail(res.user.email)) {
+          setSelectedCompany(null);
           setPortalRoute('superadmin');
           window.history.replaceState(null, '', '/superadmin');
         }
@@ -1869,7 +1887,8 @@ function AppContent() {
       } else {
         const cred = await signInWithEmailAndPassword(auth, trimmedEmail, loginPassword);
         applyAuthenticatedUser(cred.user);
-        if (isBootstrapSuperadminEmail(trimmedEmail) && portalRoute !== 'company_admin') {
+        if (isBootstrapSuperadminEmail(trimmedEmail)) {
+          setSelectedCompany(null);
           setPortalRoute('superadmin');
           window.history.replaceState(null, '', '/superadmin');
         }
@@ -3331,40 +3350,64 @@ function AppContent() {
             <BrandMark className="w-5 h-5 shrink-0" />
             <span className="truncate">PresenzeQR</span>
           </div>
-          {portalRoute === 'superadmin' && isBootstrapSuperadmin && (
+          {isBootstrapSuperadmin && (
             <>
-              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#D63F34]/15 text-[#D63F34]">
-                Console Superadmin
+              {portalRoute === 'superadmin' && !selectedCompany && (
+                <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#D63F34]/15 text-[#D63F34]">
+                  Console Superadmin
+                </span>
+              )}
+              {(portalRoute === 'employee' || portalRoute === 'company_admin' || Boolean(selectedCompany)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCompany(null);
+                    setSessionError(null);
+                    setPortalRoute('superadmin');
+                    window.history.pushState(null, '', '/superadmin');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg transition-colors shrink-0"
+                  title="Torna alla Console Superadmin"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Torna al Superadmin</span>
+                </button>
+              )}
+              {portalRoute !== 'employee' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCompany(null);
+                    setSessionError(null);
+                    setPortalRoute('employee');
+                    window.history.pushState(null, '', '/');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] shrink-0"
+                  title="Entra nell'App Utenti"
+                >
+                  <span>Entra in App Utenti</span>
+                </button>
+              )}
+            </>
+          )}
+          {!isBootstrapSuperadmin && portalRoute === 'company_admin' && companyAdminAllowed && (
+            <>
+              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100]">
+                Backend Aziendale
               </span>
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedCompany(null);
                   setSessionError(null);
                   setPortalRoute('employee');
                   window.history.pushState(null, '', '/');
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] shrink-0"
-                title="Passa all'App Dipendenti"
+                title="Entra nell'App Utenti"
               >
-                <span>App Dipendenti</span>
+                <span>Entra in App Utenti</span>
               </button>
             </>
-          )}
-          {portalRoute === 'company_admin' && companyAdminAllowed && (
-            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100]">
-              Backend Aziendale
-            </span>
-          )}
-          {portalRoute === 'superadmin' && selectedCompany && (
-            <button
-              type="button"
-              onClick={() => setSelectedCompany(null)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Master Aziende</span>
-            </button>
           )}
         </div>
 
