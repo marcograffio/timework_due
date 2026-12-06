@@ -302,10 +302,13 @@ export function SuperadminBackend({
   const [confirmTrashAction, setConfirmTrashAction] = useState<
     | { kind: 'log'; log: AttendanceLog }
     | { kind: 'report'; report: SavedReport }
+    | { kind: 'delete_selected' }
     | { kind: 'empty_trash' }
     | null
   >(null);
   const [executingTrashAction, setExecutingTrashAction] = useState(false);
+  const [selectedTrashLogIds, setSelectedTrashLogIds] = useState<string[]>([]);
+  const [selectedTrashReportIds, setSelectedTrashReportIds] = useState<string[]>([]);
 
   // Filters
   const [empSearch, setEmpSearch] = useState('');
@@ -612,6 +615,19 @@ export function SuperadminBackend({
   );
 
   const totalTrashCount = trashedLogs.length + trashedReports.length;
+
+  const validSelectedTrashLogIds = useMemo(
+    () => selectedTrashLogIds.filter((id) => trashedLogs.some((l) => l.id === id)),
+    [selectedTrashLogIds, trashedLogs]
+  );
+
+  const validSelectedTrashReportIds = useMemo(
+    () => selectedTrashReportIds.filter((id) => trashedReports.some((r) => r.id === id)),
+    [selectedTrashReportIds, trashedReports]
+  );
+
+  const selectedTrashCount =
+    validSelectedTrashLogIds.length + validSelectedTrashReportIds.length;
 
   const latePenaltyConfig = useMemo<LatePenaltyConfig | undefined>(
     () =>
@@ -2457,6 +2473,9 @@ export function SuperadminBackend({
     try {
       if (confirmTrashAction.kind === 'log') {
         await deleteDoc(doc(db, 'attendanceLogs', confirmTrashAction.log.id));
+        setSelectedTrashLogIds((prev) =>
+          prev.filter((id) => id !== confirmTrashAction.log.id)
+        );
         setBanner({
           kind: 'success',
           text: 'Timbratura eliminata definitivamente dal database.',
@@ -2472,9 +2491,38 @@ export function SuperadminBackend({
           }
         }
         onRemoveSavedReportLocal?.(rep.id);
+        setSelectedTrashReportIds((prev) => prev.filter((id) => id !== rep.id));
         setBanner({
           kind: 'success',
           text: `Report "${rep.title}" eliminato definitivamente.`,
+        });
+      } else if (confirmTrashAction.kind === 'delete_selected') {
+        const logsToDelete = trashedLogs.filter((l) =>
+          validSelectedTrashLogIds.includes(l.id)
+        );
+        const reportsToDelete = trashedReports.filter((r) =>
+          validSelectedTrashReportIds.includes(r.id)
+        );
+        for (const l of logsToDelete) {
+          await deleteDoc(doc(db, 'attendanceLogs', l.id));
+        }
+        for (const rep of reportsToDelete) {
+          if (!rep.id.startsWith('local_')) {
+            try {
+              await deleteDoc(doc(db, 'savedReports', rep.id));
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              if (!msg.toLowerCase().includes('permission')) throw err;
+            }
+          }
+          onRemoveSavedReportLocal?.(rep.id);
+        }
+        setSelectedTrashLogIds([]);
+        setSelectedTrashReportIds([]);
+        const totalRemoved = logsToDelete.length + reportsToDelete.length;
+        setBanner({
+          kind: 'success',
+          text: `Eliminati definitivamente ${totalRemoved} elementi selezionati dal cestino.`,
         });
       } else if (confirmTrashAction.kind === 'empty_trash') {
         for (const l of trashedLogs) {
@@ -2491,6 +2539,8 @@ export function SuperadminBackend({
           }
           onRemoveSavedReportLocal?.(rep.id);
         }
+        setSelectedTrashLogIds([]);
+        setSelectedTrashReportIds([]);
         setBanner({
           kind: 'success',
           text: 'Cestino svuotato definitivamente.',
@@ -3165,14 +3215,26 @@ export function SuperadminBackend({
               </button>
             )}
             {activeTab === 'trash' && totalTrashCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setConfirmTrashAction({ kind: 'empty_trash' })}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Trash2 className="w-4 h-4" />
-                Svuota Cestino ({totalTrashCount})
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {selectedTrashCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmTrashAction({ kind: 'delete_selected' })}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#D63F34] rounded-lg hover:bg-[#BC3329] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Elimina i selezionati ({selectedTrashCount})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setConfirmTrashAction({ kind: 'empty_trash' })}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Svuota Cestino ({totalTrashCount})
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -5475,18 +5537,49 @@ export function SuperadminBackend({
                 </div>
                 <p>
                   Timbrature e report eliminati dalle schermate operative restano salvati qui nel database. Puoi{' '}
-                  <strong>ripristinarli</strong> in qualsiasi momento oppure eliminarli definitivamente (previa conferma esplicita).
+                  <strong>ripristinarli</strong> in qualsiasi momento oppure selezionare le voci da eliminare definitivamente.
                 </p>
               </div>
             </div>
 
+            {selectedTrashCount > 0 && (
+              <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-semibold text-red-900 dark:text-red-200">
+                  {selectedTrashCount} {selectedTrashCount === 1 ? 'elemento selezionato' : 'elementi selezionati'} nel cestino
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTrashLogIds([]);
+                      setSelectedTrashReportIds([]);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-50 dark:hover:bg-[#332D27]"
+                  >
+                    Deseleziona tutto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmTrashAction({ kind: 'delete_selected' })}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Elimina i selezionati ({selectedTrashCount})
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Trashed Attendance Logs */}
             <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
                   Timbrature nel Cestino
                 </h2>
                 <span className="text-xs font-mono text-slate-500 dark:text-[#B8B0A6] tabular-nums">
+                  {validSelectedTrashLogIds.length > 0
+                    ? `${validSelectedTrashLogIds.length} sel. · `
+                    : ''}
                   {trashedLogs.length} elementi
                 </span>
               </div>
@@ -5499,6 +5592,24 @@ export function SuperadminBackend({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                        <th className="py-2.5 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Seleziona tutte le timbrature nel cestino"
+                            checked={
+                              trashedLogs.length > 0 &&
+                              validSelectedTrashLogIds.length === trashedLogs.length
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedTrashLogIds(trashedLogs.map((l) => l.id));
+                              } else {
+                                setSelectedTrashLogIds([]);
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4139] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
+                          />
+                        </th>
                         <th className="py-2.5 px-4">Data / Ora</th>
                         <th className="py-2.5 px-4">Dipendente</th>
                         <th className="py-2.5 px-4">Tipo</th>
@@ -5508,46 +5619,75 @@ export function SuperadminBackend({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {trashedLogs.map((log) => (
-                        <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
-                          <td className="py-2.5 px-4 font-mono text-slate-800 dark:text-[#F5F3EE] whitespace-nowrap">
-                            {formatDateIT(log.date)} · {formatTimeIT(log.timestampMs)}
-                          </td>
-                          <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
-                            {log.employeeName} ({log.badgeCode})
-                          </td>
-                          <td className="py-2.5 px-4 font-semibold text-slate-700 dark:text-[#B8B0A6]">
-                            {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
-                            {log.terminalName}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
-                            {log.deletedBy || 'Admin'}
-                            {log.deletedAtMs ? ` · ${formatTimeIT(log.deletedAtMs)}` : ''}
-                          </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => void handleRestoreLog(log.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                Ripristina
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmTrashAction({ kind: 'log', log })}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 border border-red-200 dark:border-red-800/50 rounded-md"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Elimina definitivamente
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {trashedLogs.map((log) => {
+                        const isChecked = validSelectedTrashLogIds.includes(log.id);
+                        return (
+                          <tr
+                            key={log.id}
+                            className={
+                              isChecked
+                                ? 'bg-red-50/50 dark:bg-red-950/20 hover:bg-red-50/80 dark:hover:bg-red-950/30'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60'
+                            }
+                          >
+                            <td className="py-2.5 pl-4 pr-2 w-10">
+                              <input
+                                type="checkbox"
+                                aria-label={`Seleziona timbratura ${log.employeeName} del ${formatDateIT(log.date)}`}
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedTrashLogIds((prev) =>
+                                      prev.includes(log.id) ? prev : [...prev, log.id]
+                                    );
+                                  } else {
+                                    setSelectedTrashLogIds((prev) =>
+                                      prev.filter((id) => id !== log.id)
+                                    );
+                                  }
+                                }}
+                                className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4139] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-2.5 px-4 font-mono text-slate-800 dark:text-[#F5F3EE] whitespace-nowrap">
+                              {formatDateIT(log.date)} · {formatTimeIT(log.timestampMs)}
+                            </td>
+                            <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
+                              {log.employeeName} ({log.badgeCode})
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-700 dark:text-[#B8B0A6]">
+                              {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
+                              {log.terminalName}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
+                              {log.deletedBy || 'Admin'}
+                              {log.deletedAtMs ? ` · ${formatTimeIT(log.deletedAtMs)}` : ''}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRestoreLog(log.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  Ripristina
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmTrashAction({ kind: 'log', log })}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 border border-red-200 dark:border-red-800/50 rounded-md"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Elimina definitivamente
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -5556,11 +5696,14 @@ export function SuperadminBackend({
 
             {/* Trashed Saved Reports */}
             <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
                   Report nel Cestino
                 </h2>
                 <span className="text-xs font-mono text-slate-500 dark:text-[#B8B0A6] tabular-nums">
+                  {validSelectedTrashReportIds.length > 0
+                    ? `${validSelectedTrashReportIds.length} sel. · `
+                    : ''}
                   {trashedReports.length} elementi
                 </span>
               </div>
@@ -5573,6 +5716,24 @@ export function SuperadminBackend({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                        <th className="py-2.5 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Seleziona tutti i report nel cestino"
+                            checked={
+                              trashedReports.length > 0 &&
+                              validSelectedTrashReportIds.length === trashedReports.length
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedTrashReportIds(trashedReports.map((r) => r.id));
+                              } else {
+                                setSelectedTrashReportIds([]);
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4139] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
+                          />
+                        </th>
                         <th className="py-2.5 px-4">Titolo Report</th>
                         <th className="py-2.5 px-4">Periodo</th>
                         <th className="py-2.5 px-4">Formato</th>
@@ -5581,42 +5742,71 @@ export function SuperadminBackend({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
-                      {trashedReports.map((rep) => (
-                        <tr key={rep.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
-                          <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                            {rep.title}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6]">
-                            {formatDateIT(rep.startDate)} → {formatDateIT(rep.endDate)}
-                          </td>
-                          <td className="py-2.5 px-4 font-mono uppercase text-slate-700 dark:text-[#E6A100]">
-                            {rep.format}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
-                            {rep.deletedBy || 'Admin'}
-                          </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => void handleRestoreReport(rep)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                Ripristina
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmTrashAction({ kind: 'report', report: rep })}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 border border-red-200 dark:border-red-800/50 rounded-md"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Elimina definitivamente
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {trashedReports.map((rep) => {
+                        const isChecked = validSelectedTrashReportIds.includes(rep.id);
+                        return (
+                          <tr
+                            key={rep.id}
+                            className={
+                              isChecked
+                                ? 'bg-red-50/50 dark:bg-red-950/20 hover:bg-red-50/80 dark:hover:bg-red-950/30'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60'
+                            }
+                          >
+                            <td className="py-2.5 pl-4 pr-2 w-10">
+                              <input
+                                type="checkbox"
+                                aria-label={`Seleziona report ${rep.title}`}
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedTrashReportIds((prev) =>
+                                      prev.includes(rep.id) ? prev : [...prev, rep.id]
+                                    );
+                                  } else {
+                                    setSelectedTrashReportIds((prev) =>
+                                      prev.filter((id) => id !== rep.id)
+                                    );
+                                  }
+                                }}
+                                className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4139] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                              {rep.title}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono text-slate-700 dark:text-[#B8B0A6]">
+                              {formatDateIT(rep.startDate)} → {formatDateIT(rep.endDate)}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono uppercase text-slate-700 dark:text-[#E6A100]">
+                              {rep.format}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
+                              {rep.deletedBy || 'Admin'}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRestoreReport(rep)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  Ripristina
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmTrashAction({ kind: 'report', report: rep })}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 border border-red-200 dark:border-red-800/50 rounded-md"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Elimina definitivamente
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -8248,9 +8438,11 @@ export function SuperadminBackend({
                   <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
                     {confirmTrashAction.kind === 'empty_trash'
                       ? 'Svuotare definitivamente il Cestino?'
-                      : confirmTrashAction.kind === 'log'
-                        ? 'Eliminare definitivamente questa timbratura?'
-                        : 'Eliminare definitivamente questo report?'}
+                      : confirmTrashAction.kind === 'delete_selected'
+                        ? 'Eliminare definitivamente gli elementi selezionati?'
+                        : confirmTrashAction.kind === 'log'
+                          ? 'Eliminare definitivamente questa timbratura?'
+                          : 'Eliminare definitivamente questo report?'}
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-[#B8B0A6] leading-relaxed">
                     {confirmTrashAction.kind === 'empty_trash' ? (
@@ -8258,6 +8450,12 @@ export function SuperadminBackend({
                         Verranno eliminati in modo irreversibile{' '}
                         <strong>{trashedLogs.length} timbrature</strong> e{' '}
                         <strong>{trashedReports.length} report</strong> presenti nel cestino. Vuoi procedere comunque?
+                      </>
+                    ) : confirmTrashAction.kind === 'delete_selected' ? (
+                      <>
+                        Verranno eliminati in modo irreversibile{' '}
+                        <strong>{validSelectedTrashLogIds.length} timbrature</strong> e{' '}
+                        <strong>{validSelectedTrashReportIds.length} report</strong> selezionati dal cestino. Vuoi procedere comunque?
                       </>
                     ) : confirmTrashAction.kind === 'log' ? (
                       <>
@@ -8295,7 +8493,9 @@ export function SuperadminBackend({
                   ? 'Eliminazione...'
                   : confirmTrashAction.kind === 'empty_trash'
                     ? 'Conferma Svuota Cestino'
-                    : 'Elimina per sempre'}
+                    : confirmTrashAction.kind === 'delete_selected'
+                      ? `Elimina selezionati (${selectedTrashCount})`
+                      : 'Elimina per sempre'}
               </button>
             </div>
           </div>
