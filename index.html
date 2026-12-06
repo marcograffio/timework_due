@@ -27,6 +27,30 @@
             document.documentElement.classList.add('dark');
             if (meta) meta.setAttribute('content', '#1D1A17');
           }
+          var updateMacStandalone = function () {
+            var ua = navigator.userAgent || '';
+            var plat = navigator.platform || '';
+            var isMac =
+              (/Mac/i.test(plat) || /Macintosh/i.test(ua)) &&
+              !/iPhone|iPad|iPod/i.test(ua) &&
+              (navigator.maxTouchPoints || 0) <= 1;
+            var isStandalone =
+              (window.matchMedia &&
+                (window.matchMedia('(display-mode: standalone)').matches ||
+                  window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+                  window.matchMedia('(display-mode: minimal-ui)').matches)) ||
+              Boolean(navigator.standalone);
+            if (isMac && isStandalone) {
+              document.documentElement.classList.add('macos-standalone');
+            } else {
+              document.documentElement.classList.remove('macos-standalone');
+            }
+          };
+          updateMacStandalone();
+          if (window.matchMedia) {
+            var mql = window.matchMedia('(display-mode: standalone)');
+            if (mql.addEventListener) mql.addEventListener('change', updateMacStandalone);
+          }
         } catch (e) {}
       })();
     </script>

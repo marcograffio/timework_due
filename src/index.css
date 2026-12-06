@@ -38,7 +38,29 @@
   }
 
   .pt-safe {
-    padding-top: env(safe-area-inset-top, 0px);
+    padding-top: max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px));
+  }
+
+  html.macos-standalone .pt-safe {
+    padding-top: max(40px, env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px));
+  }
+
+  .top-below-header {
+    top: calc(3.5rem + max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)));
+  }
+
+  html.macos-standalone .top-below-header {
+    top: calc(3.5rem + max(40px, env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)));
+  }
+
+  header button,
+  header a,
+  header input,
+  header select,
+  header [role="button"] {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+    cursor: pointer;
   }
 
   .pb-safe {

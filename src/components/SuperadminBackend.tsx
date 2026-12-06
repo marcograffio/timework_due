@@ -293,6 +293,12 @@ export function SuperadminBackend({
     text: string;
   } | null>(null);
   const [savingReport, setSavingReport] = useState(false);
+  const [createReportModalOpen, setCreateReportModalOpen] = useState(false);
+  const [modalReportStart, setModalReportStart] = useState(monthBounds.start);
+  const [modalReportEnd, setModalReportEnd] = useState(monthBounds.end);
+  const [modalReportTitle, setModalReportTitle] = useState('');
+  const [modalReportTitleCustom, setModalReportTitleCustom] = useState(false);
+  const [modalReportError, setModalReportError] = useState('');
   const [confirmTrashAction, setConfirmTrashAction] = useState<
     | { kind: 'log'; log: AttendanceLog }
     | { kind: 'report'; report: SavedReport }
@@ -757,6 +763,25 @@ export function SuperadminBackend({
   const reportPayrollRows = reportBundle.payrollRows;
   const cleanReportPayrollRows = reportBundle.cleanPayrollRows;
   const unresolvedReportAnomalies = reportBundle.unresolvedAnomalies;
+
+  const modalReportBundle = useMemo(() => {
+    if (!createReportModalOpen) return null;
+    const safeStart = modalReportStart || todayIso;
+    const safeEnd = modalReportEnd && modalReportEnd >= safeStart ? modalReportEnd : safeStart;
+    return buildReportBundleForRange(safeStart, safeEnd);
+  }, [
+    createReportModalOpen,
+    modalReportStart,
+    modalReportEnd,
+    todayIso,
+    reportEmployees,
+    reportEmpIds,
+    activeLogs,
+    leaves,
+    allSessions,
+    reportTerminalId,
+    latePenaltyConfig,
+  ]);
 
   const currentMonthAnomalies = useMemo(() => {
     const endBound = todayIso < monthBounds.end ? todayIso : monthBounds.end;
@@ -2147,12 +2172,48 @@ export function SuperadminBackend({
     }
   };
 
-  const handleCreateReport = async (): Promise<void> => {
-    const title = buildAutoReportTitle(reportStart, reportEnd);
-    await handleSaveReportSnapshot('snapshot', title, false, {
-      start: reportStart,
-      end: reportEnd,
+  const openCreateReportModal = () => {
+    const start = reportStart || monthBounds.start;
+    const end = reportEnd && reportEnd >= start ? reportEnd : start;
+    setModalReportStart(start);
+    setModalReportEnd(end);
+    setModalReportTitle(buildAutoReportTitle(start, end));
+    setModalReportTitleCustom(false);
+    setModalReportError('');
+    setCreateReportModalOpen(true);
+  };
+
+  const applyModalReportRange = (start: string, end: string) => {
+    setModalReportStart(start);
+    setModalReportEnd(end);
+    setModalReportError('');
+    if (!modalReportTitleCustom) {
+      setModalReportTitle(buildAutoReportTitle(start, end));
+    }
+  };
+
+  const handleConfirmCreateReport = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (!modalReportStart || !modalReportEnd) {
+      setModalReportError('Seleziona sia la data di inizio che la data di fine.');
+      return;
+    }
+    if (modalReportEnd < modalReportStart) {
+      setModalReportError('La data di fine deve essere uguale o successiva alla data di inizio.');
+      return;
+    }
+    setModalReportError('');
+    const title =
+      modalReportTitle.trim() || buildAutoReportTitle(modalReportStart, modalReportEnd);
+    const saved = await handleSaveReportSnapshot('snapshot', title, false, {
+      start: modalReportStart,
+      end: modalReportEnd,
     });
+    if (saved) {
+      setReportStart(modalReportStart);
+      setReportEnd(modalReportEnd);
+      setCreateReportModalOpen(false);
+    }
   };
 
   const handleDownloadArchivedReport = (
@@ -2632,7 +2693,7 @@ export function SuperadminBackend({
     <div className="min-h-[calc(100vh-57px)] flex flex-col bg-[#F7F7F5] dark:bg-[#141210] transition-colors">
       {/* Superadmin Assist Mode Banner - Sticky, high-visibility red alert */}
       {isSuperadminAssistMode && (
-        <div className="sticky top-14 z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
+        <div className="sticky top-below-header z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center shrink-0 shadow-md ring-2 ring-red-400/50">
               <AlertTriangle className="w-5 h-5 text-white animate-pulse" />
@@ -4579,11 +4640,11 @@ export function SuperadminBackend({
                   <button
                     type="button"
                     disabled={savingReport}
-                    onClick={() => void handleCreateReport()}
+                    onClick={openCreateReportModal}
                     className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-4 h-4" />
-                    {savingReport ? 'Creazione in corso...' : 'Crea Report'}
+                    Crea Report
                   </button>
                 </div>
               </div>
@@ -7197,22 +7258,23 @@ export function SuperadminBackend({
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
+          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between shrink-0">
+              <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
                 Registra Assenza, Malattia o Infortunio
               </h3>
               <button
                 type="button"
                 onClick={() => setLeaveModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-[#B8B0A6]"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-[#B8B0A6] dark:hover:text-[#F5F3EE] rounded-lg"
+                aria-label="Chiudi finestra"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateAdminLeave} className="p-5 space-y-4">
+            <form onSubmit={handleCreateAdminLeave} className="p-5 space-y-4 overflow-y-auto">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                   Dipendente
                 </label>
                 <select
@@ -7224,7 +7286,7 @@ export function SuperadminBackend({
                       employeeId: e.target.value,
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                 >
                   {employees.map((e) => (
                     <option key={e.id} value={e.id}>
@@ -7234,7 +7296,7 @@ export function SuperadminBackend({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                   Tipologia
                 </label>
                 <select
@@ -7245,7 +7307,7 @@ export function SuperadminBackend({
                       type: e.target.value as LeaveType,
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                 >
                   <option value="malattia">Malattia (INPS)</option>
                   <option value="infortunio">Infortunio (INAIL)</option>
@@ -7256,7 +7318,7 @@ export function SuperadminBackend({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                     Dal
                   </label>
                   <input
@@ -7290,11 +7352,11 @@ export function SuperadminBackend({
                           : {}),
                       });
                     }}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                     Al
                   </label>
                   <input
@@ -7328,7 +7390,7 @@ export function SuperadminBackend({
                           : {}),
                       });
                     }}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                   />
                 </div>
               </div>
@@ -7346,10 +7408,10 @@ export function SuperadminBackend({
                   : 8;
                 return (
                   <div className="space-y-3">
-                    <span className="block text-xs font-medium text-slate-700">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
                       Riposi o permessi parziali nel periodo (es. mezza giornata / ore spezzate)
                     </span>
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {range.map((d) => {
                         const isRest = adminExcludedDates.includes(d.iso);
                         return (
@@ -7370,10 +7432,10 @@ export function SuperadminBackend({
                                 hours: String(Number(finalH.toFixed(1))),
                               }));
                             }}
-                            className={`px-2 py-1 text-[11px] font-medium rounded-md border ${
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
                               isRest
-                                ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700/60'
+                                : 'bg-slate-100 dark:bg-[#26221E] text-slate-800 dark:text-[#F5F3EE] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
                             }`}
                           >
                             {d.shortDay} {d.dayNum}/{d.monthNum} {isRest ? '(Riposo)' : ''}
@@ -7382,8 +7444,8 @@ export function SuperadminBackend({
                       })}
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs">
-                      <span className="text-slate-600">
+                    <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl px-3.5 py-2.5 text-xs">
+                      <span className="text-slate-700 dark:text-[#B8B0A6] font-medium">
                         Ore extra da sottrarre (es. 4h per mezza giornata):
                       </span>
                       <input
@@ -7403,14 +7465,14 @@ export function SuperadminBackend({
                             hours: String(Number(finalH.toFixed(1))),
                           }));
                         }}
-                        className="w-20 px-2 py-1 text-xs font-mono border border-slate-200 rounded bg-white"
+                        className="w-20 px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                       />
                     </div>
                   </div>
                 );
               })()}
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                   Ore Totali
                 </label>
                 <input
@@ -7426,11 +7488,11 @@ export function SuperadminBackend({
                       hours: e.target.value,
                     })
                   }
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                   Codice Protocollo INPS / Pratica INAIL (opzionale)
                 </label>
                 <input
@@ -7444,11 +7506,11 @@ export function SuperadminBackend({
                     })
                   }
                   placeholder="Es. PUC-987654"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] placeholder:text-slate-400 dark:placeholder:text-[#787067] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                   Note
                 </label>
                 <input
@@ -7461,21 +7523,22 @@ export function SuperadminBackend({
                       notes: e.target.value,
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  placeholder="Eventuali note aggiuntive"
+                  className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] placeholder:text-slate-400 dark:placeholder:text-[#787067] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                 />
               </div>
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-[#332D27]">
                 <button
                   type="button"
                   onClick={() => setLeaveModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg"
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-xl transition-colors"
                 >
                   Annulla
                 </button>
                 <button
                   type="submit"
                   disabled={savingAdminLeave}
-                  className="px-4 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50"
+                  className="px-5 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 disabled:opacity-50 transition-opacity"
                 >
                   {savingAdminLeave ? 'Salvataggio...' : 'Salva e Approva'}
                 </button>
@@ -7938,6 +8001,230 @@ export function SuperadminBackend({
                 Chiudi
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* CREA REPORT MODAL (SELECT DATE RANGE & CREATE ARCHIVE REPORT) */}
+      {createReportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-report-modal-title"
+        >
+          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3">
+              <div>
+                <h3
+                  id="create-report-modal-title"
+                  className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]"
+                >
+                  Crea Report Presenze
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
+                  Seleziona le date desiderate. Dopo la creazione potrai esportarlo in CSV, Excel o PDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateReportModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                aria-label="Chiudi finestra Crea Report"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleConfirmCreateReport(e)} className="p-5 space-y-4">
+              {/* Quick Period Presets */}
+              <div>
+                <span className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-2">
+                  Scelta rapida periodo
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyModalReportRange(todayIso, todayIso)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      modalReportStart === todayIso && modalReportEnd === todayIso
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                    }`}
+                  >
+                    Giornaliero (Oggi)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyModalReportRange(weekBounds.start, weekBounds.end)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      modalReportStart === weekBounds.start && modalReportEnd === weekBounds.end
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                    }`}
+                  >
+                    Settimanale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = getMonthBounds();
+                      applyModalReportRange(cur.start, cur.end);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      modalReportStart === monthBounds.start && modalReportEnd === monthBounds.end
+                        ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                        : 'text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                    }`}
+                  >
+                    Mensile (Corrente)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prev = getPreviousMonthBounds();
+                      applyModalReportRange(prev.start, prev.end);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-200 dark:hover:bg-[#332D27]"
+                  >
+                    Mese scorso
+                  </button>
+                </div>
+              </div>
+
+              {/* Date Pickers */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="modal-report-start"
+                    className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5"
+                  >
+                    Data Inizio (Dal)
+                  </label>
+                  <input
+                    id="modal-report-start"
+                    type="date"
+                    required
+                    value={modalReportStart}
+                    onClick={openNativeDatePicker}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      const nextEnd =
+                        modalReportEnd && modalReportEnd >= nextStart
+                          ? modalReportEnd
+                          : nextStart;
+                      applyModalReportRange(nextStart, nextEnd);
+                    }}
+                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="modal-report-end"
+                    className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5"
+                  >
+                    Data Fine (Al)
+                  </label>
+                  <input
+                    id="modal-report-end"
+                    type="date"
+                    required
+                    value={modalReportEnd}
+                    min={modalReportStart || undefined}
+                    onClick={openNativeDatePicker}
+                    onChange={(e) => {
+                      const nextEnd = e.target.value;
+                      applyModalReportRange(modalReportStart, nextEnd);
+                    }}
+                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                  />
+                </div>
+              </div>
+
+              {/* Optional Custom Title */}
+              <div>
+                <label
+                  htmlFor="modal-report-title"
+                  className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5"
+                >
+                  Titolo Report
+                </label>
+                <input
+                  id="modal-report-title"
+                  type="text"
+                  maxLength={120}
+                  value={modalReportTitle}
+                  onChange={(e) => {
+                    setModalReportTitle(e.target.value);
+                    setModalReportTitleCustom(true);
+                  }}
+                  placeholder="Es. Report Mensile Dicembre"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                />
+              </div>
+
+              {/* Live Preview Box */}
+              {modalReportBundle && modalReportStart && modalReportEnd && modalReportEnd >= modalReportStart && (
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800 dark:text-[#F5F3EE]">
+                      Anteprima {formatReportPeriodKindLabel(detectReportPeriodKind(modalReportStart, modalReportEnd))}
+                    </span>
+                    <span className="font-mono text-slate-600 dark:text-[#B8B0A6]">
+                      {modalReportStart === modalReportEnd
+                        ? formatDateIT(modalReportStart)
+                        : `${formatDateIT(modalReportStart)} → ${formatDateIT(modalReportEnd)}`}
+                    </span>
+                  </div>
+                  <div className="text-slate-600 dark:text-[#B8B0A6]">
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {modalReportBundle.summaries.length}
+                    </strong>{' '}
+                    dipendenti ·{' '}
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {modalReportBundle.sessions.length}
+                    </strong>{' '}
+                    sessioni ·{' '}
+                    <strong className="text-slate-900 dark:text-[#F5F3EE]">
+                      {modalReportBundle.summaries
+                        .reduce((acc, s) => acc + s.workedHours, 0)
+                        .toFixed(1)}
+                      h
+                    </strong>{' '}
+                    lavorate
+                  </div>
+                  {modalReportBundle.unresolvedAnomalies.length > 0 && (
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                      Nota: {modalReportBundle.unresolvedAnomalies.length} anomalie aperte verranno escluse automaticamente dal tracciato buste paga.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {modalReportError && (
+                <div className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-xl p-3">
+                  {modalReportError}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-200 dark:border-[#332D27] flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCreateReportModalOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] hover:bg-slate-200 dark:hover:bg-[#332D27] rounded-xl transition-colors"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReport}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 disabled:opacity-50 rounded-xl transition-opacity"
+                >
+                  <Plus className="w-4 h-4" />
+                  {savingReport ? 'Creazione in corso...' : 'Crea Report'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
