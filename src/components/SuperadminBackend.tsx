@@ -106,6 +106,7 @@ import {
   validationStatusLabel,
 } from '../utils/calculations';
 import {
+  exportPunchesExcel,
   exportReportCSV,
   exportReportExcel,
   exportReportPDF,
@@ -319,6 +320,8 @@ export function SuperadminBackend({
   const [reportEmpId, setReportEmpId] = useState<string>('all');
   const [reportDept, setReportDept] = useState<string>('all');
   const [reportTerminalId, setReportTerminalId] = useState<string>('all');
+  const [exportPunchesOnly, setExportPunchesOnly] = useState<boolean>(false);
+  const [punchExportEmployeeId, setPunchExportEmployeeId] = useState<string>('all');
 
   // Live TOTP display state per terminal
   const [totpByTerminal, setTotpByTerminal] = useState<
@@ -680,6 +683,12 @@ export function SuperadminBackend({
       ),
     [employees]
   );
+
+  const validPunchExportEmployeeId =
+    punchExportEmployeeId === 'all' ||
+    sortedCompanyEmployees.some((e) => e.id === punchExportEmployeeId)
+      ? punchExportEmployeeId
+      : 'all';
 
   const isForgottenCloseNote = (text?: string) =>
     Boolean(text && text.toLowerCase().includes('chiusura dimenticata'));
@@ -2370,10 +2379,39 @@ export function SuperadminBackend({
     }
   };
 
+  const handleExportPunchesExcelForRange = (startDate: string, endDate: string) => {
+    const safeEnd = endDate >= startDate ? endDate : startDate;
+    const targetEmployees =
+      validPunchExportEmployeeId === 'all'
+        ? sortedCompanyEmployees
+        : sortedCompanyEmployees.filter((e) => e.id === validPunchExportEmployeeId);
+    const targetEmpIds = new Set(targetEmployees.map((e) => e.id));
+    const scopedSessions = allSessions.filter(
+      (s) =>
+        targetEmpIds.has(s.employeeId) &&
+        s.date >= startDate &&
+        s.date <= safeEnd &&
+        (reportTerminalId === 'all' ||
+          s.inTerminalId === reportTerminalId ||
+          s.outTerminalId === reportTerminalId)
+    );
+    exportPunchesExcel(
+      targetEmployees,
+      scopedSessions,
+      startDate,
+      safeEnd,
+      validPunchExportEmployeeId
+    );
+  };
+
   const handleDownloadArchivedReport = (
     rep: SavedReport,
     format: 'xlsx' | 'pdf' | 'csv'
   ) => {
+    if (format === 'xlsx' && exportPunchesOnly) {
+      handleExportPunchesExcelForRange(rep.startDate, rep.endDate);
+      return;
+    }
     const bundle = buildReportBundleForRange(rep.startDate, rep.endDate);
     if (format === 'xlsx') {
       exportReportExcel(
@@ -4747,9 +4785,9 @@ export function SuperadminBackend({
                     className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                   >
                     <option value="all">Tutti i dipendenti</option>
-                    {employees.map((e) => (
+                    {sortedCompanyEmployees.map((e) => (
                       <option key={e.id} value={e.id}>
-                        {e.firstName} {e.lastName} ({e.badgeCode})
+                        {e.lastName} {e.firstName} ({e.badgeCode})
                       </option>
                     ))}
                   </select>
@@ -4875,7 +4913,7 @@ export function SuperadminBackend({
                       Report Creati (Archivio &amp; Esportazione)
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                      Esporta ogni report creato in CSV, Excel o PDF (file unico ordinato e diviso per dipendente). Se eliminato finisce nel Cestino.
+                      L&rsquo;export standard crea un file pulito Buste Paga ordinato per dipendente (senza timbrature). Attiva il flag sotto per esportare invece il file dedicato Timbrature 1–31.
                     </p>
                   </div>
                 </div>
@@ -4894,6 +4932,55 @@ export function SuperadminBackend({
                   )}
                 </div>
               </div>
+
+              {/* Dedicated Punches Export Flag + Dynamic Employee Dropdown */}
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#332D27] bg-slate-50/70 dark:bg-[#26221E]/70 flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={exportPunchesOnly}
+                    onChange={(e) => setExportPunchesOnly(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 dark:border-[#4A423A] text-emerald-700 focus:ring-emerald-600/30"
+                  />
+                  <div>
+                    <span className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                      Esporta le timbrature (file Excel dedicato giorni 1–31 con doppie entrate/uscite)
+                    </span>
+                    <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6]">
+                      Quando attivo, l&rsquo;esportazione Excel genera solo il foglio presenze timbrate diviso per dipendente.
+                    </p>
+                  </div>
+                </label>
+
+                {exportPunchesOnly && (
+                  <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                    <select
+                      aria-label="Seleziona dipendente per esportazione timbrature"
+                      value={validPunchExportEmployeeId}
+                      onChange={(e) => setPunchExportEmployeeId(e.target.value)}
+                      className="px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700 min-w-[220px]"
+                    >
+                      <option value="all">
+                        Tutti i dipendenti ({sortedCompanyEmployees.length})
+                      </option>
+                      {sortedCompanyEmployees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.lastName} {emp.firstName} ({emp.badgeCode})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleExportPunchesExcelForRange(reportStart, reportEnd)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      Scarica Excel Timbrature ({formatDateIT(reportStart)} – {formatDateIT(reportEnd)})
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {activeReports.length === 0 ? (
                 <p className="p-6 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
                   Nessun report ancora creato. Seleziona le date desiderate qui sopra e clicca &ldquo;Crea Report&rdquo;.
@@ -4938,7 +5025,7 @@ export function SuperadminBackend({
                                 type="button"
                                 onClick={() => handleDownloadArchivedReport(rep, 'csv')}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] hover:bg-slate-100 dark:hover:bg-[#332D27] rounded-md"
-                                title="Esporta report in CSV per questo periodo"
+                                title="Esporta report Buste Paga in CSV per questo periodo"
                               >
                                 <Download className="w-3 h-3" />
                                 Esporta CSV
@@ -4947,10 +5034,14 @@ export function SuperadminBackend({
                                 type="button"
                                 onClick={() => handleDownloadArchivedReport(rep, 'xlsx')}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
-                                title="Esporta report in Excel (.xlsx) per questo periodo"
+                                title={
+                                  exportPunchesOnly
+                                    ? 'Esporta file Excel dedicato alle sole Timbrature (1-31) per questo periodo'
+                                    : 'Esporta report Buste Paga pulito in Excel (.xlsx) per questo periodo'
+                                }
                               >
                                 <FileSpreadsheet className="w-3 h-3" />
-                                Esporta Excel
+                                {exportPunchesOnly ? 'Esporta Timbrature Excel' : 'Esporta Excel'}
                               </button>
                               <button
                                 type="button"
