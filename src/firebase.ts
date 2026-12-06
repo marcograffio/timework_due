@@ -224,11 +224,10 @@ export async function provisionEmployeeAuthAccount(
   }
 }
 
-export const BOOTSTRAP_SUPERADMIN_EMAIL = 'marco.madison@gmail.com';
+export const BOOTSTRAP_SUPERADMIN_EMAIL = 'marcomadison@gmail.com';
 export const BOOTSTRAP_SUPERADMIN_EMAILS = [
-  'marco.madison@gmail.com',
   'marcomadison@gmail.com',
-  'marcocanullo@gmail.com',
+  'marco.madison@gmail.com',
 ] as const;
 
 export function isBootstrapSuperadminEmail(

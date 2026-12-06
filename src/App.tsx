@@ -359,6 +359,21 @@ function writeCachedSessionProfile(
   }
 }
 
+function pickPreferredEmployee(list: Employee[]): Employee | null {
+  if (list.length === 0) return null;
+  if (list.length === 1) return list[0];
+  const score = (e: Employee): number => {
+    let s = 0;
+    if (e.role !== 'superadmin' && e.badgeCode !== 'ADM-001') s += 100;
+    if (e.status === 'active') s += 20;
+    else if (e.status === 'pending') s += 10;
+    if (e.companyId && e.companyId !== 'main') s += 5;
+    if (e.uid) s += 2;
+    return s;
+  };
+  return [...list].sort((a, b) => score(b) - score(a))[0] ?? list[0];
+}
+
 type TimedResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<TimedResult<T>> {
@@ -635,11 +650,15 @@ function AppContent() {
     const cached = readCachedSessionProfile(user.uid);
 
     if (cached) {
-      if (cached.employee) {
+      if (
+        cached.employee &&
+        (isBootstrapSuperadmin ||
+          (cached.employee.role !== 'superadmin' && cached.employee.badgeCode !== 'ADM-001'))
+      ) {
         setMyEmployee(cached.employee);
         setEmployeeChecked(true);
       }
-      if (cached.companyAdminAllowed) {
+      if (cached.companyAdminAllowed && (isBootstrapSuperadmin || cached.resolvedAdminCompany)) {
         setResolvedAdminCompany(cached.resolvedAdminCompany);
         setCompanyAdminAllowed(true);
         setCompanyAdminResolved(true);
@@ -837,9 +856,9 @@ function AppContent() {
 
         const adminExists = !adminSettled.timedOut && adminSettled.value.exists();
         if (adminExists) {
-          allowedAdmin = true;
-          const adminData = adminSettled.value.data() as { companyId?: string };
+          const adminData = adminSettled.value.data() as { companyId?: string; role?: string };
           if (adminData.companyId) {
+            allowedAdmin = true;
             try {
               const compRes = await withTimeout(
                 getDoc(doc(db, 'companies', adminData.companyId)),
@@ -854,6 +873,8 @@ function AppContent() {
             } catch {
               // ignore if company doc unreadable
             }
+          } else if (adminData.role === 'superadmin' && isBootstrapSuperadminEmail(user.email)) {
+            allowedAdmin = true;
           }
         }
         if (!matchedCompany && !compByEmailSettled.timedOut && !compByEmailSettled.value.empty) {
@@ -906,18 +927,42 @@ function AppContent() {
             )
           : null;
 
-        const byUidRes = await byUidPromise;
-        if (!byUidRes.timedOut && !byUidRes.value.empty) {
-          const d = byUidRes.value.docs[0];
-          const empData = d.data() as Omit<Employee, 'id'>;
-          if (empData.status === 'pending') {
-            empData.status = 'active';
-            void updateDoc(doc(db, 'employees', d.id), {
-              status: 'active',
-              updatedAt: serverTimestamp(),
-            }).catch(() => {});
+        const [byUidRes, byEmailRes] = await Promise.all([
+          byUidPromise,
+          byEmailPromise ?? Promise.resolve({ timedOut: false as const, value: null }),
+        ]);
+
+        const mergedDocsMap = new Map<string, Employee>();
+        if (!byUidRes.timedOut) {
+          for (const d of byUidRes.value.docs) {
+            mergedDocsMap.set(d.id, { id: d.id, ...(d.data() as Omit<Employee, 'id'>) });
           }
-          const resolvedEmp: Employee = { id: d.id, ...empData };
+        }
+        if (!byEmailRes.timedOut && byEmailRes.value) {
+          for (const d of byEmailRes.value.docs) {
+            if (!mergedDocsMap.has(d.id)) {
+              mergedDocsMap.set(d.id, { id: d.id, ...(d.data() as Omit<Employee, 'id'>) });
+            }
+          }
+        }
+
+        const preferredEmp = pickPreferredEmployee(Array.from(mergedDocsMap.values()));
+        if (preferredEmp) {
+          const resolvedEmp: Employee = { ...preferredEmp, uid: preferredEmp.uid || user.uid };
+          const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+          let needsUpdate = false;
+          if (!preferredEmp.uid) {
+            updates.uid = user.uid;
+            needsUpdate = true;
+          }
+          if (preferredEmp.status === 'pending') {
+            updates.status = 'active';
+            resolvedEmp.status = 'active';
+            needsUpdate = true;
+          }
+          if (needsUpdate) {
+            void updateDoc(doc(db, 'employees', preferredEmp.id), updates).catch(() => {});
+          }
           writeCachedSessionProfile(user.uid, { employee: resolvedEmp });
           if (!cancelled) {
             setMyEmployee(resolvedEmp);
@@ -927,31 +972,6 @@ function AppContent() {
         }
 
         if (byEmailPromise) {
-          const byEmailRes = await byEmailPromise;
-          if (!byEmailRes.timedOut && !byEmailRes.value.empty) {
-            const d = byEmailRes.value.docs[0];
-            const data = d.data() as Omit<Employee, 'id'>;
-            const resolvedEmp: Employee = { id: d.id, ...data, uid: user.uid };
-            const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
-            if (!data.uid) {
-              updates.uid = user.uid;
-            }
-            if (data.status === 'pending') {
-              updates.status = 'active';
-              data.status = 'active';
-              resolvedEmp.status = 'active';
-            }
-            if (!data.uid || updates.status) {
-              void updateDoc(doc(db, 'employees', d.id), updates).catch(() => {});
-            }
-            writeCachedSessionProfile(user.uid, { employee: resolvedEmp });
-            if (!cancelled) {
-              setMyEmployee(resolvedEmp);
-              setEmployeeChecked(true);
-            }
-            return;
-          }
-
           if (byUidRes.timedOut && byEmailRes.timedOut) {
             if (!cancelled) {
               if (!cached?.employee && portalRoute === 'employee') {
@@ -1260,7 +1280,15 @@ function AppContent() {
           ...(d.data() as Omit<Employee, 'id'>),
         }));
         setEmployees(list);
-        const mine = list.find((e) => e.uid === user.uid) ?? null;
+        const userEmailLower = (user.email || '').toLowerCase();
+        const mine =
+          pickPreferredEmployee(
+            list.filter(
+              (e) =>
+                e.uid === user.uid ||
+                (userEmailLower && e.email?.toLowerCase() === userEmailLower)
+            )
+          ) ?? null;
         if (mine) {
           setMyEmployee(mine);
           writeCachedSessionProfile(user.uid, { employee: mine });
@@ -1642,6 +1670,9 @@ function AppContent() {
     setAuthErrorCode('');
     setAuthNotice('');
     setSessionError(null);
+    setLoginEmail('');
+    setLoginPassword('');
+    setLoginConfirmPassword('');
     setPersonalPassNew('');
     setPersonalPassConfirm('');
     setPersonalPassCurrent('');
@@ -1666,6 +1697,12 @@ function AppContent() {
     setLogs([]);
     setLeaves([]);
     setCompanies([]);
+
+    // Sempre ritorno all'App Dipendenti (/) dopo l'uscita (fondamentale su PWA senza barra indirizzi)
+    setPortalRoute('employee');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
 
     const task = (async () => {
       try {
@@ -1693,7 +1730,7 @@ function AppContent() {
       const res = await signInWithPopup(auth, googleProvider);
       if (res.user) {
         applyAuthenticatedUser(res.user);
-        if (isBootstrapSuperadminEmail(res.user.email) && portalRoute === 'superadmin') {
+        if (isBootstrapSuperadminEmail(res.user.email) && portalRoute !== 'company_admin') {
           setPortalRoute('superadmin');
           window.history.replaceState(null, '', '/superadmin');
         }
@@ -1832,7 +1869,7 @@ function AppContent() {
       } else {
         const cred = await signInWithEmailAndPassword(auth, trimmedEmail, loginPassword);
         applyAuthenticatedUser(cred.user);
-        if (isBootstrapSuperadminEmail(trimmedEmail) && portalRoute === 'superadmin') {
+        if (isBootstrapSuperadminEmail(trimmedEmail) && portalRoute !== 'company_admin') {
           setPortalRoute('superadmin');
           window.history.replaceState(null, '', '/superadmin');
         }
@@ -2409,7 +2446,7 @@ function AppContent() {
                   />
                   {emailMode === 'signup' && isSuperadminRoute && (
                     <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
-                      Email abilitate per Superadmin Master: marco.madison@gmail.com, marcomadison@gmail.com, marcocanullo@gmail.com
+                      Email abilitate per Superadmin Master: {BOOTSTRAP_SUPERADMIN_EMAILS.join(', ')}
                     </p>
                   )}
                 </div>
@@ -2558,7 +2595,15 @@ function AppContent() {
                 >
                   Privacy GDPR &amp; Garante Lavoro
                 </button>
-                <a href="/" className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] hover:underline">
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setPortalRoute('employee');
+                    window.history.pushState(null, '', '/');
+                  }}
+                  className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] hover:underline"
+                >
                   App Dipendenti →
                 </a>
               </div>
@@ -3443,6 +3488,11 @@ function AppContent() {
               <div className="flex flex-col sm:flex-row gap-2 pt-2">
                 <a
                   href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setPortalRoute('employee');
+                    window.history.pushState(null, '', '/');
+                  }}
                   className="flex-1 min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl"
                 >
                   Vai all’App Dipendenti
@@ -3523,6 +3573,11 @@ function AppContent() {
               <div className="flex flex-col sm:flex-row gap-2 pt-2">
                 <a
                   href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setPortalRoute('employee');
+                    window.history.pushState(null, '', '/');
+                  }}
                   className="flex-1 min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-[#D63F34] rounded-xl"
                 >
                   Vai all’App Dipendenti

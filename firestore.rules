@@ -19,9 +19,8 @@ service cloud.firestore {
     function isBootstrapAdmin() {
       return isVerifiedUser() &&
         request.auth.token.email in [
-          'marco.madison@gmail.com',
           'marcomadison@gmail.com',
-          'marcocanullo@gmail.com'
+          'marco.madison@gmail.com'
         ];
     }
 
