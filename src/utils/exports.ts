@@ -15,6 +15,7 @@ import {
   formatIsoDate,
   formatMinutesAsHHMM,
   formatTimeIT,
+  getCompanyClosureForWeekday,
   leaveTypeLabel,
   listDatesInRange,
   validationStatusLabel,
@@ -421,6 +422,34 @@ function formatSessionEndTime(sess: WorkSession): string {
   return outIso !== sess.date ? `${baseTime} (+1g)` : baseTime;
 }
 
+function getDayRestMarker(
+  empId: string,
+  dayIso: string,
+  weekday: number,
+  company: { closureFullDays?: number[]; closureHalfDays?: number[] } | undefined,
+  leaves: LeaveRequest[]
+): { marker: '' | 'R' | 'R (1/2)'; note: string } {
+  const hasApprovedRiposo = leaves.some(
+    (lv) =>
+      lv.employeeId === empId &&
+      lv.status === 'approved' &&
+      lv.type === 'riposo' &&
+      lv.startDate <= dayIso &&
+      lv.endDate >= dayIso
+  );
+  if (hasApprovedRiposo) {
+    return { marker: 'R', note: 'R · Riposo' };
+  }
+  const closure = getCompanyClosureForWeekday(company, weekday);
+  if (closure === 'full') {
+    return { marker: 'R', note: 'R · Riposo / Chiusura aziendale' };
+  }
+  if (closure === 'half') {
+    return { marker: 'R (1/2)', note: 'R (1/2) · Chiusura mezza giornata' };
+  }
+  return { marker: '', note: '' };
+}
+
 /**
  * Dedicated Excel export containing ONLY employee punch records,
  * formatted cleanly with employee header, days 1..31 on the left,
@@ -431,7 +460,9 @@ export function exportPunchesExcel(
   sessions: WorkSession[],
   startDate: string,
   endDate: string,
-  selectedEmployeeId: string = 'all'
+  selectedEmployeeId: string = 'all',
+  company?: CompanySettings,
+  leaves: LeaveRequest[] = []
 ): void {
   const wb = XLSX.utils.book_new();
   const safeEnd = endDate >= startDate ? endDate : startDate;
@@ -501,6 +532,7 @@ export function exportPunchesExcel(
 
       for (const day of days) {
         const dayShifts = sessionsByDate.get(day.iso) || [];
+        const restInfo = getDayRestMarker(emp.id, day.iso, day.weekday, company, leaves);
         const timeCells: string[] = [];
         let dayMinutes = 0;
         const dayNotes: string[] = [];
@@ -516,9 +548,15 @@ export function exportPunchesExcel(
             if (shift.note && shift.note.trim()) {
               dayNotes.push(shift.note.trim());
             }
+          } else if (i === 0 && dayShifts.length === 0 && restInfo.marker) {
+            timeCells.push(restInfo.marker, restInfo.marker);
           } else {
             timeCells.push('', '');
           }
+        }
+
+        if (restInfo.note) {
+          dayNotes.push(restInfo.note);
         }
 
         totalEmpMinutes += dayMinutes;
@@ -527,7 +565,11 @@ export function exportPunchesExcel(
           day.dayNum,
           `${day.shortDay} ${formatDateIT(day.iso)}`,
           ...timeCells,
-          dayMinutes > 0 ? formatMinutesAsHHMM(dayMinutes) : '',
+          dayMinutes > 0
+            ? formatMinutesAsHHMM(dayMinutes)
+            : dayShifts.length === 0 && restInfo.marker
+              ? restInfo.marker
+              : '',
           uniqueNotes.join(' · '),
         ]);
       }
@@ -769,7 +811,9 @@ export function exportEmployeePunchesCSV(
   employee: Employee,
   sessions: WorkSession[],
   startDate: string,
-  endDate: string
+  endDate: string,
+  company?: CompanySettings,
+  leaves: LeaveRequest[] = []
 ): void {
   const safeEnd = endDate >= startDate ? endDate : startDate;
   const days = listDatesInRange(startDate, safeEnd, 366);
@@ -806,6 +850,7 @@ export function exportEmployeePunchesCSV(
 
   for (const day of days) {
     const dayShifts = byDate.get(day.iso) || [];
+    const restInfo = getDayRestMarker(employee.id, day.iso, day.weekday, company, leaves);
     const timeCells: string[] = [];
     let dayMin = 0;
     const dayNotes: string[] = [];
@@ -817,9 +862,15 @@ export function exportEmployeePunchesCSV(
         timeCells.push(formatTimeIT(sh.inTimeMs), formatSessionEndTime(sh));
         if (!sh.isOpen) dayMin += sh.workedMinutes || 0;
         if (sh.note?.trim()) dayNotes.push(sh.note.trim());
+      } else if (i === 0 && dayShifts.length === 0 && restInfo.marker) {
+        timeCells.push(restInfo.marker, restInfo.marker);
       } else {
         timeCells.push('', '');
       }
+    }
+
+    if (restInfo.note) {
+      dayNotes.push(restInfo.note);
     }
 
     totalMinutes += dayMin;
@@ -828,7 +879,11 @@ export function exportEmployeePunchesCSV(
         day.dayNum,
         `${day.shortDay} ${formatDateIT(day.iso)}`,
         ...timeCells,
-        dayMin > 0 ? formatMinutesAsHHMM(dayMin) : '',
+        dayMin > 0
+          ? formatMinutesAsHHMM(dayMin)
+          : dayShifts.length === 0 && restInfo.marker
+            ? restInfo.marker
+            : '',
         Array.from(new Set(dayNotes)).join(' · '),
       ]
         .map(escapeCsvCell)
@@ -863,7 +918,8 @@ export function exportEmployeePunchesPDF(
   employee: Employee,
   sessions: WorkSession[],
   startDate: string,
-  endDate: string
+  endDate: string,
+  leaves: LeaveRequest[] = []
 ): void {
   const safeEnd = endDate >= startDate ? endDate : startDate;
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -909,6 +965,7 @@ export function exportEmployeePunchesPDF(
 
   const body = days.map((day) => {
     const dayShifts = byDate.get(day.iso) || [];
+    const restInfo = getDayRestMarker(employee.id, day.iso, day.weekday, company, leaves);
     const timeCells: string[] = [];
     let dayMin = 0;
     const dayNotes: string[] = [];
@@ -920,9 +977,15 @@ export function exportEmployeePunchesPDF(
         timeCells.push(formatTimeIT(sh.inTimeMs), formatSessionEndTime(sh));
         if (!sh.isOpen) dayMin += sh.workedMinutes || 0;
         if (sh.note?.trim()) dayNotes.push(sh.note.trim());
+      } else if (i === 0 && dayShifts.length === 0 && restInfo.marker) {
+        timeCells.push(restInfo.marker, restInfo.marker);
       } else {
         timeCells.push('', '');
       }
+    }
+
+    if (restInfo.note) {
+      dayNotes.push(restInfo.note);
     }
 
     totalMinutes += dayMin;
@@ -930,7 +993,11 @@ export function exportEmployeePunchesPDF(
       String(day.dayNum),
       `${day.shortDay} ${formatDateIT(day.iso)}`,
       ...timeCells,
-      dayMin > 0 ? formatMinutesAsHHMM(dayMin) : '',
+      dayMin > 0
+        ? formatMinutesAsHHMM(dayMin)
+        : dayShifts.length === 0 && restInfo.marker
+          ? restInfo.marker
+          : '',
       Array.from(new Set(dayNotes)).join(' · '),
     ];
   });

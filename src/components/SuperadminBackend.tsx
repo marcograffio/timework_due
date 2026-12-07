@@ -97,11 +97,13 @@ import {
   computeEmployeeSummary,
   contractTypeLabel,
   countCalendarDays,
+  formatCompanyClosuresSummary,
   formatDateIT,
   formatHours,
   formatIsoDate,
   formatMinutesAsHHMM,
   formatTimeIT,
+  getCompanyClosureForWeekday,
   getDefaultRestDays,
   type LatePenaltyConfig,
   getMonthBounds,
@@ -136,6 +138,7 @@ import {
   COMPANY_CONTROL_CLASS,
   COMPANY_LABEL_CLASS,
   CompanyAddressAndContactsFields,
+  CompanyWeeklyClosuresSelector,
 } from './CompanyProfileFormFields';
 import { QrCodeDisplay } from './QrCodeDisplay';
 
@@ -542,6 +545,12 @@ export function SuperadminBackend({
       leaveAutoExcludeRestDays: Boolean(
         companyTenant?.leaveAutoExcludeRestDays ?? company.leaveAutoExcludeRestDays ?? true
       ),
+      closureFullDays: Array.isArray(companyTenant?.closureFullDays ?? company.closureFullDays)
+        ? [...(companyTenant?.closureFullDays ?? company.closureFullDays ?? [])]
+        : [],
+      closureHalfDays: Array.isArray(companyTenant?.closureHalfDays ?? company.closureHalfDays)
+        ? [...(companyTenant?.closureHalfDays ?? company.closureHalfDays ?? [])]
+        : [],
     };
   };
 
@@ -845,7 +854,8 @@ export function SuperadminBackend({
       safeEnd,
       reportTerminalId,
       Date.now(),
-      latePenaltyConfig
+      latePenaltyConfig,
+      company
     );
     const cleanPayrollRows = getCleanPayrollRows(payrollRows);
     const unresolvedAnomalies = payrollRows.filter((r) => !r.isClean);
@@ -873,6 +883,7 @@ export function SuperadminBackend({
       reportEnd,
       reportTerminalId,
       latePenaltyConfig,
+      company,
     ]
   );
 
@@ -900,6 +911,7 @@ export function SuperadminBackend({
     allSessions,
     reportTerminalId,
     latePenaltyConfig,
+    company,
   ]);
 
   const currentMonthAnomalies = useMemo(() => {
@@ -912,10 +924,11 @@ export function SuperadminBackend({
       endBound,
       'all',
       Date.now(),
-      latePenaltyConfig
+      latePenaltyConfig,
+      company
     );
     return rows.filter((r) => !r.isClean);
-  }, [employees, activeLogs, leaves, monthBounds, todayIso, latePenaltyConfig]);
+  }, [employees, activeLogs, leaves, monthBounds, todayIso, latePenaltyConfig, company]);
 
   const sessionByLogId = useMemo(() => {
     const map = new Map<
@@ -2486,7 +2499,9 @@ export function SuperadminBackend({
       scopedSessions,
       startDate,
       safeEnd,
-      validPunchExportEmployeeId
+      validPunchExportEmployeeId,
+      company,
+      leaves
     );
   };
 
@@ -2704,6 +2719,7 @@ export function SuperadminBackend({
     e.preventDefault();
     const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
     if (!emp) return;
+    const isRiposo = adminLeaveForm.type === 'riposo';
     const isHourlyPermit =
       adminLeaveForm.type === 'permesso' && activeLeavePermitMode === 'hours_only';
     const effectiveEndDate = isHourlyPermit
@@ -2716,8 +2732,8 @@ export function SuperadminBackend({
       });
       return;
     }
-    const hrs = Number(adminLeaveForm.hours);
-    if (!Number.isFinite(hrs) || hrs <= 0 || (isHourlyPermit && hrs > 24)) {
+    const hrs = isRiposo ? 0 : Number(adminLeaveForm.hours);
+    if (!isRiposo && (!Number.isFinite(hrs) || hrs <= 0 || (isHourlyPermit && hrs > 24))) {
       setBanner({
         kind: 'error',
         text: isHourlyPermit
@@ -2747,7 +2763,7 @@ export function SuperadminBackend({
       type: adminLeaveForm.type,
       startDate: adminLeaveForm.startDate,
       endDate: effectiveEndDate,
-      hours: Number(hrs.toFixed(2)),
+      hours: isRiposo ? 0 : Number(hrs.toFixed(2)),
       status: 'approved',
       protocolCode: adminLeaveForm.protocolCode.trim().slice(0, 80),
       notes: combinedNotes,
@@ -2783,7 +2799,9 @@ export function SuperadminBackend({
       }));
       setBanner({
         kind: 'success',
-        text: `${leaveTypeLabel(adminLeaveForm.type)} registrata e approvata per ${emp.firstName} ${emp.lastName} (${Number(hrs.toFixed(2))} h).`,
+        text: isRiposo
+          ? `Riposo registrato e approvato per ${emp.firstName} ${emp.lastName} (0 h scalate · segnato con R nelle timbrature).`
+          : `${leaveTypeLabel(adminLeaveForm.type)} registrata e approvata per ${emp.firstName} ${emp.lastName} (${Number(hrs.toFixed(2))} h).`,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'leaveRequests');
@@ -2844,6 +2862,8 @@ export function SuperadminBackend({
       leaveVacationMode: settingsForm.leaveVacationMode,
       leavePermitStepHours: settingsForm.leavePermitStepHours,
       leaveAutoExcludeRestDays: Boolean(settingsForm.leaveAutoExcludeRestDays),
+      closureFullDays: settingsForm.closureFullDays,
+      closureHalfDays: settingsForm.closureHalfDays,
     };
 
     const companyTenantFullPayload = {
@@ -2886,6 +2906,8 @@ export function SuperadminBackend({
       leaveVacationMode: settingsForm.leaveVacationMode,
       leavePermitStepHours: settingsForm.leavePermitStepHours,
       leaveAutoExcludeRestDays: Boolean(settingsForm.leaveAutoExcludeRestDays),
+      closureFullDays: settingsForm.closureFullDays,
+      closureHalfDays: settingsForm.closureHalfDays,
     };
 
     try {
@@ -3385,9 +3407,11 @@ export function SuperadminBackend({
                     startDate: todayIso,
                     endDate: todayIso,
                     hours:
-                      prev.type === 'permesso' && activeLeavePermitMode === 'hours_only'
-                        ? String(snapHoursToStep(Math.min(4, dailyH), activeLeavePermitStep))
-                        : String(Number((workDays * dailyH).toFixed(2))),
+                      prev.type === 'riposo'
+                        ? '0'
+                        : prev.type === 'permesso' && activeLeavePermitMode === 'hours_only'
+                          ? String(snapHoursToStep(Math.min(4, dailyH), activeLeavePermitStep))
+                          : String(Number((workDays * dailyH).toFixed(2))),
                   }));
                   setLeaveModalOpen(true);
                 }}
@@ -4452,6 +4476,35 @@ export function SuperadminBackend({
                   </div>
                 </div>
 
+                {(() => {
+                  const closuresSummary = formatCompanyClosuresSummary(company);
+                  if (!closuresSummary) return null;
+                  const todayClosure = getCompanyClosureForWeekday(
+                    company,
+                    new Date().getDay()
+                  );
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 text-emerald-900 dark:text-emerald-200">
+                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[11px] font-bold font-mono rounded bg-emerald-600 text-white">
+                          R
+                        </span>
+                        <span>
+                          Chiusure aziendali (segnate automaticamente con <strong>R</strong> nelle timbrature):{' '}
+                          <strong>{closuresSummary}</strong>
+                        </span>
+                      </div>
+                      {todayClosure && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-bold">
+                          {todayClosure === 'full'
+                            ? 'Oggi: Chiusura (R)'
+                            : 'Oggi: Mezza giornata (R ½)'}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
@@ -4757,14 +4810,19 @@ export function SuperadminBackend({
                             </div>
                           </td>
                           <td className="py-3 px-4 text-xs font-medium text-slate-800 dark:text-[#F5F3EE]">
-                            {leaveTypeLabel(req.type)}
+                            <span>{leaveTypeLabel(req.type)}</span>
+                            {req.type === 'riposo' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white ml-1.5">
+                                R
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 font-mono text-xs text-slate-700 dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
                             {formatDateIT(req.startDate)} →{' '}
                             {formatDateIT(req.endDate)}
                           </td>
                           <td className="py-3 px-4 text-right font-mono text-xs text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                            {req.hours} h
+                            {req.type === 'riposo' ? '0 h (R)' : `${req.hours} h`}
                           </td>
                           <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-[#B8B0A6]">
                             <div>{req.protocolCode || '-'}</div>
@@ -6242,6 +6300,11 @@ export function SuperadminBackend({
               </div>
 
               <CompanyAddressAndContactsFields
+                value={settingsForm}
+                onChange={setSettingsForm}
+              />
+
+              <CompanyWeeklyClosuresSelector
                 value={settingsForm}
                 onChange={setSettingsForm}
               />
@@ -8278,13 +8341,15 @@ export function SuperadminBackend({
               {(() => {
                 const selectedEmp = employees.find((x) => x.id === adminLeaveForm.employeeId);
                 const dailyH = computeEmployeeDailyHours(selectedEmp);
+                const isRiposo = adminLeaveForm.type === 'riposo';
                 const isHourlyPermit =
                   adminLeaveForm.type === 'permesso' && activeLeavePermitMode === 'hours_only';
                 const isFerieLocked =
                   adminLeaveForm.type === 'ferie' && activeLeaveVacationMode === 'days_to_hours';
-                const range = isHourlyPermit
-                  ? []
-                  : listDatesInRange(adminLeaveForm.startDate, adminLeaveForm.endDate, 45);
+                const range =
+                  isHourlyPermit || isRiposo
+                    ? []
+                    : listDatesInRange(adminLeaveForm.startDate, adminLeaveForm.endDate, 45);
                 const calDays = isHourlyPermit
                   ? 1
                   : countCalendarDays(adminLeaveForm.startDate, adminLeaveForm.endDate);
@@ -8302,6 +8367,20 @@ export function SuperadminBackend({
                 ) => {
                   const targetEmp = employees.find((x) => x.id === nextEmpId);
                   const targetDailyH = computeEmployeeDailyHours(targetEmp);
+                  if (nextType === 'riposo') {
+                    const normalizedEnd = nextEnd < nextStart ? nextStart : nextEnd;
+                    setAdminExcludedDates([]);
+                    setAdminExtraRestHours('0');
+                    setAdminLeaveForm((prev) => ({
+                      ...prev,
+                      employeeId: nextEmpId,
+                      type: nextType,
+                      startDate: nextStart,
+                      endDate: normalizedEnd,
+                      hours: '0',
+                    }));
+                    return;
+                  }
                   if (nextType === 'permesso' && activeLeavePermitMode === 'hours_only') {
                     setAdminExcludedDates([]);
                     setAdminExtraRestHours('0');
@@ -8419,6 +8498,7 @@ export function SuperadminBackend({
                         <option value="ferie">Ferie (Giorni → Ore da contratto)</option>
                         <option value="permesso">Permesso / ROL (A ore)</option>
                         <option value="congedo">Congedo</option>
+                        <option value="riposo">Riposo (non scala ore · segna R)</option>
                       </select>
                     </div>
 
@@ -8599,118 +8679,134 @@ export function SuperadminBackend({
                           </div>
                         </div>
 
-                        {range.length > 0 && (
-                          <div className="space-y-3">
-                            <span className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
-                              Giorni di riposo esclusi dal conteggio nel periodo
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {range.map((d) => {
-                                const isRest = adminExcludedDates.includes(d.iso);
-                                return (
-                                  <button
-                                    key={d.iso}
-                                    type="button"
-                                    onClick={() => {
-                                      const nextExcl = isRest
-                                        ? adminExcludedDates.filter((x) => x !== d.iso)
-                                        : [...adminExcludedDates, d.iso];
-                                      setAdminExcludedDates(nextExcl);
-                                      const workDays = Math.max(0, range.length - nextExcl.length);
-                                      const baseH = workDays * dailyH;
-                                      const extraSub = isFerieLocked
-                                        ? 0
-                                        : Number(adminExtraRestHours) || 0;
-                                      const finalH = Math.max(0, baseH - extraSub);
-                                      setAdminLeaveForm((prev) => ({
-                                        ...prev,
-                                        hours: String(Number(finalH.toFixed(2))),
-                                      }));
-                                    }}
-                                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                                      isRest
-                                        ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700/60'
-                                        : 'bg-slate-100 dark:bg-[#26221E] text-slate-800 dark:text-[#F5F3EE] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
-                                    }`}
-                                  >
-                                    {d.shortDay} {d.dayNum}/{d.monthNum}{' '}
-                                    {isRest ? '(Riposo)' : ''}
-                                  </button>
-                                );
-                              })}
+                        {isRiposo ? (
+                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                            <div className="font-semibold flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white">
+                                R
+                              </span>
+                              <span>Riposo · 0 ore scalate</span>
                             </div>
-
-                            {!isFerieLocked && (
-                              <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl px-3.5 py-2.5 text-xs">
-                                <span className="text-slate-700 dark:text-[#B8B0A6] font-medium">
-                                  Ore extra da sottrarre (es. mezza giornata):
+                            <p className="text-[11px] opacity-90 leading-relaxed">
+                              Non toglie nessuna ora da Ferie o Permessi/ROL e segna automaticamente i giorni selezionati con la lettera <strong>R</strong> nelle timbrature.
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            {range.length > 0 && (
+                              <div className="space-y-3">
+                                <span className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
+                                  Giorni di riposo esclusi dal conteggio nel periodo
                                 </span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="100"
-                                  step={activeLeavePermitStep}
-                                  value={adminExtraRestHours}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setAdminExtraRestHours(val);
-                                    const sub = Number(val) || 0;
-                                    const workDays = Math.max(
-                                      0,
-                                      range.length - adminExcludedDates.length
+                                <div className="flex flex-wrap gap-1.5">
+                                  {range.map((d) => {
+                                    const isRest = adminExcludedDates.includes(d.iso);
+                                    return (
+                                      <button
+                                        key={d.iso}
+                                        type="button"
+                                        onClick={() => {
+                                          const nextExcl = isRest
+                                            ? adminExcludedDates.filter((x) => x !== d.iso)
+                                            : [...adminExcludedDates, d.iso];
+                                          setAdminExcludedDates(nextExcl);
+                                          const workDays = Math.max(0, range.length - nextExcl.length);
+                                          const baseH = workDays * dailyH;
+                                          const extraSub = isFerieLocked
+                                            ? 0
+                                            : Number(adminExtraRestHours) || 0;
+                                          const finalH = Math.max(0, baseH - extraSub);
+                                          setAdminLeaveForm((prev) => ({
+                                            ...prev,
+                                            hours: String(Number(finalH.toFixed(2))),
+                                          }));
+                                        }}
+                                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                                          isRest
+                                            ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700/60'
+                                            : 'bg-slate-100 dark:bg-[#26221E] text-slate-800 dark:text-[#F5F3EE] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                                        }`}
+                                      >
+                                        {d.shortDay} {d.dayNum}/{d.monthNum}{' '}
+                                        {isRest ? '(Riposo)' : ''}
+                                      </button>
                                     );
-                                    const finalH = Math.max(0, workDays * dailyH - sub);
-                                    setAdminLeaveForm((prev) => ({
-                                      ...prev,
-                                      hours: String(Number(finalH.toFixed(2))),
-                                    }));
-                                  }}
-                                  className="w-20 px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                                />
+                                  })}
+                                </div>
+
+                                {!isFerieLocked && (
+                                  <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl px-3.5 py-2.5 text-xs">
+                                    <span className="text-slate-700 dark:text-[#B8B0A6] font-medium">
+                                      Ore extra da sottrarre (es. mezza giornata):
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      step={activeLeavePermitStep}
+                                      value={adminExtraRestHours}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setAdminExtraRestHours(val);
+                                        const sub = Number(val) || 0;
+                                        const workDays = Math.max(
+                                          0,
+                                          range.length - adminExcludedDates.length
+                                        );
+                                        const finalH = Math.max(0, workDays * dailyH - sub);
+                                        setAdminLeaveForm((prev) => ({
+                                          ...prev,
+                                          hours: String(Number(finalH.toFixed(2))),
+                                        }));
+                                      }}
+                                      className="w-20 px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                                    />
+                                  </div>
+                                )}
                               </div>
                             )}
-                          </div>
+
+                            <div className="rounded-xl bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] px-3.5 py-2.5 text-xs text-slate-700 dark:text-[#B8B0A6]">
+                              <div className="font-semibold tabular-nums text-slate-900 dark:text-[#F5F3EE]">
+                                {calDays} gg periodo − {activeExclCount} riposi ={' '}
+                                {workDaysCount} gg lavorativi × {Number(dailyH.toFixed(2))} h/gg ={' '}
+                                <span className="text-[#D63F34]">{adminLeaveForm.hours} ore</span>
+                              </div>
+                              {isFerieLocked && (
+                                <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
+                                  Regola aziendale attiva: le ferie vengono convertite automaticamente in ore da contratto senza modifica manuale.
+                                </p>
+                              )}
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                                Ore Totali Contabilizzate
+                              </label>
+                              <input
+                                type="number"
+                                step={activeLeavePermitStep}
+                                min={activeLeavePermitStep}
+                                max="2000"
+                                required
+                                readOnly={isFerieLocked}
+                                value={adminLeaveForm.hours}
+                                onChange={(e) => {
+                                  if (isFerieLocked) return;
+                                  setAdminLeaveForm({
+                                    ...adminLeaveForm,
+                                    hours: e.target.value,
+                                  });
+                                }}
+                                className={`w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34] ${
+                                  isFerieLocked
+                                    ? 'bg-slate-100 dark:bg-[#161411] text-slate-700 dark:text-[#B8B0A6] cursor-not-allowed'
+                                    : 'bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE]'
+                                }`}
+                              />
+                            </div>
+                          </>
                         )}
-
-                        <div className="rounded-xl bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] px-3.5 py-2.5 text-xs text-slate-700 dark:text-[#B8B0A6]">
-                          <div className="font-semibold tabular-nums text-slate-900 dark:text-[#F5F3EE]">
-                            {calDays} gg periodo − {activeExclCount} riposi ={' '}
-                            {workDaysCount} gg lavorativi × {Number(dailyH.toFixed(2))} h/gg ={' '}
-                            <span className="text-[#D63F34]">{adminLeaveForm.hours} ore</span>
-                          </div>
-                          {isFerieLocked && (
-                            <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
-                              Regola aziendale attiva: le ferie vengono convertite automaticamente in ore da contratto senza modifica manuale.
-                            </p>
-                          )}
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
-                            Ore Totali Contabilizzate
-                          </label>
-                          <input
-                            type="number"
-                            step={activeLeavePermitStep}
-                            min={activeLeavePermitStep}
-                            max="2000"
-                            required
-                            readOnly={isFerieLocked}
-                            value={adminLeaveForm.hours}
-                            onChange={(e) => {
-                              if (isFerieLocked) return;
-                              setAdminLeaveForm({
-                                ...adminLeaveForm,
-                                hours: e.target.value,
-                              });
-                            }}
-                            className={`w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34] ${
-                              isFerieLocked
-                                ? 'bg-slate-100 dark:bg-[#161411] text-slate-700 dark:text-[#B8B0A6] cursor-not-allowed'
-                                : 'bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE]'
-                            }`}
-                          />
-                        </div>
                       </>
                     )}
                   </>

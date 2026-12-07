@@ -88,7 +88,56 @@ export function leaveTypeLabel(type: LeaveType): string {
       return 'Infortunio';
     case 'congedo':
       return 'Congedo';
+    case 'riposo':
+      return 'Riposo';
   }
+}
+
+export type CompanyClosureKind = 'full' | 'half';
+
+export interface CompanyClosuresConfig {
+  closureFullDays?: number[];
+  closureHalfDays?: number[];
+}
+
+export function getCompanyClosureForWeekday(
+  company: CompanyClosuresConfig | null | undefined,
+  weekday: number
+): CompanyClosureKind | null {
+  if (!company) return null;
+  if (Array.isArray(company.closureFullDays) && company.closureFullDays.includes(weekday)) {
+    return 'full';
+  }
+  if (Array.isArray(company.closureHalfDays) && company.closureHalfDays.includes(weekday)) {
+    return 'half';
+  }
+  return null;
+}
+
+const CLOSURE_DAY_LABELS_MON_SUN: { day: number; label: string; short: string }[] = [
+  { day: 1, label: 'Lunedì', short: 'Lun' },
+  { day: 2, label: 'Martedì', short: 'Mar' },
+  { day: 3, label: 'Mercoledì', short: 'Mer' },
+  { day: 4, label: 'Giovedì', short: 'Gio' },
+  { day: 5, label: 'Venerdì', short: 'Ven' },
+  { day: 6, label: 'Sabato', short: 'Sab' },
+  { day: 0, label: 'Domenica', short: 'Dom' },
+];
+
+export function formatCompanyClosuresSummary(
+  company: CompanyClosuresConfig | null | undefined
+): string {
+  if (!company) return '';
+  const parts: string[] = [];
+  for (const d of CLOSURE_DAY_LABELS_MON_SUN) {
+    const kind = getCompanyClosureForWeekday(company, d.day);
+    if (kind === 'full') {
+      parts.push(`${d.short} (Tutto il giorno · R)`);
+    } else if (kind === 'half') {
+      parts.push(`${d.short} (Mezza giornata · R ½)`);
+    }
+  }
+  return parts.join(', ');
 }
 
 export function getDefaultRestDays(workDaysPerWeek: number): number[] {
@@ -482,8 +531,12 @@ export function computeEmployeeSummary(
   const injuryPeriod = sumHours(approvedLeavesPeriod, 'infortunio');
   const congedoPeriod = sumHours(approvedLeavesPeriod, 'congedo');
 
-  const paidLeaveAll = approvedLeavesAll.reduce((acc, r) => acc + r.hours, 0);
-  const paidLeavePeriod = approvedLeavesPeriod.reduce((acc, r) => acc + r.hours, 0);
+  const paidLeaveAll = approvedLeavesAll
+    .filter((r) => r.type !== 'riposo')
+    .reduce((acc, r) => acc + r.hours, 0);
+  const paidLeavePeriod = approvedLeavesPeriod
+    .filter((r) => r.type !== 'riposo')
+    .reduce((acc, r) => acc + r.hours, 0);
 
   // Contractual accrual rates per hour developed (standard Italian CCNL proportional logic)
   const annualContractHours = Math.max(1, employee.weeklyHours * 52);
@@ -561,7 +614,12 @@ function allocateLeaveHoursByDate(
         : getDefaultRestDays(employee.workDaysPerWeek)
   );
   const workingDays = allLeaveDays.filter((d) => !restSet.has(d.weekday));
-  const targetDays = workingDays.length > 0 ? workingDays : allLeaveDays;
+  const targetDays =
+    leave.type === 'riposo'
+      ? allLeaveDays
+      : workingDays.length > 0
+        ? workingDays
+        : allLeaveDays;
   const hoursPerDay = leave.hours / Math.max(1, targetDays.length);
 
   for (const d of targetDays) {
@@ -584,7 +642,8 @@ export function buildDailyTimesheetRows(
   endDate: string,
   terminalFilterId = 'all',
   nowMs = Date.now(),
-  latePenaltyConfig?: LatePenaltyConfig
+  latePenaltyConfig?: LatePenaltyConfig,
+  companyClosures?: CompanyClosuresConfig
 ): DailyPayrollRow[] {
   const todayIso = formatIsoDate(new Date(nowMs));
   const empMap = new Map(employees.map((e) => [e.id, e]));
@@ -629,6 +688,7 @@ export function buildDailyTimesheetRows(
         malattia: number;
         infortunio: number;
         congedo: number;
+        riposo: number;
         notes: string[];
         leaveIds: string[];
         hasPending: boolean;
@@ -644,6 +704,7 @@ export function buildDailyTimesheetRows(
           malattia: 0,
           infortunio: 0,
           congedo: 0,
+          riposo: 0,
           notes: [],
           leaveIds: [],
           hasPending: false,
@@ -659,9 +720,12 @@ export function buildDailyTimesheetRows(
         const b = ensureLeaveBucket(iso);
         b[lv.type] += hrs;
         b.leaveIds.push(lv.id);
-        const tag = `${leaveTypeLabel(lv.type)} (${hrs.toFixed(1).replace('.', ',')}h${
-          lv.protocolCode ? ` · Prot. ${lv.protocolCode}` : ''
-        })`;
+        const tag =
+          lv.type === 'riposo'
+            ? 'R · Riposo (nessuna ora scalata da Ferie / ROL)'
+            : `${leaveTypeLabel(lv.type)} (${hrs.toFixed(1).replace('.', ',')}h${
+                lv.protocolCode ? ` · Prot. ${lv.protocolCode}` : ''
+              })`;
         b.notes.push(tag);
       }
     }
@@ -708,8 +772,13 @@ export function buildDailyTimesheetRows(
         continue;
       }
 
+      const companyClosure = getCompanyClosureForWeekday(companyClosures, d.weekday);
+
       if (!hasActivity) {
         if (d.iso > todayIso) continue;
+        if (companyClosure === 'full') {
+          continue;
+        }
         if (!emp.variableRestDays && restSet.has(d.weekday)) {
           continue;
         }

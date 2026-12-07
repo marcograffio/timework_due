@@ -25,13 +25,18 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { CompanyTenant, SubscriptionPlanType } from '../types';
 import { recordAuditLog } from '../utils/audit';
-import { formatDateIT, formatIsoDate } from '../utils/calculations';
+import {
+  formatCompanyClosuresSummary,
+  formatDateIT,
+  formatIsoDate,
+} from '../utils/calculations';
 import { AuditLogViewer } from './AuditLogViewer';
 import {
   buildFormattedAddress,
   COMPANY_CONTROL_CLASS as CONTROL_CLASS,
   COMPANY_LABEL_CLASS as LABEL_CLASS,
   CompanyAddressAndContactsFields,
+  CompanyWeeklyClosuresSelector,
 } from './CompanyProfileFormFields';
 
 interface SuperadminMasterDashboardProps {
@@ -81,6 +86,8 @@ interface CompanyFormState {
   endDate: string;
   priceEur: string;
   status: 'active' | 'expired' | 'suspended';
+  closureFullDays: number[];
+  closureHalfDays: number[];
 }
 
 function addMonthsToDate(dateStr: string, months: number): string {
@@ -142,6 +149,8 @@ export function SuperadminMasterDashboard({
     endDate: addMonthsToDate(start, 12),
     priceEur: String(PLAN_CONFIGS['1_year'].defaultPrice),
     status: 'active',
+    closureFullDays: [],
+    closureHalfDays: [],
   });
 
   const [form, setForm] = useState<CompanyFormState>(() => createEmptyForm(todayIso));
@@ -210,6 +219,8 @@ export function SuperadminMasterDashboard({
       endDate: comp.endDate || todayIso,
       priceEur: String(comp.priceEur ?? 990),
       status: comp.status || 'active',
+      closureFullDays: Array.isArray(comp.closureFullDays) ? [...comp.closureFullDays] : [],
+      closureHalfDays: Array.isArray(comp.closureHalfDays) ? [...comp.closureHalfDays] : [],
     });
     setModalOpen(true);
   };
@@ -297,6 +308,8 @@ export function SuperadminMasterDashboard({
       legalContactEmail: form.hasDifferentLegalAddress
         ? form.legalContactEmail.trim().toLowerCase().slice(0, 150)
         : '',
+      closureFullDays: form.closureFullDays,
+      closureHalfDays: form.closureHalfDays,
     };
 
     const commitPayload = async (payload: Record<string, unknown>) => {
@@ -334,6 +347,14 @@ export function SuperadminMasterDashboard({
         } else {
           throw primaryError;
         }
+      }
+
+      if (!usedCoreFallback && savedId) {
+        void updateDoc(doc(db, 'companySettings', savedId), {
+          closureFullDays: fullData.closureFullDays,
+          closureHalfDays: fullData.closureHalfDays,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
       }
 
       void recordAuditLog({
@@ -1096,6 +1117,8 @@ export function SuperadminMasterDashboard({
 
               <CompanyAddressAndContactsFields value={form} onChange={setForm} />
 
+              <CompanyWeeklyClosuresSelector value={form} onChange={setForm} />
+
               {/* Piano Abbonamento e Date di Validità */}
               <div className="pt-4 border-t border-[#EFEFED] dark:border-[#332D27] space-y-3.5">
                 <h4 className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
@@ -1418,6 +1441,17 @@ export function SuperadminMasterDashboard({
                     Coincide con la Sede Operativa indicata sopra.
                   </div>
                 )}
+              </div>
+
+              {/* Giorni di Chiusura (Riposo R) */}
+              <div className="pt-4 border-t border-[#EFEFED] dark:border-[#332D27] space-y-2">
+                <h4 className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                  Giorni di Chiusura Aziendale (Riposo Automatico &ldquo;R&rdquo;)
+                </h4>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] text-xs text-[#2D251F] dark:text-[#F5F3EE]">
+                  {formatCompanyClosuresSummary(viewingComp) ||
+                    'Nessun giorno di chiusura configurato (aperto Lun–Dom).'}
+                </div>
               </div>
 
               {/* Piano & Validità */}

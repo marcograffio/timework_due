@@ -27,7 +27,6 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
-  Briefcase,
   Building2,
   Check,
   Circle,
@@ -37,7 +36,6 @@ import {
   EyeOff,
   Fingerprint,
   KeyRound,
-  Lock,
   LogOut,
   Mail,
   MoreVertical,
@@ -422,6 +420,8 @@ const DEFAULT_COMPANY: CompanySettings = {
   leaveVacationMode: 'days_to_hours',
   leavePermitStepHours: 0.5,
   leaveAutoExcludeRestDays: true,
+  closureFullDays: [],
+  closureHalfDays: [],
 };
 
 function AppContent() {
@@ -1536,6 +1536,10 @@ function AppContent() {
         activeTenant.leavePermitStepHours ?? company.leavePermitStepHours ?? 0.5,
       leaveAutoExcludeRestDays:
         activeTenant.leaveAutoExcludeRestDays ?? company.leaveAutoExcludeRestDays ?? true,
+      closureFullDays:
+        activeTenant.closureFullDays ?? company.closureFullDays ?? [],
+      closureHalfDays:
+        activeTenant.closureHalfDays ?? company.closureHalfDays ?? [],
     };
   }, [activeTenant, company]);
 
@@ -3458,21 +3462,6 @@ function AppContent() {
           <PWAInstallButton />
           <RefreshButton compact />
           <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
-          {bioEnrollment && bioEnrollment.uid === user.uid && (
-            <button
-              type="button"
-              onClick={() => {
-                setBiometricError('');
-                setBiometricLocked(true);
-              }}
-              title="Blocca con Face ID / Impronta"
-              aria-label="Blocca con Face ID o Impronta"
-              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#E6A100] bg-[#E6A100]/20 rounded-xl hover:bg-[#E6A100]/30 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Blocca</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void handleSignOut()}
@@ -3488,7 +3477,7 @@ function AppContent() {
                 onClick={() => setEmployeeMenuOpen((prev) => !prev)}
                 aria-label="Menu opzioni dipendente"
                 aria-expanded={employeeMenuOpen}
-                title="Badge, Face ID, Password e Privacy"
+                title="Badge e Contratto, Face ID, Password e Privacy"
                 className={`min-h-[38px] sm:min-h-[40px] w-[38px] sm:w-[40px] inline-flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
                   employeeMenuOpen
                     ? 'bg-[#D63F34] text-white border-[#D63F34]'
@@ -3519,7 +3508,7 @@ function AppContent() {
                       className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
                     >
                       <QrCode className="w-4 h-4 text-[#D63F34] shrink-0" />
-                      <span>Badge Digitale</span>
+                      <span>Badge e Contratto</span>
                     </button>
                     <button
                       type="button"
@@ -3544,15 +3533,6 @@ function AppContent() {
                     >
                       <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <span>Privacy, GPS &amp; Cookie</span>
-                    </button>
-                    <div className="my-1 border-t border-[#E4E2DD] dark:border-[#332D27]" />
-                    <button
-                      type="button"
-                      onClick={() => openEmployeeMenuModal('contract')}
-                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
-                    >
-                      <Briefcase className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] shrink-0" />
-                      <span>Dettagli Contratto</span>
                     </button>
                   </div>
                 </>

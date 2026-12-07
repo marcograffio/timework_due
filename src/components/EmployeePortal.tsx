@@ -70,11 +70,13 @@ import {
   computeEmployeeSummary,
   contractTypeLabel,
   countCalendarDays,
+  formatCompanyClosuresSummary,
   formatDateIT,
   formatHours,
   formatIsoDate,
   formatMinutesAsHHMM,
   formatTimeIT,
+  getCompanyClosureForWeekday,
   getDefaultRestDays,
   getMonthBounds,
   leaveTypeLabel,
@@ -134,6 +136,7 @@ const LEAVE_OPTIONS: { value: LeaveType; label: string }[] = [
   { value: 'malattia', label: 'Malattia' },
   { value: 'infortunio', label: 'Infortunio' },
   { value: 'congedo', label: 'Congedo' },
+  { value: 'riposo', label: 'Riposo' },
 ];
 
 const WEEKDAY_SHORT = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
@@ -529,6 +532,14 @@ export function EmployeePortal({
       const dayLeaves = myLeaves.filter(
         (lv) => lv.status === 'approved' && lv.startDate <= iso && lv.endDate >= iso
       );
+      const companyClosure = getCompanyClosureForWeekday(company, d.getDay());
+      const hasApprovedRiposo = dayLeaves.some((lv) => lv.type === 'riposo');
+      const restMarker: 'R' | 'R ½' | null =
+        hasApprovedRiposo || companyClosure === 'full'
+          ? 'R'
+          : companyClosure === 'half'
+            ? 'R ½'
+            : null;
       return {
         iso,
         shortDay: WEEKDAY_SHORT[d.getDay()],
@@ -537,9 +548,10 @@ export function EmployeePortal({
         sessionsCount: daySessions.length,
         dayMinutes,
         hasLeave: dayLeaves.length > 0,
+        restMarker,
       };
     });
-  }, [sessions, myLeaves, todayIso]);
+  }, [sessions, myLeaves, todayIso, company]);
 
   const selectedDaySessions = useMemo(
     () => sessions.filter((s) => s.date === selectedDayIso),
@@ -553,6 +565,12 @@ export function EmployeePortal({
       ),
     [myLeaves, selectedDayIso]
   );
+
+  const selectedDayCompanyClosure = useMemo(() => {
+    const parsed = new Date(`${selectedDayIso}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return getCompanyClosureForWeekday(company, parsed.getDay());
+  }, [company, selectedDayIso]);
 
   const filteredSessions = useMemo(() => {
     if (historyFilter === 'month') {
@@ -571,6 +589,7 @@ export function EmployeePortal({
     [employee.weeklyHours, employee.workDaysPerWeek]
   );
 
+  const isRiposoType = leaveType === 'riposo';
   const isHourlyPermitMode =
     leaveType === 'permesso' && leavePermitMode === 'hours_only';
   const isVacationLocked =
@@ -634,6 +653,15 @@ export function EmployeePortal({
     setPermitTimeTo('');
     setCustomRestHours('0');
 
+    if (nextType === 'riposo') {
+      const normalizedEnd = endDate < startDate ? startDate : endDate;
+      setEndDate(normalizedEnd);
+      setExcludedDates([]);
+      setExtraRestCount(0);
+      setHours('0');
+      return;
+    }
+
     if (nextType === 'permesso' && leavePermitMode === 'hours_only') {
       setEndDate(startDate);
       setExcludedDates([]);
@@ -678,6 +706,12 @@ export function EmployeePortal({
     const normalizedEnd = nextEnd < nextStart ? nextStart : nextEnd;
     setStartDate(nextStart);
     setEndDate(normalizedEnd);
+    if (isRiposoType) {
+      setExcludedDates([]);
+      setExtraRestCount(0);
+      setHours('0');
+      return;
+    }
     const calDays = countCalendarDays(nextStart, normalizedEnd);
     const nextRange = listDatesInRange(nextStart, normalizedEnd, 45);
     const subHours = isVacationLocked ? 0 : Number(customRestHours) || 0;
@@ -1018,8 +1052,8 @@ export function EmployeePortal({
     if (!leaveRequestsEnabled || submittingLeave) return;
     setLeaveFormError(null);
     const submitEndDate = isHourlyPermitMode ? startDate : endDate;
-    const numHours = Number(hours);
-    if (!Number.isFinite(numHours) || numHours <= 0 || numHours > 2000) {
+    const numHours = isRiposoType ? 0 : Number(hours);
+    if (!isRiposoType && (!Number.isFinite(numHours) || numHours <= 0 || numHours > 2000)) {
       const msg = 'Inserisci un numero di ore valido maggiore di 0.';
       setLeaveFormError(msg);
       setFeedback({
@@ -1064,11 +1098,12 @@ export function EmployeePortal({
     setSubmittingLeave(true);
     setFeedback(null);
     try {
-      const activeExcluded = isHourlyPermitMode
-        ? []
-        : excludedDates
-            .filter((iso) => iso >= startDate && iso <= submitEndDate)
-            .sort();
+      const activeExcluded =
+        isHourlyPermitMode || isRiposoType
+          ? []
+          : excludedDates
+              .filter((iso) => iso >= startDate && iso <= submitEndDate)
+              .sort();
       const restNoteSuffix =
         activeExcluded.length > 0
           ? `Riposi esclusi: ${activeExcluded.map((d) => formatDateIT(d).slice(0, 5)).join(', ')}`
@@ -1520,13 +1555,7 @@ export function EmployeePortal({
             )}
 
             {/* Metric Strip with Bauhaus Progress Rings */}
-            <section
-              className={
-                leaveRequestsEnabled
-                  ? 'grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4'
-                  : 'grid grid-cols-1 gap-3'
-              }
-            >
+            <section className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
               <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
                 <div className="space-y-0.5 sm:space-y-1 min-w-0">
                   <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
@@ -1546,62 +1575,58 @@ export function EmployeePortal({
                 />
               </div>
 
-              {leaveRequestsEnabled && (
-                <>
-                  <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
-                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                      <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                        Saldo Ferie
-                      </div>
-                      <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
-                        {formatHours(summary.vacationBalanceHours)} h
-                      </div>
-                      <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
-                        {summary.vacationBalanceDays.toFixed(1).replace('.', ',')} gg
-                        disponibili
-                      </div>
-                    </div>
-                    <ProgressRing
-                      percent={vacationProgressPct}
-                      strokeColor="#E6A100"
-                    />
+              <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+                <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                    Saldo Ferie
                   </div>
+                  <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
+                    {formatHours(summary.vacationBalanceHours)} h
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
+                    {summary.vacationBalanceDays.toFixed(1).replace('.', ',')} gg
+                    disponibili
+                  </div>
+                </div>
+                <ProgressRing
+                  percent={vacationProgressPct}
+                  strokeColor="#E6A100"
+                />
+              </div>
 
-                  <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
-                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                      <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                        Permessi / ROL
-                      </div>
-                      <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
-                        {formatHours(summary.permitBalanceHours)} h
-                      </div>
-                      <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
-                        Goduti {formatHours(summary.permitTakenHours)} h
-                      </div>
-                    </div>
-                    <ProgressRing
-                      percent={permitProgressPct}
-                      strokeColor="#2D251F"
-                    />
+              <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+                <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                    Permessi / ROL
                   </div>
+                  <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
+                    {formatHours(summary.permitBalanceHours)} h
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
+                    Goduti {formatHours(summary.permitTakenHours)} h
+                  </div>
+                </div>
+                <ProgressRing
+                  percent={permitProgressPct}
+                  strokeColor="#2D251F"
+                />
+              </div>
 
-                  <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
-                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                      <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                        Assenze Mese
-                      </div>
-                      <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
-                        {formatHours(summary.sickHours + summary.injuryHours)} h
-                      </div>
-                      <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
-                        Mal. {formatHours(summary.sickHours)} h · Inf.{' '}
-                        {formatHours(summary.injuryHours)} h
-                      </div>
-                    </div>
-                    <CalendarDays className="w-5 h-5 sm:w-6 sm:h-6 text-[#D4CFC7] dark:text-[#4A433C] shrink-0" />
+              <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+                <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                    Assenze Mese
                   </div>
-                </>
-              )}
+                  <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
+                    {formatHours(summary.sickHours + summary.injuryHours)} h
+                  </div>
+                  <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
+                    Mal. {formatHours(summary.sickHours)} h · Inf.{' '}
+                    {formatHours(summary.injuryHours)} h
+                  </div>
+                </div>
+                <CalendarDays className="w-5 h-5 sm:w-6 sm:h-6 text-[#D4CFC7] dark:text-[#4A433C] shrink-0" />
+              </div>
             </section>
 
             {/* Two-Column Activity & Weekly Planner */}
@@ -1659,16 +1684,22 @@ export function EmployeePortal({
                               ? 'text-[#E6A100]'
                               : d.dayMinutes > 0
                                 ? 'text-emerald-700 font-semibold'
-                                : d.hasLeave
-                                  ? 'text-[#D63F34] font-semibold'
-                                  : 'text-transparent'
+                                : d.restMarker === 'R'
+                                  ? 'text-emerald-700 dark:text-emerald-400 font-bold'
+                                  : d.restMarker === 'R ½'
+                                    ? 'text-amber-700 dark:text-amber-400 font-bold'
+                                    : d.hasLeave
+                                      ? 'text-[#D63F34] font-semibold'
+                                      : 'text-transparent'
                           }`}
                         >
                           {d.dayMinutes > 0
                             ? formatMinutesAsHHMM(d.dayMinutes)
-                            : d.hasLeave
-                              ? 'Ass.'
-                              : '·'}
+                            : d.restMarker
+                              ? d.restMarker
+                              : d.hasLeave
+                                ? 'Ass.'
+                                : '·'}
                         </span>
                       </button>
                     );
@@ -1677,8 +1708,35 @@ export function EmployeePortal({
 
                 {/* Selected Day Sessions & Leaves */}
                 <div className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
+                  {selectedDayCompanyClosure && (
+                    <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 bg-emerald-50/70 dark:bg-emerald-950/20">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`inline-flex items-center justify-center px-2 py-0.5 text-xs font-bold font-mono rounded-md shrink-0 ${
+                            selectedDayCompanyClosure === 'full'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-amber-600 text-white'
+                          }`}
+                        >
+                          {selectedDayCompanyClosure === 'full' ? 'R' : 'R ½'}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-emerald-950 dark:text-emerald-200 truncate">
+                            {selectedDayCompanyClosure === 'full'
+                              ? 'Chiusura Aziendale · Riposo (R)'
+                              : 'Chiusura Aziendale Mezza Giornata (R ½)'}
+                          </div>
+                          <div className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                            Nessuna ora scalata da Ferie o Permessi/ROL
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {selectedDaySessions.length === 0 &&
-                  (!leaveRequestsEnabled || selectedDayLeaves.length === 0) ? (
+                  selectedDayLeaves.length === 0 &&
+                  !selectedDayCompanyClosure ? (
                     <div className="px-4 sm:px-5 py-8 text-center space-y-2">
                       <p className="text-sm font-medium text-[#2D251F] dark:text-[#F5F3EE]">
                         Nessuna attività registrata il {formatDateIT(selectedDayIso)}
@@ -1759,18 +1817,31 @@ export function EmployeePortal({
                         </div>
                       ))}
 
-                      {leaveRequestsEnabled &&
-                        selectedDayLeaves.map((lv) => (
+                      {selectedDayLeaves.map((lv) => (
                           <div
                             key={lv.id}
                             className="px-5 py-3.5 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]"
                           >
                             <div className="min-w-0 space-y-0.5">
                               <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                                {leaveTypeLabel(lv.type)} ·{' '}
-                                <span className="font-mono tabular-nums">
-                                  {lv.hours} h
-                                </span>
+                                {lv.type === 'riposo' ? (
+                                  <>
+                                    {leaveTypeLabel(lv.type)}{' '}
+                                    <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white ml-1">
+                                      R
+                                    </span>{' '}
+                                    <span className="text-xs font-normal text-[#6B635B] dark:text-[#B8B0A6]">
+                                      · 0 h scalate
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    {leaveTypeLabel(lv.type)} ·{' '}
+                                    <span className="font-mono tabular-nums">
+                                      {lv.hours} h
+                                    </span>
+                                  </>
+                                )}
                               </div>
                               <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
                                 {formatDateIT(lv.startDate)} → {formatDateIT(lv.endDate)}
@@ -1845,10 +1916,18 @@ export function EmployeePortal({
                       >
                         <div className="min-w-0 space-y-0.5">
                           <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
-                            {leaveTypeLabel(req.type)} ·{' '}
-                            <span className="font-mono tabular-nums">
-                              {req.hours} h
-                            </span>
+                            {req.type === 'riposo' ? (
+                              <>
+                                {leaveTypeLabel(req.type)} (R · 0 h scalate)
+                              </>
+                            ) : (
+                              <>
+                                {leaveTypeLabel(req.type)} ·{' '}
+                                <span className="font-mono tabular-nums">
+                                  {req.hours} h
+                                </span>
+                              </>
+                            )}
                           </div>
                           <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
                             {formatDateIT(req.startDate)} → {formatDateIT(req.endDate)}
@@ -1954,6 +2033,21 @@ export function EmployeePortal({
                 </div>
               </div>
             </div>
+
+            {(() => {
+              const closuresSummary = formatCompanyClosuresSummary(company);
+              if (!closuresSummary) return null;
+              return (
+                <div className="px-4 sm:px-5 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/20 border-b border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white shrink-0">
+                    R
+                  </span>
+                  <span>
+                    Chiusura aziendale settimanale: <strong>{closuresSummary}</strong> (segnata automaticamente con <strong>R</strong> nelle timbrature ed export).
+                  </span>
+                </div>
+              );
+            })()}
 
             {filteredSessions.length === 0 ? (
               <div className="p-8 sm:p-10 text-center space-y-3">
@@ -2343,147 +2437,163 @@ export function EmployeePortal({
                       </div>
                     </div>
 
-                    {calendarDaysInRange > 0 && (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]">
-                            Tocca i tuoi giorni di riposo nel periodo
+                    {isRiposoType ? (
+                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                        <div className="font-semibold flex items-center gap-2">
+                          <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white">
+                            R
                           </span>
-                          {rangeDates.length > 0 && excludedDates.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={handleClearExcludedDates}
-                              className="text-[11px] font-semibold text-[#D63F34] hover:underline"
-                            >
-                              Azzera riposi
-                            </button>
-                          )}
+                          <span>Riposo · 0 ore scalate da Ferie / ROL</span>
                         </div>
-
-                        {rangeDates.length > 0 ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {rangeDates.map((d) => {
-                              const isRest = excludedDates.includes(d.iso);
-                              return (
-                                <button
-                                  key={d.iso}
-                                  type="button"
-                                  onClick={() => handleToggleExcludedDate(d.iso)}
-                                  className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors tabular-nums ${
-                                    isRest
-                                      ? 'bg-[#E6A100]/25 text-[#2D251F] dark:text-[#F8D477] border-[#E6A100]'
-                                      : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
-                                  }`}
-                                >
-                                  {d.shortDay} {d.dayNum}/{d.monthNum}
-                                  {isRest ? ' (Riposo)' : ''}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-3 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-2 text-xs">
-                            <span className="text-[#6B635B] dark:text-[#B8B0A6]">
-                              Giorni di riposo nel periodo:
-                            </span>
-                            <div className="inline-flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleExtraRestDelta(-1)}
-                                className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
-                              >
-                                −
-                              </button>
-                              <span className="font-mono font-bold tabular-nums w-6 text-center text-[#2D251F] dark:text-[#F5F3EE]">
-                                {extraRestCount}
+                        <p className="text-[11px] opacity-90 leading-relaxed">
+                          La richiesta di Riposo non scala nessuna ora dalle tue Ferie o Permessi/ROL. Una volta approvata verrà segnata automaticamente con la lettera <strong>R</strong> nelle timbrature.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {calendarDaysInRange > 0 && (
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                                Tocca i tuoi giorni di riposo nel periodo
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => handleExtraRestDelta(1)}
-                                className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
-                              >
-                                +
-                              </button>
+                              {rangeDates.length > 0 && excludedDates.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearExcludedDates}
+                                  className="text-[11px] font-semibold text-[#D63F34] hover:underline"
+                                >
+                                  Azzera riposi
+                                </button>
+                              )}
+                            </div>
+
+                            {rangeDates.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {rangeDates.map((d) => {
+                                  const isRest = excludedDates.includes(d.iso);
+                                  return (
+                                    <button
+                                      key={d.iso}
+                                      type="button"
+                                      onClick={() => handleToggleExcludedDate(d.iso)}
+                                      className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors tabular-nums ${
+                                        isRest
+                                          ? 'bg-[#E6A100]/25 text-[#2D251F] dark:text-[#F8D477] border-[#E6A100]'
+                                          : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
+                                      }`}
+                                    >
+                                      {d.shortDay} {d.dayNum}/{d.monthNum}
+                                      {isRest ? ' (Riposo)' : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between gap-3 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-2 text-xs">
+                                <span className="text-[#6B635B] dark:text-[#B8B0A6]">
+                                  Giorni di riposo nel periodo:
+                                </span>
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExtraRestDelta(-1)}
+                                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
+                                  >
+                                    −
+                                  </button>
+                                  <span className="font-mono font-bold tabular-nums w-6 text-center text-[#2D251F] dark:text-[#F5F3EE]">
+                                    {extraRestCount}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExtraRestDelta(1)}
+                                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-2.5 text-xs text-[#2D251F] dark:text-[#F5F3EE] space-y-2">
+                              {!isVacationLocked && (
+                                <div className="flex items-center justify-between gap-3">
+                                  <span className="text-[#6B635B] dark:text-[#B8B0A6]">
+                                    Ore di riposo extra da sottrarre (es. mezza giornata):
+                                  </span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step={leavePermitStep}
+                                    value={customRestHours}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setCustomRestHours(val);
+                                      syncHoursFromCounts(
+                                        calendarDaysInRange,
+                                        effectiveRestCount,
+                                        Number(val) || 0
+                                      );
+                                    }}
+                                    className="w-20 px-2 py-1 text-xs font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
+                                  />
+                                </div>
+                              )}
+                              <div className="font-semibold tabular-nums">
+                                {calendarDaysInRange} gg nel periodo − {effectiveRestCount} riposi ={' '}
+                                {workingDaysInRange} gg lavorativi × {Number(dailyStandardHours.toFixed(2))} h/gg
+                                {!isVacationLocked && Number(customRestHours) > 0
+                                  ? ` − ${Number(customRestHours)}h`
+                                  : ''}{' '}
+                                ={' '}
+                                <span className="text-[#D63F34]">
+                                  {hours} ore totali
+                                </span>
+                              </div>
+                              {isVacationLocked ? (
+                                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                                  Le ferie si richiedono per data e vengono conteggiate automaticamente in ore in base alle {Number(dailyStandardHours.toFixed(2))} h/giorno del tuo contratto.
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                                  Se fai riposi spezzati o a mezza giornata, seleziona i giorni o inserisci le ore extra da sottrarre.
+                                </p>
+                              )}
                             </div>
                           </div>
                         )}
 
-                        <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-2.5 text-xs text-[#2D251F] dark:text-[#F5F3EE] space-y-2">
-                          {!isVacationLocked && (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-[#6B635B] dark:text-[#B8B0A6]">
-                                Ore di riposo extra da sottrarre (es. mezza giornata):
-                              </span>
-                              <input
-                                type="number"
-                                min="0"
-                                max="100"
-                                step={leavePermitStep}
-                                value={customRestHours}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setCustomRestHours(val);
-                                  syncHoursFromCounts(
-                                    calendarDaysInRange,
-                                    effectiveRestCount,
-                                    Number(val) || 0
-                                  );
-                                }}
-                                className="w-20 px-2 py-1 text-xs font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
-                              />
-                            </div>
-                          )}
-                          <div className="font-semibold tabular-nums">
-                            {calendarDaysInRange} gg nel periodo − {effectiveRestCount} riposi ={' '}
-                            {workingDaysInRange} gg lavorativi × {Number(dailyStandardHours.toFixed(2))} h/gg
-                            {!isVacationLocked && Number(customRestHours) > 0
-                              ? ` − ${Number(customRestHours)}h`
-                              : ''}{' '}
-                            ={' '}
-                            <span className="text-[#D63F34]">
-                              {hours} ore totali
-                            </span>
-                          </div>
-                          {isVacationLocked ? (
-                            <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                              Le ferie si richiedono per data e vengono conteggiate automaticamente in ore in base alle {Number(dailyStandardHours.toFixed(2))} h/giorno del tuo contratto.
-                            </p>
-                          ) : (
-                            <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                              Se fai riposi spezzati o a mezza giornata, seleziona i giorni o inserisci le ore extra da sottrarre.
-                            </p>
-                          )}
+                        <div>
+                          <label
+                            htmlFor="leave-hours"
+                            className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                          >
+                            Ore totali richieste {isVacationLocked ? '(calcolo automatico da contratto)' : ''}
+                          </label>
+                          <input
+                            id="leave-hours"
+                            type="number"
+                            step={leavePermitStep}
+                            min={leavePermitStep}
+                            max="2000"
+                            required
+                            readOnly={isVacationLocked}
+                            value={hours}
+                            onChange={(e) => {
+                              if (isVacationLocked) return;
+                              setHours(e.target.value);
+                            }}
+                            className={`w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100] ${
+                              isVacationLocked
+                                ? 'bg-[#F0EFEA] dark:bg-[#161411] text-[#6B635B] dark:text-[#B8B0A6] cursor-not-allowed'
+                                : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE]'
+                            }`}
+                          />
                         </div>
-                      </div>
+                      </>
                     )}
-
-                    <div>
-                      <label
-                        htmlFor="leave-hours"
-                        className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
-                      >
-                        Ore totali richieste {isVacationLocked ? '(calcolo automatico da contratto)' : ''}
-                      </label>
-                      <input
-                        id="leave-hours"
-                        type="number"
-                        step={leavePermitStep}
-                        min={leavePermitStep}
-                        max="2000"
-                        required
-                        readOnly={isVacationLocked}
-                        value={hours}
-                        onChange={(e) => {
-                          if (isVacationLocked) return;
-                          setHours(e.target.value);
-                        }}
-                        className={`w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100] ${
-                          isVacationLocked
-                            ? 'bg-[#F0EFEA] dark:bg-[#161411] text-[#6B635B] dark:text-[#B8B0A6] cursor-not-allowed'
-                            : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE]'
-                        }`}
-                      />
-                    </div>
                   </>
                 )}
 
@@ -2574,10 +2684,18 @@ export function EmployeePortal({
                     <li key={req.id} className="px-5 py-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                          {leaveTypeLabel(req.type)} ·{' '}
-                          <span className="font-mono tabular-nums">
-                            {req.hours} h
-                          </span>
+                          {req.type === 'riposo' ? (
+                            <>
+                              {leaveTypeLabel(req.type)} (R · 0 h scalate)
+                            </>
+                          ) : (
+                            <>
+                              {leaveTypeLabel(req.type)} ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {req.hours} h
+                              </span>
+                            </>
+                          )}
                         </span>
                         <span
                           className={`text-xs font-semibold ${
@@ -2799,7 +2917,15 @@ export function EmployeePortal({
                   disabled={!dlStart || !dlEnd}
                   onClick={() => {
                     const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
-                    exportPunchesExcel([employee], sessions, dlStart, safeEnd, employee.id);
+                    exportPunchesExcel(
+                      [employee],
+                      sessions,
+                      dlStart,
+                      safeEnd,
+                      employee.id,
+                      company,
+                      myLeaves
+                    );
                     setDownloadModalOpen(false);
                   }}
                   className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl transition-colors"
@@ -2812,7 +2938,14 @@ export function EmployeePortal({
                   disabled={!dlStart || !dlEnd}
                   onClick={() => {
                     const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
-                    exportEmployeePunchesPDF(company, employee, sessions, dlStart, safeEnd);
+                    exportEmployeePunchesPDF(
+                      company,
+                      employee,
+                      sessions,
+                      dlStart,
+                      safeEnd,
+                      myLeaves
+                    );
                     setDownloadModalOpen(false);
                   }}
                   className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 disabled:opacity-50 rounded-xl transition-opacity"
@@ -2825,7 +2958,14 @@ export function EmployeePortal({
                   disabled={!dlStart || !dlEnd}
                   onClick={() => {
                     const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
-                    exportEmployeePunchesCSV(employee, sessions, dlStart, safeEnd);
+                    exportEmployeePunchesCSV(
+                      employee,
+                      sessions,
+                      dlStart,
+                      safeEnd,
+                      company,
+                      myLeaves
+                    );
                     setDownloadModalOpen(false);
                   }}
                   className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] disabled:opacity-50 rounded-xl transition-colors"
@@ -2852,15 +2992,13 @@ export function EmployeePortal({
           <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="px-5 py-3.5 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
               <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                {activeMenuModal === 'badge'
-                  ? 'Badge Digitale Aziendale'
+                {activeMenuModal === 'badge' || activeMenuModal === 'contract'
+                  ? 'Badge Digitale e Contratto'
                   : activeMenuModal === 'biometric'
                     ? 'Sblocco con Face ID / Impronta'
                     : activeMenuModal === 'password'
                       ? 'Cambia Password Personale'
-                      : activeMenuModal === 'privacy'
-                        ? 'Privacy GDPR, GPS & Cookie'
-                        : 'Dettagli Contratto'}
+                      : 'Privacy GDPR, GPS & Cookie'}
               </h2>
               <button
                 type="button"
@@ -2873,59 +3011,123 @@ export function EmployeePortal({
             </div>
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-              {activeMenuModal === 'badge' && (
-                <section className="relative overflow-hidden bg-[#2D251F] text-white rounded-2xl p-5 space-y-5">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-2.5 text-xs font-medium text-[#E5E5E4] min-w-0">
-                      {company.logoDataUrl ? (
-                        <img
-                          src={company.logoDataUrl}
-                          alt={`Logo ${company.companyName}`}
-                          className="h-6 w-auto max-w-[72px] object-contain rounded bg-white p-0.5 shrink-0"
-                        />
-                      ) : (
-                        <BrandMark className="w-5 h-5 shrink-0" />
-                      )}
-                      <span className="truncate">Badge Digitale Aziendale</span>
+              {(activeMenuModal === 'badge' || activeMenuModal === 'contract') && (
+                <div className="space-y-4">
+                  <section className="relative overflow-hidden bg-[#2D251F] text-white rounded-2xl p-5 space-y-5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-2.5 text-xs font-medium text-[#E5E5E4] min-w-0">
+                        {company.logoDataUrl ? (
+                          <img
+                            src={company.logoDataUrl}
+                            alt={`Logo ${company.companyName}`}
+                            className="h-6 w-auto max-w-[72px] object-contain rounded bg-white p-0.5 shrink-0"
+                          />
+                        ) : (
+                          <BrandMark className="w-5 h-5 shrink-0" />
+                        )}
+                        <span className="truncate">Badge Digitale Aziendale</span>
+                      </div>
+                      <QrCode className="w-5 h-5 text-[#E6A100] shrink-0" />
                     </div>
-                    <QrCode className="w-5 h-5 text-[#E6A100] shrink-0" />
-                  </div>
 
-                  <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-[#E6A100] text-[#2D251F] flex items-center justify-center text-lg font-bold shrink-0">
-                      {initials}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-lg font-bold truncate">
-                        {employee.firstName} {employee.lastName}
+                    <div className="flex items-center gap-4">
+                      <div className="w-14 h-14 rounded-2xl bg-[#E6A100] text-[#2D251F] flex items-center justify-center text-lg font-bold shrink-0">
+                        {initials}
                       </div>
-                      <p className="text-xs text-[#E5E5E4] truncate mt-0.5">
-                        {employee.email}
-                      </p>
+                      <div className="min-w-0">
+                        <div className="text-lg font-bold truncate">
+                          {employee.firstName} {employee.lastName}
+                        </div>
+                        <p className="text-xs text-[#E5E5E4] truncate mt-0.5">
+                          {employee.email}
+                        </p>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="border-t border-white/15 pt-4 grid grid-cols-2 gap-4 text-xs">
-                    <div className="min-w-0">
-                      <div className="text-[#E5E5E4]/75">Matricola</div>
-                      <div className="font-mono font-semibold text-sm text-white mt-0.5 tabular-nums truncate">
-                        {employee.badgeCode}
+                    <div className="border-t border-white/15 pt-4 grid grid-cols-2 gap-4 text-xs">
+                      <div className="min-w-0">
+                        <div className="text-[#E5E5E4]/75">Matricola</div>
+                        <div className="font-mono font-semibold text-sm text-white mt-0.5 tabular-nums truncate">
+                          {employee.badgeCode}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[#E5E5E4]/75">Reparto</div>
+                        <div className="font-semibold text-sm text-white mt-0.5 truncate">
+                          {employee.department}
+                        </div>
+                      </div>
+                      <div className="col-span-2 min-w-0">
+                        <div className="text-[#E5E5E4]/75">Azienda</div>
+                        <div className="font-semibold text-sm text-white mt-0.5 break-words">
+                          {company.companyName}
+                        </div>
                       </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-[#E5E5E4]/75">Reparto</div>
-                      <div className="font-semibold text-sm text-white mt-0.5 truncate">
-                        {employee.department}
-                      </div>
+                  </section>
+
+                  <dl className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm border border-[#EFEFED] dark:border-[#332D27] rounded-xl overflow-hidden">
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex items-center gap-2">
+                        <Briefcase className="w-3.5 h-3.5 text-[#6B635B] dark:text-[#B8B0A6]" />
+                        Tipologia Contratto
+                      </dt>
+                      <dd className="font-semibold text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] text-right">
+                        {contractTypeLabel(employee.contractType)}
+                      </dd>
                     </div>
-                    <div className="col-span-2 min-w-0">
-                      <div className="text-[#E5E5E4]/75">Azienda</div>
-                      <div className="font-semibold text-sm text-white mt-0.5 break-words">
-                        {company.companyName}
-                      </div>
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Livello CCNL</dt>
+                      <dd className="font-medium text-xs text-[#2D251F] dark:text-[#F5F3EE] text-right">
+                        {employee.ccnlLevel}
+                      </dd>
                     </div>
-                  </div>
-                </section>
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Orario Settimanale</dt>
+                      <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                        <div>{employee.weeklyHours} h / {employee.workDaysPerWeek} gg</div>
+                        <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          Media: {formatHours(dailyStandardHours)} h/giorno
+                        </div>
+                      </dd>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Ferie Attuale</dt>
+                      <dd className="font-mono font-semibold text-xs sm:text-sm text-emerald-700 dark:text-emerald-400 tabular-nums text-right">
+                        {formatHours(summary.vacationBalanceHours)} h{' '}
+                        <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          ({summary.vacationBalanceDays.toFixed(2).replace('.', ',')} gg)
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Permessi / ROL</dt>
+                      <dd className="font-mono font-semibold text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                        {formatHours(summary.permitBalanceHours)} h
+                      </dd>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Ore Extra / Straordinari</dt>
+                      <dd className="font-mono font-semibold text-xs sm:text-sm text-[#B57B00] dark:text-[#E6A100] tabular-nums text-right">
+                        {formatHours(summary.overtimeHours)} h
+                      </dd>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Data Assunzione</dt>
+                      <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                        {formatDateIT(employee.hireDate)}
+                      </dd>
+                    </div>
+                    {employee.contractEndDate && (
+                      <div className="px-4 py-3 flex items-center justify-between gap-4">
+                        <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Scadenza Contratto</dt>
+                        <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                          {formatDateIT(employee.contractEndDate)}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
               )}
 
               {activeMenuModal === 'biometric' && (
@@ -3334,74 +3536,6 @@ export function EmployeePortal({
                     </button>
                   </div>
                 </div>
-              )}
-
-              {activeMenuModal === 'contract' && (
-                <dl className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm border border-[#EFEFED] dark:border-[#332D27] rounded-xl overflow-hidden">
-                  <div className="px-4 py-3 flex items-center justify-between gap-4">
-                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex items-center gap-2">
-                      <Briefcase className="w-3.5 h-3.5 text-[#6B635B] dark:text-[#B8B0A6]" />
-                      Tipologia Contratto
-                    </dt>
-                    <dd className="font-semibold text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] text-right">
-                      {contractTypeLabel(employee.contractType)}
-                    </dd>
-                  </div>
-                  <div className="px-4 py-3 flex items-center justify-between gap-4">
-                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Livello CCNL</dt>
-                    <dd className="font-medium text-xs text-[#2D251F] dark:text-[#F5F3EE] text-right">
-                      {employee.ccnlLevel}
-                    </dd>
-                  </div>
-                  <div className="px-4 py-3 flex items-center justify-between gap-4">
-                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Orario Settimanale</dt>
-                    <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                      <div>{employee.weeklyHours} h / {employee.workDaysPerWeek} gg</div>
-                      <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
-                        Media: {formatHours(dailyStandardHours)} h/giorno
-                      </div>
-                    </dd>
-                  </div>
-                  {leaveRequestsEnabled && (
-                    <>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4">
-                        <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Ferie Attuale</dt>
-                        <dd className="font-mono font-semibold text-xs sm:text-sm text-emerald-700 dark:text-emerald-400 tabular-nums text-right">
-                          {formatHours(summary.vacationBalanceHours)} h{' '}
-                          <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
-                            ({summary.vacationBalanceDays.toFixed(2).replace('.', ',')} gg)
-                          </span>
-                        </dd>
-                      </div>
-                      <div className="px-4 py-3 flex items-center justify-between gap-4">
-                        <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Permessi / ROL</dt>
-                        <dd className="font-mono font-semibold text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                          {formatHours(summary.permitBalanceHours)} h
-                        </dd>
-                      </div>
-                    </>
-                  )}
-                  <div className="px-4 py-3 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]">
-                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Ore Extra / Straordinari</dt>
-                    <dd className="font-mono font-semibold text-xs sm:text-sm text-[#B57B00] dark:text-[#E6A100] tabular-nums text-right">
-                      {formatHours(summary.overtimeHours)} h
-                    </dd>
-                  </div>
-                  <div className="px-4 py-3 flex items-center justify-between gap-4">
-                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Data Assunzione</dt>
-                    <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                      {formatDateIT(employee.hireDate)}
-                    </dd>
-                  </div>
-                  {employee.contractEndDate && (
-                    <div className="px-4 py-3 flex items-center justify-between gap-4">
-                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Scadenza Contratto</dt>
-                      <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                        {formatDateIT(employee.contractEndDate)}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
               )}
             </div>
           </div>

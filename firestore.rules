@@ -97,6 +97,7 @@ service cloud.firestore {
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
           'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
+          'closureFullDays', 'closureHalfDays',
           'updatedAt'
         ]) &&
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
@@ -126,6 +127,8 @@ service cloud.firestore {
         (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
         (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
         (!('leaveAutoExcludeRestDays' in data) || data.leaveAutoExcludeRestDays is bool) &&
+        (!('closureFullDays' in data) || (data.closureFullDays is list && data.closureFullDays.size() <= 7 && (data.closureFullDays.size() == 0 || data.closureFullDays[0] is int))) &&
+        (!('closureHalfDays' in data) || (data.closureHalfDays is list && data.closureHalfDays.size() <= 7 && (data.closureHalfDays.size() == 0 || data.closureHalfDays[0] is int))) &&
         data.updatedAt is timestamp;
     }
 
@@ -145,6 +148,7 @@ service cloud.firestore {
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
           'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
+          'closureFullDays', 'closureHalfDays',
           'createdAt', 'updatedAt'
         ]) &&
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
@@ -194,6 +198,8 @@ service cloud.firestore {
         (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
         (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
         (!('leaveAutoExcludeRestDays' in data) || data.leaveAutoExcludeRestDays is bool) &&
+        (!('closureFullDays' in data) || (data.closureFullDays is list && data.closureFullDays.size() <= 7 && (data.closureFullDays.size() == 0 || data.closureFullDays[0] is int))) &&
+        (!('closureHalfDays' in data) || (data.closureHalfDays is list && data.closureHalfDays.size() <= 7 && (data.closureHalfDays.size() == 0 || data.closureHalfDays[0] is int))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -340,10 +346,10 @@ service cloud.firestore {
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
         data.department is string && data.department.size() >= 1 && data.department.size() <= 60 &&
-        data.type in ['ferie', 'permesso', 'malattia', 'infortunio', 'congedo'] &&
+        data.type in ['ferie', 'permesso', 'malattia', 'infortunio', 'congedo', 'riposo'] &&
         isIsoDate(data.startDate) &&
         isIsoDate(data.endDate) &&
-        data.hours is number && data.hours > 0 && data.hours <= 2000 &&
+        data.hours is number && (data.type == 'riposo' ? data.hours >= 0 : data.hours > 0) && data.hours <= 2000 &&
         data.status in ['pending', 'approved', 'rejected'] &&
         data.protocolCode is string && data.protocolCode.size() <= 80 &&
         data.notes is string && data.notes.size() <= 300 &&

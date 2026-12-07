@@ -12,7 +12,7 @@ export type ContractType =
 export type PunchType = 'IN' | 'OUT';
 export type PunchSource = 'qr_camera' | 'qr_file' | 'qr_code_manual' | 'admin_manual';
 export type GeoStatus = 'verified' | 'not_required' | 'unavailable' | 'admin_override';
-export type LeaveType = 'ferie' | 'permesso' | 'malattia' | 'infortunio' | 'congedo';
+export type LeaveType = 'ferie' | 'permesso' | 'malattia' | 'infortunio' | 'congedo' | 'riposo';
 export type LeaveStatus = 'pending' | 'approved' | 'rejected';
 export type ValidationStatus = 'valid' | 'approved' | 'anomalous' | 'missing';
 export type LeavePermitMode = 'hours_only' | 'hourly_or_range';
@@ -76,6 +76,8 @@ export interface CompanyTenant {
   leaveVacationMode?: LeaveVacationMode;
   leavePermitStepHours?: LeavePermitStepHours;
   leaveAutoExcludeRestDays?: boolean;
+  closureFullDays?: number[]; // 0 = Dom ... 6 = Sab (Riposo intera giornata R)
+  closureHalfDays?: number[]; // 0 = Dom ... 6 = Sab (Chiusura mezza giornata R 1/2)
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -110,6 +112,8 @@ export interface CompanySettings {
   leaveVacationMode?: LeaveVacationMode;
   leavePermitStepHours?: LeavePermitStepHours;
   leaveAutoExcludeRestDays?: boolean;
+  closureFullDays?: number[];
+  closureHalfDays?: number[];
   updatedAt?: Timestamp;
 }
 
