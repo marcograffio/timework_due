@@ -15,6 +15,9 @@ export type GeoStatus = 'verified' | 'not_required' | 'unavailable' | 'admin_ove
 export type LeaveType = 'ferie' | 'permesso' | 'malattia' | 'infortunio' | 'congedo';
 export type LeaveStatus = 'pending' | 'approved' | 'rejected';
 export type ValidationStatus = 'valid' | 'approved' | 'anomalous' | 'missing';
+export type LeavePermitMode = 'hours_only' | 'hourly_or_range';
+export type LeaveVacationMode = 'days_to_hours' | 'hours_free';
+export type LeavePermitStepHours = 0.25 | 0.5 | 1;
 
 export type SubscriptionPlanType =
   | '3_months'
@@ -69,6 +72,10 @@ export interface CompanyTenant {
   totpCheckEnabled?: boolean;
   gpsRandomCodeEnabled?: boolean;
   leaveRequestsEnabled?: boolean;
+  leavePermitMode?: LeavePermitMode;
+  leaveVacationMode?: LeaveVacationMode;
+  leavePermitStepHours?: LeavePermitStepHours;
+  leaveAutoExcludeRestDays?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -99,6 +106,10 @@ export interface CompanySettings {
   totpCheckEnabled?: boolean;
   gpsRandomCodeEnabled?: boolean;
   leaveRequestsEnabled?: boolean;
+  leavePermitMode?: LeavePermitMode;
+  leaveVacationMode?: LeaveVacationMode;
+  leavePermitStepHours?: LeavePermitStepHours;
+  leaveAutoExcludeRestDays?: boolean;
   updatedAt?: Timestamp;
 }
 

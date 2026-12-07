@@ -418,6 +418,10 @@ const DEFAULT_COMPANY: CompanySettings = {
   totpCheckEnabled: false,
   gpsRandomCodeEnabled: true,
   leaveRequestsEnabled: true,
+  leavePermitMode: 'hours_only',
+  leaveVacationMode: 'days_to_hours',
+  leavePermitStepHours: 0.5,
+  leaveAutoExcludeRestDays: true,
 };
 
 function AppContent() {
@@ -1524,6 +1528,14 @@ function AppContent() {
         activeTenant.gpsRandomCodeEnabled ?? company.gpsRandomCodeEnabled ?? true,
       leaveRequestsEnabled:
         activeTenant.leaveRequestsEnabled ?? company.leaveRequestsEnabled ?? true,
+      leavePermitMode:
+        activeTenant.leavePermitMode ?? company.leavePermitMode ?? 'hours_only',
+      leaveVacationMode:
+        activeTenant.leaveVacationMode ?? company.leaveVacationMode ?? 'days_to_hours',
+      leavePermitStepHours:
+        activeTenant.leavePermitStepHours ?? company.leavePermitStepHours ?? 0.5,
+      leaveAutoExcludeRestDays:
+        activeTenant.leaveAutoExcludeRestDays ?? company.leaveAutoExcludeRestDays ?? true,
     };
   }, [activeTenant, company]);
 

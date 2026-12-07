@@ -53,6 +53,10 @@
         "totpCheckEnabled": { "type": "boolean" },
         "gpsRandomCodeEnabled": { "type": "boolean" },
         "leaveRequestsEnabled": { "type": "boolean" },
+        "leavePermitMode": { "type": "string", "enum": ["hours_only", "hourly_or_range"] },
+        "leaveVacationMode": { "type": "string", "enum": ["days_to_hours", "hours_free"] },
+        "leavePermitStepHours": { "type": "number" },
+        "leaveAutoExcludeRestDays": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -386,6 +390,10 @@
         "totpCheckEnabled": { "type": "boolean" },
         "gpsRandomCodeEnabled": { "type": "boolean" },
         "leaveRequestsEnabled": { "type": "boolean" },
+        "leavePermitMode": { "type": "string", "enum": ["hours_only", "hourly_or_range"] },
+        "leaveVacationMode": { "type": "string", "enum": ["days_to_hours", "hours_free"] },
+        "leavePermitStepHours": { "type": "number" },
+        "leaveAutoExcludeRestDays": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

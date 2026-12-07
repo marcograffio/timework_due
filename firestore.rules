@@ -95,7 +95,9 @@ service cloud.firestore {
           'street', 'postalCode', 'city', 'province', 'companyId',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
-          'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled', 'updatedAt'
+          'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
+          'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
+          'updatedAt'
         ]) &&
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
         (!('ragioneSociale' in data) || (data.ragioneSociale is string && data.ragioneSociale.size() <= 120)) &&
@@ -120,6 +122,10 @@ service cloud.firestore {
         (!('totpCheckEnabled' in data) || data.totpCheckEnabled is bool) &&
         (!('gpsRandomCodeEnabled' in data) || data.gpsRandomCodeEnabled is bool) &&
         (!('leaveRequestsEnabled' in data) || data.leaveRequestsEnabled is bool) &&
+        (!('leavePermitMode' in data) || data.leavePermitMode in ['hours_only', 'hourly_or_range']) &&
+        (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
+        (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
+        (!('leaveAutoExcludeRestDays' in data) || data.leaveAutoExcludeRestDays is bool) &&
         data.updatedAt is timestamp;
     }
 
@@ -138,6 +144,7 @@ service cloud.firestore {
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
+          'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
           'createdAt', 'updatedAt'
         ]) &&
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
@@ -183,6 +190,10 @@ service cloud.firestore {
         (!('totpCheckEnabled' in data) || data.totpCheckEnabled is bool) &&
         (!('gpsRandomCodeEnabled' in data) || data.gpsRandomCodeEnabled is bool) &&
         (!('leaveRequestsEnabled' in data) || data.leaveRequestsEnabled is bool) &&
+        (!('leavePermitMode' in data) || data.leavePermitMode in ['hours_only', 'hourly_or_range']) &&
+        (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
+        (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
+        (!('leaveAutoExcludeRestDays' in data) || data.leaveAutoExcludeRestDays is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }

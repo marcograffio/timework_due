@@ -76,8 +76,11 @@ import type {
   DailyPayrollRow,
   Employee,
   EmployeeStatus,
+  LeavePermitMode,
+  LeavePermitStepHours,
   LeaveRequest,
   LeaveType,
+  LeaveVacationMode,
   PunchType,
   QrTheme,
   ReportFormatType,
@@ -467,6 +470,8 @@ export function SuperadminBackend({
   });
   const [adminExcludedDates, setAdminExcludedDates] = useState<string[]>([]);
   const [adminExtraRestHours, setAdminExtraRestHours] = useState('0');
+  const [adminPermitTimeFrom, setAdminPermitTimeFrom] = useState('');
+  const [adminPermitTimeTo, setAdminPermitTimeTo] = useState('');
   const [savingAdminLeave, setSavingAdminLeave] = useState(false);
 
   const buildSettingsFormState = () => {
@@ -521,7 +526,82 @@ export function SuperadminBackend({
       leaveRequestsEnabled: Boolean(
         companyTenant?.leaveRequestsEnabled ?? company.leaveRequestsEnabled ?? true
       ),
+      leavePermitMode: ((companyTenant?.leavePermitMode ?? company.leavePermitMode) ===
+      'hourly_or_range'
+        ? 'hourly_or_range'
+        : 'hours_only') as LeavePermitMode,
+      leaveVacationMode: ((companyTenant?.leaveVacationMode ?? company.leaveVacationMode) ===
+      'hours_free'
+        ? 'hours_free'
+        : 'days_to_hours') as LeaveVacationMode,
+      leavePermitStepHours: ([0.25, 0.5, 1].includes(
+        Number(companyTenant?.leavePermitStepHours ?? company.leavePermitStepHours)
+      )
+        ? Number(companyTenant?.leavePermitStepHours ?? company.leavePermitStepHours)
+        : 0.5) as LeavePermitStepHours,
+      leaveAutoExcludeRestDays: Boolean(
+        companyTenant?.leaveAutoExcludeRestDays ?? company.leaveAutoExcludeRestDays ?? true
+      ),
     };
+  };
+
+  const activeLeavePermitMode: LeavePermitMode =
+    (companyTenant?.leavePermitMode ?? company.leavePermitMode) === 'hourly_or_range'
+      ? 'hourly_or_range'
+      : 'hours_only';
+  const activeLeaveVacationMode: LeaveVacationMode =
+    (companyTenant?.leaveVacationMode ?? company.leaveVacationMode) === 'hours_free'
+      ? 'hours_free'
+      : 'days_to_hours';
+  const activeLeavePermitStep: LeavePermitStepHours = [0.25, 0.5, 1].includes(
+    Number(companyTenant?.leavePermitStepHours ?? company.leavePermitStepHours)
+  )
+    ? (Number(
+        companyTenant?.leavePermitStepHours ?? company.leavePermitStepHours
+      ) as LeavePermitStepHours)
+    : 0.5;
+  const activeLeaveAutoExcludeRest = Boolean(
+    companyTenant?.leaveAutoExcludeRestDays ?? company.leaveAutoExcludeRestDays ?? true
+  );
+
+  const computeEmployeeDailyHours = (emp?: Employee | null): number =>
+    emp ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek) : 8;
+
+  const computeAutoExcludedForEmployee = (
+    emp: Employee | undefined,
+    startIso: string,
+    endIso: string
+  ): string[] => {
+    if (!activeLeaveAutoExcludeRest || !emp || emp.variableRestDays) return [];
+    const range = listDatesInRange(startIso, endIso, 45);
+    const fixed = Array.isArray(emp.restDays)
+      ? emp.restDays
+      : getDefaultRestDays(emp.workDaysPerWeek);
+    return range.filter((d) => fixed.includes(d.weekday)).map((d) => d.iso);
+  };
+
+  const snapHoursToStep = (val: number, step: number): number => {
+    if (!Number.isFinite(val) || val <= 0) return 0;
+    const rounded = Math.round(val / step) * step;
+    return Number(Math.max(step, rounded).toFixed(2));
+  };
+
+  const calcPermitHoursFromTimes = (
+    fromTime: string,
+    toTime: string,
+    step: number
+  ): number | null => {
+    if (
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(fromTime) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(toTime)
+    ) {
+      return null;
+    }
+    const [fh, fm] = fromTime.split(':').map(Number);
+    const [th, tm] = toTime.split(':').map(Number);
+    const diffMin = th * 60 + tm - (fh * 60 + fm);
+    if (diffMin <= 0) return null;
+    return snapHoursToStep(diffMin / 60, step);
   };
 
   // Company settings & QR branding form
@@ -1832,16 +1912,21 @@ export function SuperadminBackend({
 
   const openLinkLeaveForRow = (row: DailyPayrollRow) => {
     const emp = employees.find((x) => x.id === row.employeeId);
-    const dailyH = emp ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek) : 8;
-    const remainingH = Math.max(0.5, Number((dailyH - row.ordinaryHours).toFixed(1)));
+    const dailyH = computeEmployeeDailyHours(emp);
+    const remainingH = snapHoursToStep(
+      Math.max(activeLeavePermitStep, dailyH - row.ordinaryHours),
+      activeLeavePermitStep
+    );
     setAdminExcludedDates([]);
     setAdminExtraRestHours('0');
+    setAdminPermitTimeFrom('');
+    setAdminPermitTimeTo('');
     setAdminLeaveForm({
       employeeId: row.employeeId,
       type: row.logIds.length > 0 ? 'permesso' : 'ferie',
       startDate: row.date,
       endDate: row.date,
-      hours: String(row.logIds.length > 0 ? remainingH : Number(dailyH.toFixed(1))),
+      hours: String(row.logIds.length > 0 ? remainingH : Number(dailyH.toFixed(2))),
       protocolCode: '',
       notes:
         row.logIds.length > 0
@@ -2619,10 +2704,41 @@ export function SuperadminBackend({
     e.preventDefault();
     const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
     if (!emp) return;
+    const isHourlyPermit =
+      adminLeaveForm.type === 'permesso' && activeLeavePermitMode === 'hours_only';
+    const effectiveEndDate = isHourlyPermit
+      ? adminLeaveForm.startDate
+      : adminLeaveForm.endDate;
+    if (!isHourlyPermit && effectiveEndDate < adminLeaveForm.startDate) {
+      setBanner({
+        kind: 'error',
+        text: 'La data di fine non può precedere la data di inizio.',
+      });
+      return;
+    }
     const hrs = Number(adminLeaveForm.hours);
-    if (!Number.isFinite(hrs) || hrs <= 0) return;
+    if (!Number.isFinite(hrs) || hrs <= 0 || (isHourlyPermit && hrs > 24)) {
+      setBanner({
+        kind: 'error',
+        text: isHourlyPermit
+          ? 'Inserisci un numero di ore permesso valido (tra 0,25 e 24 ore).'
+          : 'Inserisci un numero di ore valido maggiore di 0.',
+      });
+      return;
+    }
 
     setSavingAdminLeave(true);
+    const timeRangeNote =
+      isHourlyPermit &&
+      /^([01]\d|2[0-3]):[0-5]\d$/.test(adminPermitTimeFrom) &&
+      /^([01]\d|2[0-3]):[0-5]\d$/.test(adminPermitTimeTo)
+        ? `Fascia ${adminPermitTimeFrom}-${adminPermitTimeTo}`
+        : '';
+    const combinedNotes = [adminLeaveForm.notes.trim(), timeRangeNote]
+      .filter(Boolean)
+      .join(' · ')
+      .slice(0, 300);
+
     const baseLeave = {
       employeeId: emp.id,
       uid: emp.uid || currentUserUid,
@@ -2630,11 +2746,11 @@ export function SuperadminBackend({
       department: emp.department,
       type: adminLeaveForm.type,
       startDate: adminLeaveForm.startDate,
-      endDate: adminLeaveForm.endDate,
+      endDate: effectiveEndDate,
       hours: Number(hrs.toFixed(2)),
       status: 'approved',
       protocolCode: adminLeaveForm.protocolCode.trim().slice(0, 80),
-      notes: adminLeaveForm.notes.trim().slice(0, 300),
+      notes: combinedNotes,
       reviewedBy: currentUserEmail,
       companyId: activeCompanyId,
       createdAt: serverTimestamp(),
@@ -2657,6 +2773,8 @@ export function SuperadminBackend({
         }
       }
       setLeaveModalOpen(false);
+      setAdminPermitTimeFrom('');
+      setAdminPermitTimeTo('');
       setAdminLeaveForm((prev) => ({
         ...prev,
         protocolCode: '',
@@ -2665,7 +2783,7 @@ export function SuperadminBackend({
       }));
       setBanner({
         kind: 'success',
-        text: `${leaveTypeLabel(adminLeaveForm.type)} registrata e approvata per ${emp.firstName} ${emp.lastName}.`,
+        text: `${leaveTypeLabel(adminLeaveForm.type)} registrata e approvata per ${emp.firstName} ${emp.lastName} (${Number(hrs.toFixed(2))} h).`,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, 'leaveRequests');
@@ -2722,6 +2840,10 @@ export function SuperadminBackend({
       ...companySettingsCorePayload,
       gpsRandomCodeEnabled: Boolean(settingsForm.gpsRandomCodeEnabled),
       leaveRequestsEnabled: Boolean(settingsForm.leaveRequestsEnabled),
+      leavePermitMode: settingsForm.leavePermitMode,
+      leaveVacationMode: settingsForm.leaveVacationMode,
+      leavePermitStepHours: settingsForm.leavePermitStepHours,
+      leaveAutoExcludeRestDays: Boolean(settingsForm.leaveAutoExcludeRestDays),
     };
 
     const companyTenantFullPayload = {
@@ -2760,6 +2882,10 @@ export function SuperadminBackend({
       totpCheckEnabled: Boolean(settingsForm.totpCheckEnabled),
       gpsRandomCodeEnabled: Boolean(settingsForm.gpsRandomCodeEnabled),
       leaveRequestsEnabled: Boolean(settingsForm.leaveRequestsEnabled),
+      leavePermitMode: settingsForm.leavePermitMode,
+      leaveVacationMode: settingsForm.leaveVacationMode,
+      leavePermitStepHours: settingsForm.leavePermitStepHours,
+      leaveAutoExcludeRestDays: Boolean(settingsForm.leaveAutoExcludeRestDays),
     };
 
     try {
@@ -3240,9 +3366,28 @@ export function SuperadminBackend({
               <button
                 type="button"
                 onClick={() => {
+                  const targetEmpId = adminLeaveForm.employeeId || employees[0]?.id || '';
+                  const targetEmp = employees.find((x) => x.id === targetEmpId);
+                  const dailyH = computeEmployeeDailyHours(targetEmp);
+                  const autoExcl = computeAutoExcludedForEmployee(
+                    targetEmp,
+                    todayIso,
+                    todayIso
+                  );
+                  const workDays = Math.max(0, 1 - autoExcl.length);
+                  setAdminExcludedDates(autoExcl);
+                  setAdminExtraRestHours('0');
+                  setAdminPermitTimeFrom('');
+                  setAdminPermitTimeTo('');
                   setAdminLeaveForm((prev) => ({
                     ...prev,
-                    employeeId: prev.employeeId || employees[0]?.id || '',
+                    employeeId: targetEmpId,
+                    startDate: todayIso,
+                    endDate: todayIso,
+                    hours:
+                      prev.type === 'permesso' && activeLeavePermitMode === 'hours_only'
+                        ? String(snapHoursToStep(Math.min(4, dailyH), activeLeavePermitStep))
+                        : String(Number((workDays * dailyH).toFixed(2))),
                   }));
                   setLeaveModalOpen(true);
                 }}
@@ -5383,7 +5528,7 @@ export function SuperadminBackend({
 
             <div className="space-y-4">
               {/* Module 1: Leave & Absence Requests Form */}
-              <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
+              <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <span className="block text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
@@ -5411,6 +5556,105 @@ export function SuperadminBackend({
                         : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
                     }`}>
                       {settingsForm.leaveRequestsEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                </div>
+
+                {/* Per-company rules for Ferie and Permessi / ROL */}
+                <div className="pt-3 border-t border-slate-200/80 dark:border-[#332D27] space-y-3">
+                  <div>
+                    <span className="block text-xs font-bold text-slate-900 dark:text-[#F5F3EE]">
+                      Regole Aziendali per Ferie e Permessi / ROL (personalizzate per {companyTenant?.companyName || company.companyName})
+                    </span>
+                    <p className="text-[11px] text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                      Configura come questa azienda gestisce i permessi orari (es. 4h su contratto da 6h/giorno o 6h su contratto da 8h/giorno) e la conversione automatica delle ferie da giorni a ore.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                        Modalità Permessi / ROL
+                      </label>
+                      <select
+                        value={settingsForm.leavePermitMode}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            leavePermitMode: e.target.value as LeavePermitMode,
+                          })
+                        }
+                        className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                      >
+                        <option value="hours_only">
+                          Solo a ore su singolo giorno (Consigliato)
+                        </option>
+                        <option value="hourly_or_range">
+                          A ore oppure intervallo Dal / Al
+                        </option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                        Scatto minimo ore Permessi / ROL
+                      </label>
+                      <select
+                        value={String(settingsForm.leavePermitStepHours)}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            leavePermitStepHours: Number(
+                              e.target.value
+                            ) as LeavePermitStepHours,
+                          })
+                        }
+                        className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                      >
+                        <option value="0.25">15 minuti (0,25 ore)</option>
+                        <option value="0.5">30 minuti (0,5 ore)</option>
+                        <option value="1">1 ora intera (1 ora)</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                        Gestione Ferie (Da date Dal / Al a conteggio ore)
+                      </label>
+                      <select
+                        value={settingsForm.leaveVacationMode}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            leaveVacationMode: e.target.value as LeaveVacationMode,
+                          })
+                        }
+                        className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                      >
+                        <option value="days_to_hours">
+                          Date Dal / Al con calcolo automatico ore da contratto (bloccato su giorni lavorativi)
+                        </option>
+                        <option value="hours_free">
+                          Date Dal / Al con calcolo da contratto modificabile manualmente (es. mezze giornate)
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-[#B8B0A6] cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={settingsForm.leaveAutoExcludeRestDays}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          leaveAutoExcludeRestDays: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 shrink-0"
+                    />
+                    <span>
+                      Escludi automaticamente i giorni di riposo fissi da contratto nel conteggio delle ore di Ferie / Malattia / Congedo (per i dipendenti con turni variabili resta selezionabile giorno per giorno).
                     </span>
                   </label>
                 </div>
@@ -8031,224 +8275,447 @@ export function SuperadminBackend({
               </button>
             </div>
             <form onSubmit={handleCreateAdminLeave} className="p-5 space-y-4 overflow-y-auto">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
-                  Dipendente
-                </label>
-                <select
-                  required
-                  value={adminLeaveForm.employeeId}
-                  onChange={(e) =>
-                    setAdminLeaveForm({
-                      ...adminLeaveForm,
-                      employeeId: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                >
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.badgeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
-                  Tipologia
-                </label>
-                <select
-                  value={adminLeaveForm.type}
-                  onChange={(e) =>
-                    setAdminLeaveForm({
-                      ...adminLeaveForm,
-                      type: e.target.value as LeaveType,
-                    })
-                  }
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                >
-                  <option value="malattia">Malattia (INPS)</option>
-                  <option value="infortunio">Infortunio (INAIL)</option>
-                  <option value="ferie">Ferie</option>
-                  <option value="permesso">Permesso / ROL</option>
-                  <option value="congedo">Congedo</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
-                    Dal
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={adminLeaveForm.startDate}
-                    onClick={openNativeDatePicker}
-                    onChange={(e) => {
-                      const nextStart = e.target.value;
-                      const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
-                      const range = listDatesInRange(nextStart, adminLeaveForm.endDate, 45);
-                      const fixed = emp && !emp.variableRestDays
-                        ? (Array.isArray(emp.restDays)
-                            ? emp.restDays
-                            : getDefaultRestDays(emp.workDaysPerWeek))
-                        : [];
-                      const nextExcl = range
-                        .filter((d) => fixed.includes(d.weekday))
-                        .map((d) => d.iso);
-                      setAdminExcludedDates(nextExcl);
-                      const cal = countCalendarDays(nextStart, adminLeaveForm.endDate);
-                      const workDays = Math.max(0, cal - nextExcl.length);
-                      const dailyH = emp
-                        ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek)
-                        : 8;
-                      setAdminLeaveForm({
-                        ...adminLeaveForm,
-                        startDate: nextStart,
-                        ...(cal > 0
-                          ? { hours: String(Number((workDays * dailyH).toFixed(1))) }
-                          : {}),
-                      });
-                    }}
-                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
-                    Al
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={adminLeaveForm.endDate}
-                    onClick={openNativeDatePicker}
-                    onChange={(e) => {
-                      const nextEnd = e.target.value;
-                      const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
-                      const range = listDatesInRange(adminLeaveForm.startDate, nextEnd, 45);
-                      const fixed = emp && !emp.variableRestDays
-                        ? (Array.isArray(emp.restDays)
-                            ? emp.restDays
-                            : getDefaultRestDays(emp.workDaysPerWeek))
-                        : [];
-                      const nextExcl = range
-                        .filter((d) => fixed.includes(d.weekday))
-                        .map((d) => d.iso);
-                      setAdminExcludedDates(nextExcl);
-                      const cal = countCalendarDays(adminLeaveForm.startDate, nextEnd);
-                      const workDays = Math.max(0, cal - nextExcl.length);
-                      const dailyH = emp
-                        ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek)
-                        : 8;
-                      setAdminLeaveForm({
-                        ...adminLeaveForm,
-                        endDate: nextEnd,
-                        ...(cal > 0
-                          ? { hours: String(Number((workDays * dailyH).toFixed(1))) }
-                          : {}),
-                      });
-                    }}
-                    className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                  />
-                </div>
-              </div>
-
               {(() => {
-                const range = listDatesInRange(
-                  adminLeaveForm.startDate,
-                  adminLeaveForm.endDate,
-                  45
-                );
-                if (range.length === 0) return null;
-                const emp = employees.find((x) => x.id === adminLeaveForm.employeeId);
-                const dailyH = emp
-                  ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek)
-                  : 8;
+                const selectedEmp = employees.find((x) => x.id === adminLeaveForm.employeeId);
+                const dailyH = computeEmployeeDailyHours(selectedEmp);
+                const isHourlyPermit =
+                  adminLeaveForm.type === 'permesso' && activeLeavePermitMode === 'hours_only';
+                const isFerieLocked =
+                  adminLeaveForm.type === 'ferie' && activeLeaveVacationMode === 'days_to_hours';
+                const range = isHourlyPermit
+                  ? []
+                  : listDatesInRange(adminLeaveForm.startDate, adminLeaveForm.endDate, 45);
+                const calDays = isHourlyPermit
+                  ? 1
+                  : countCalendarDays(adminLeaveForm.startDate, adminLeaveForm.endDate);
+                const activeExclCount = range.filter((d) =>
+                  adminExcludedDates.includes(d.iso)
+                ).length;
+                const workDaysCount = Math.max(0, calDays - activeExclCount);
+
+                const applyRecalc = (
+                  nextEmpId: string,
+                  nextType: LeaveType,
+                  nextStart: string,
+                  nextEnd: string,
+                  extraSubOverride?: string
+                ) => {
+                  const targetEmp = employees.find((x) => x.id === nextEmpId);
+                  const targetDailyH = computeEmployeeDailyHours(targetEmp);
+                  if (nextType === 'permesso' && activeLeavePermitMode === 'hours_only') {
+                    setAdminExcludedDates([]);
+                    setAdminExtraRestHours('0');
+                    const defaultPermitH = snapHoursToStep(
+                      Math.min(4, targetDailyH),
+                      activeLeavePermitStep
+                    );
+                    setAdminLeaveForm((prev) => ({
+                      ...prev,
+                      employeeId: nextEmpId,
+                      type: nextType,
+                      startDate: nextStart,
+                      endDate: nextStart,
+                      hours: String(defaultPermitH),
+                    }));
+                    return;
+                  }
+                  const normalizedEnd = nextEnd < nextStart ? nextStart : nextEnd;
+                  const nextExcl = computeAutoExcludedForEmployee(
+                    targetEmp,
+                    nextStart,
+                    normalizedEnd
+                  );
+                  setAdminExcludedDates(nextExcl);
+                  const cal = countCalendarDays(nextStart, normalizedEnd);
+                  const workDays = Math.max(0, cal - nextExcl.length);
+                  const subHours =
+                    nextType === 'ferie' && activeLeaveVacationMode === 'days_to_hours'
+                      ? 0
+                      : Number(extraSubOverride ?? adminExtraRestHours) || 0;
+                  if (nextType === 'ferie' && activeLeaveVacationMode === 'days_to_hours') {
+                    setAdminExtraRestHours('0');
+                  }
+                  const finalH = Math.max(0, workDays * targetDailyH - subHours);
+                  setAdminLeaveForm((prev) => ({
+                    ...prev,
+                    employeeId: nextEmpId,
+                    type: nextType,
+                    startDate: nextStart,
+                    endDate: normalizedEnd,
+                    ...(cal > 0
+                      ? { hours: String(Number(finalH.toFixed(2))) }
+                      : {}),
+                  }));
+                };
+
+                const permitPresets = Array.from(
+                  new Set(
+                    [1, 2, 3, 4, 6, Number(dailyH.toFixed(2))]
+                      .filter((h) => h <= Math.max(dailyH, 8) + 0.01)
+                      .map((h) => snapHoursToStep(h, activeLeavePermitStep))
+                      .filter((h) => h > 0 && h <= 24)
+                  )
+                ).sort((a, b) => a - b);
+
                 return (
-                  <div className="space-y-3">
-                    <span className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
-                      Riposi o permessi parziali nel periodo (es. mezza giornata / ore spezzate)
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {range.map((d) => {
-                        const isRest = adminExcludedDates.includes(d.iso);
-                        return (
-                          <button
-                            key={d.iso}
-                            type="button"
-                            onClick={() => {
-                              const nextExcl = isRest
-                                ? adminExcludedDates.filter((x) => x !== d.iso)
-                                : [...adminExcludedDates, d.iso];
-                              setAdminExcludedDates(nextExcl);
-                              const workDays = Math.max(0, range.length - nextExcl.length);
-                              const baseH = workDays * dailyH;
-                              const extraSub = Number(adminExtraRestHours) || 0;
-                              const finalH = Math.max(0, baseH - extraSub);
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                        Dipendente
+                      </label>
+                      <select
+                        required
+                        value={adminLeaveForm.employeeId}
+                        onChange={(e) =>
+                          applyRecalc(
+                            e.target.value,
+                            adminLeaveForm.type,
+                            adminLeaveForm.startDate,
+                            adminLeaveForm.endDate
+                          )
+                        }
+                        className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                      >
+                        {employees.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.firstName} {e.lastName} ({e.badgeCode})
+                          </option>
+                        ))}
+                      </select>
+                      {selectedEmp && (
+                        <div className="mt-1.5 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] text-[11px] text-slate-700 dark:text-[#B8B0A6] flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Contratto: <strong>{selectedEmp.weeklyHours}h/sett</strong> ·{' '}
+                            {selectedEmp.workDaysPerWeek} gg/sett
+                          </span>
+                          <span className="font-mono font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                            {Number(dailyH.toFixed(2))} h / giorno
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                        Tipologia
+                      </label>
+                      <select
+                        value={adminLeaveForm.type}
+                        onChange={(e) => {
+                          setAdminPermitTimeFrom('');
+                          setAdminPermitTimeTo('');
+                          applyRecalc(
+                            adminLeaveForm.employeeId,
+                            e.target.value as LeaveType,
+                            adminLeaveForm.startDate,
+                            adminLeaveForm.endDate,
+                            '0'
+                          );
+                        }}
+                        className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                      >
+                        <option value="malattia">Malattia (INPS)</option>
+                        <option value="infortunio">Infortunio (INAIL)</option>
+                        <option value="ferie">Ferie (Giorni → Ore da contratto)</option>
+                        <option value="permesso">Permesso / ROL (A ore)</option>
+                        <option value="congedo">Congedo</option>
+                      </select>
+                    </div>
+
+                    {isHourlyPermit ? (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                            Giorno del Permesso / ROL
+                          </label>
+                          <input
+                            type="date"
+                            required
+                            value={adminLeaveForm.startDate}
+                            onClick={openNativeDatePicker}
+                            onChange={(e) =>
                               setAdminLeaveForm((prev) => ({
                                 ...prev,
-                                hours: String(Number(finalH.toFixed(1))),
-                              }));
-                            }}
-                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                              isRest
-                                ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700/60'
-                                : 'bg-slate-100 dark:bg-[#26221E] text-slate-800 dark:text-[#F5F3EE] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
-                            }`}
-                          >
-                            {d.shortDay} {d.dayNum}/{d.monthNum} {isRest ? '(Riposo)' : ''}
-                          </button>
-                        );
-                      })}
-                    </div>
+                                startDate: e.target.value,
+                                endDate: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                          />
+                        </div>
 
-                    <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl px-3.5 py-2.5 text-xs">
-                      <span className="text-slate-700 dark:text-[#B8B0A6] font-medium">
-                        Ore extra da sottrarre (es. 4h per mezza giornata):
-                      </span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.5"
-                        value={adminExtraRestHours}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setAdminExtraRestHours(val);
-                          const sub = Number(val) || 0;
-                          const workDays = Math.max(0, range.length - adminExcludedDates.length);
-                          const finalH = Math.max(0, workDays * dailyH - sub);
-                          setAdminLeaveForm((prev) => ({
-                            ...prev,
-                            hours: String(Number(finalH.toFixed(1))),
-                          }));
-                        }}
-                        className="w-20 px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                      />
-                    </div>
-                  </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] p-3 space-y-2.5">
+                          <span className="block text-xs font-semibold text-slate-800 dark:text-[#F5F3EE]">
+                            Calcolo automatico da fascia oraria (opzionale)
+                          </span>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] text-slate-600 dark:text-[#B8B0A6] mb-1">
+                                Dalle
+                              </label>
+                              <AutoTimeInput
+                                value={adminPermitTimeFrom}
+                                onChange={(val) => {
+                                  setAdminPermitTimeFrom(val);
+                                  const computed = calcPermitHoursFromTimes(
+                                    val,
+                                    adminPermitTimeTo,
+                                    activeLeavePermitStep
+                                  );
+                                  if (computed !== null) {
+                                    setAdminLeaveForm((prev) => ({
+                                      ...prev,
+                                      hours: String(computed),
+                                    }));
+                                  }
+                                }}
+                                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-600 dark:text-[#B8B0A6] mb-1">
+                                Alle
+                              </label>
+                              <AutoTimeInput
+                                value={adminPermitTimeTo}
+                                onChange={(val) => {
+                                  setAdminPermitTimeTo(val);
+                                  const computed = calcPermitHoursFromTimes(
+                                    adminPermitTimeFrom,
+                                    val,
+                                    activeLeavePermitStep
+                                  );
+                                  if (computed !== null) {
+                                    setAdminLeaveForm((prev) => ({
+                                      ...prev,
+                                      hours: String(computed),
+                                    }));
+                                  }
+                                }}
+                                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <label className="text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
+                              Ore Permesso / ROL richieste
+                            </label>
+                            <span className="text-[11px] text-slate-500 dark:text-[#B8B0A6]">
+                              Giornata contratto: {Number(dailyH.toFixed(2))} h
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 mb-2">
+                            {permitPresets.map((preset) => {
+                              const isFullDay =
+                                Math.abs(preset - snapHoursToStep(dailyH, activeLeavePermitStep)) < 0.01;
+                              const isSelected = Number(adminLeaveForm.hours) === preset;
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => {
+                                    setAdminPermitTimeFrom('');
+                                    setAdminPermitTimeTo('');
+                                    setAdminLeaveForm((prev) => ({
+                                      ...prev,
+                                      hours: String(preset),
+                                    }));
+                                  }}
+                                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors ${
+                                    isSelected
+                                      ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-[#2D251F] dark:border-[#D63F34]'
+                                      : 'bg-white dark:bg-[#26221E] text-slate-800 dark:text-[#F5F3EE] border-slate-200 dark:border-[#332D27] hover:bg-slate-100 dark:hover:bg-[#332D27]'
+                                  }`}
+                                >
+                                  {preset} h{isFullDay ? ' (Giornata)' : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <input
+                            type="number"
+                            step={activeLeavePermitStep}
+                            min={activeLeavePermitStep}
+                            max={24}
+                            required
+                            value={adminLeaveForm.hours}
+                            onChange={(e) => {
+                              setAdminPermitTimeFrom('');
+                              setAdminPermitTimeTo('');
+                              setAdminLeaveForm({
+                                ...adminLeaveForm,
+                                hours: e.target.value,
+                              });
+                            }}
+                            className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                              Dal
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={adminLeaveForm.startDate}
+                              onClick={openNativeDatePicker}
+                              onChange={(e) =>
+                                applyRecalc(
+                                  adminLeaveForm.employeeId,
+                                  adminLeaveForm.type,
+                                  e.target.value,
+                                  adminLeaveForm.endDate
+                                )
+                              }
+                              className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                              Al
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={adminLeaveForm.endDate}
+                              onClick={openNativeDatePicker}
+                              onChange={(e) =>
+                                applyRecalc(
+                                  adminLeaveForm.employeeId,
+                                  adminLeaveForm.type,
+                                  adminLeaveForm.startDate,
+                                  e.target.value
+                                )
+                              }
+                              className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                            />
+                          </div>
+                        </div>
+
+                        {range.length > 0 && (
+                          <div className="space-y-3">
+                            <span className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6]">
+                              Giorni di riposo esclusi dal conteggio nel periodo
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {range.map((d) => {
+                                const isRest = adminExcludedDates.includes(d.iso);
+                                return (
+                                  <button
+                                    key={d.iso}
+                                    type="button"
+                                    onClick={() => {
+                                      const nextExcl = isRest
+                                        ? adminExcludedDates.filter((x) => x !== d.iso)
+                                        : [...adminExcludedDates, d.iso];
+                                      setAdminExcludedDates(nextExcl);
+                                      const workDays = Math.max(0, range.length - nextExcl.length);
+                                      const baseH = workDays * dailyH;
+                                      const extraSub = isFerieLocked
+                                        ? 0
+                                        : Number(adminExtraRestHours) || 0;
+                                      const finalH = Math.max(0, baseH - extraSub);
+                                      setAdminLeaveForm((prev) => ({
+                                        ...prev,
+                                        hours: String(Number(finalH.toFixed(2))),
+                                      }));
+                                    }}
+                                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                                      isRest
+                                        ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700/60'
+                                        : 'bg-slate-100 dark:bg-[#26221E] text-slate-800 dark:text-[#F5F3EE] border-slate-200 dark:border-[#332D27] hover:bg-slate-200 dark:hover:bg-[#332D27]'
+                                    }`}
+                                  >
+                                    {d.shortDay} {d.dayNum}/{d.monthNum}{' '}
+                                    {isRest ? '(Riposo)' : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {!isFerieLocked && (
+                              <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl px-3.5 py-2.5 text-xs">
+                                <span className="text-slate-700 dark:text-[#B8B0A6] font-medium">
+                                  Ore extra da sottrarre (es. mezza giornata):
+                                </span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step={activeLeavePermitStep}
+                                  value={adminExtraRestHours}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setAdminExtraRestHours(val);
+                                    const sub = Number(val) || 0;
+                                    const workDays = Math.max(
+                                      0,
+                                      range.length - adminExcludedDates.length
+                                    );
+                                    const finalH = Math.max(0, workDays * dailyH - sub);
+                                    setAdminLeaveForm((prev) => ({
+                                      ...prev,
+                                      hours: String(Number(finalH.toFixed(2))),
+                                    }));
+                                  }}
+                                  className="w-20 px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="rounded-xl bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] px-3.5 py-2.5 text-xs text-slate-700 dark:text-[#B8B0A6]">
+                          <div className="font-semibold tabular-nums text-slate-900 dark:text-[#F5F3EE]">
+                            {calDays} gg periodo − {activeExclCount} riposi ={' '}
+                            {workDaysCount} gg lavorativi × {Number(dailyH.toFixed(2))} h/gg ={' '}
+                            <span className="text-[#D63F34]">{adminLeaveForm.hours} ore</span>
+                          </div>
+                          {isFerieLocked && (
+                            <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
+                              Regola aziendale attiva: le ferie vengono convertite automaticamente in ore da contratto senza modifica manuale.
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                            Ore Totali Contabilizzate
+                          </label>
+                          <input
+                            type="number"
+                            step={activeLeavePermitStep}
+                            min={activeLeavePermitStep}
+                            max="2000"
+                            required
+                            readOnly={isFerieLocked}
+                            value={adminLeaveForm.hours}
+                            onChange={(e) => {
+                              if (isFerieLocked) return;
+                              setAdminLeaveForm({
+                                ...adminLeaveForm,
+                                hours: e.target.value,
+                              });
+                            }}
+                            className={`w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34] ${
+                              isFerieLocked
+                                ? 'bg-slate-100 dark:bg-[#161411] text-slate-700 dark:text-[#B8B0A6] cursor-not-allowed'
+                                : 'bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE]'
+                            }`}
+                          />
+                        </div>
+                      </>
+                    )}
+                  </>
                 );
               })()}
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
-                  Ore Totali
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="2000"
-                  required
-                  value={adminLeaveForm.hours}
-                  onChange={(e) =>
-                    setAdminLeaveForm({
-                      ...adminLeaveForm,
-                      hours: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
-                />
-              </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                   Codice Protocollo INPS / Pratica INAIL (opzionale)

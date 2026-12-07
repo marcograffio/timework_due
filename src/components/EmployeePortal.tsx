@@ -48,8 +48,11 @@ import type {
   AttendanceLog,
   CompanySettings,
   Employee,
+  LeavePermitMode,
+  LeavePermitStepHours,
   LeaveRequest,
   LeaveType,
+  LeaveVacationMode,
   OfflinePunchRecord,
   PunchType,
   Terminal,
@@ -94,6 +97,7 @@ import {
 } from '../utils/offlineQueue';
 import { evaluatePasswordPolicy, PASSWORD_POLICY_ERROR } from '../utils/passwordPolicy';
 import { cacheEmployeeTotpSeed, cacheSyncedTerminals } from '../utils/totp';
+import { AutoTimeInput } from './AutoSegmentInputs';
 import { BrandMark } from './BauhausArt';
 import type { LegalTab } from './LegalComplianceModal';
 import { QrScannerModal, type VerifiedPunchPayload } from './QrScannerModal';
@@ -285,12 +289,23 @@ export function EmployeePortal({
     [newPasswordInput]
   );
 
+  const leavePermitMode: LeavePermitMode =
+    company?.leavePermitMode === 'hourly_or_range' ? 'hourly_or_range' : 'hours_only';
+  const leaveVacationMode: LeaveVacationMode =
+    company?.leaveVacationMode === 'hours_free' ? 'hours_free' : 'days_to_hours';
+  const leavePermitStep: LeavePermitStepHours = [0.25, 0.5, 1].includes(
+    Number(company?.leavePermitStepHours)
+  )
+    ? (Number(company?.leavePermitStepHours) as LeavePermitStepHours)
+    : 0.5;
+  const leaveAutoExcludeRest = company?.leaveAutoExcludeRestDays !== false;
+
   // Leave request form state
   const [leaveType, setLeaveType] = useState<LeaveType>('ferie');
   const [startDate, setStartDate] = useState(todayIso);
   const [endDate, setEndDate] = useState(todayIso);
   const [excludedDates, setExcludedDates] = useState<string[]>(() => {
-    if (employee.variableRestDays) return [];
+    if (!leaveAutoExcludeRest || employee.variableRestDays) return [];
     const fixed = Array.isArray(employee.restDays)
       ? employee.restDays
       : getDefaultRestDays(employee.workDaysPerWeek);
@@ -300,10 +315,12 @@ export function EmployeePortal({
   });
   const [extraRestCount, setExtraRestCount] = useState(0);
   const [customRestHours, setCustomRestHours] = useState('0');
+  const [permitTimeFrom, setPermitTimeFrom] = useState('');
+  const [permitTimeTo, setPermitTimeTo] = useState('');
   const [hours, setHours] = useState(() =>
     String(
       Number(
-        (employee.weeklyHours / Math.max(1, employee.workDaysPerWeek)).toFixed(1)
+        (employee.weeklyHours / Math.max(1, employee.workDaysPerWeek)).toFixed(2)
       )
     )
   );
@@ -554,38 +571,84 @@ export function EmployeePortal({
     [employee.weeklyHours, employee.workDaysPerWeek]
   );
 
+  const isHourlyPermitMode =
+    leaveType === 'permesso' && leavePermitMode === 'hours_only';
+  const isVacationLocked =
+    leaveType === 'ferie' && leaveVacationMode === 'days_to_hours';
+
+  const effectiveEndDateForCalc = isHourlyPermitMode ? startDate : endDate;
+
   const calendarDaysInRange = useMemo(
-    () => countCalendarDays(startDate, endDate),
-    [startDate, endDate]
+    () => countCalendarDays(startDate, effectiveEndDateForCalc),
+    [startDate, effectiveEndDateForCalc]
   );
 
   const rangeDates = useMemo(
-    () => listDatesInRange(startDate, endDate, 45),
-    [startDate, endDate]
+    () => listDatesInRange(startDate, effectiveEndDateForCalc, 45),
+    [startDate, effectiveEndDateForCalc]
   );
 
   const effectiveRestCount =
     rangeDates.length > 0
-      ? excludedDates.filter((iso) => iso >= startDate && iso <= endDate).length
+      ? excludedDates.filter(
+          (iso) => iso >= startDate && iso <= effectiveEndDateForCalc
+        ).length
       : Math.min(calendarDaysInRange, extraRestCount);
 
   const workingDaysInRange = Math.max(0, calendarDaysInRange - effectiveRestCount);
+
+  const snapPermitHours = (val: number): number => {
+    if (!Number.isFinite(val) || val <= 0) return 0;
+    const rounded = Math.round(val / leavePermitStep) * leavePermitStep;
+    return Number(Math.max(leavePermitStep, rounded).toFixed(2));
+  };
+
+  const calcPermitHoursFromRange = (
+    fromStr: string,
+    toStr: string
+  ): number | null => {
+    if (
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(fromStr) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(toStr)
+    ) {
+      return null;
+    }
+    const [fh, fm] = fromStr.split(':').map(Number);
+    const [th, tm] = toStr.split(':').map(Number);
+    const diffMin = th * 60 + tm - (fh * 60 + fm);
+    if (diffMin <= 0) return null;
+    return snapPermitHours(diffMin / 60);
+  };
 
   const syncHoursFromCounts = (calDays: number, restCnt: number, subHours = 0) => {
     const workDays = Math.max(0, calDays - restCnt);
     const baseH = workDays * dailyStandardHours;
     const finalH = Math.max(0, baseH - subHours);
-    setHours(finalH > 0 ? String(Number(finalH.toFixed(1))) : '0');
+    setHours(finalH > 0 ? String(Number(finalH.toFixed(2))) : '0');
   };
 
-  const handleDateChange = (nextStart: string, nextEnd: string) => {
-    setStartDate(nextStart);
-    setEndDate(nextEnd);
-    const calDays = countCalendarDays(nextStart, nextEnd);
-    const nextRange = listDatesInRange(nextStart, nextEnd, 45);
+  const handleLeaveTypeChange = (nextType: LeaveType) => {
+    setLeaveType(nextType);
+    setLeaveFormError(null);
+    setPermitTimeFrom('');
+    setPermitTimeTo('');
+    setCustomRestHours('0');
+
+    if (nextType === 'permesso' && leavePermitMode === 'hours_only') {
+      setEndDate(startDate);
+      setExcludedDates([]);
+      setExtraRestCount(0);
+      setHours(String(snapPermitHours(Math.min(4, dailyStandardHours))));
+      return;
+    }
+
+    const normalizedEnd = endDate < startDate ? startDate : endDate;
+    setEndDate(normalizedEnd);
+    const calDays = countCalendarDays(startDate, normalizedEnd);
+    const nextRange = listDatesInRange(startDate, normalizedEnd, 45);
     if (nextRange.length > 0) {
       let nextExcluded: string[] = [];
-      if (!employee.variableRestDays) {
+      if (leaveAutoExcludeRest && !employee.variableRestDays) {
         const fixed = Array.isArray(employee.restDays)
           ? employee.restDays
           : getDefaultRestDays(employee.workDaysPerWeek);
@@ -594,14 +657,51 @@ export function EmployeePortal({
           .map((d) => d.iso);
       }
       setExcludedDates(nextExcluded);
-      syncHoursFromCounts(calDays, nextExcluded.length, Number(customRestHours) || 0);
+      syncHoursFromCounts(calDays, nextExcluded.length, 0);
     } else {
       setExcludedDates([]);
-      const approxRests = Math.round(
-        (calDays / 7) * Math.max(0, 7 - employee.workDaysPerWeek)
-      );
+      const approxRests = leaveAutoExcludeRest
+        ? Math.round((calDays / 7) * Math.max(0, 7 - employee.workDaysPerWeek))
+        : 0;
       setExtraRestCount(approxRests);
-      syncHoursFromCounts(calDays, approxRests, Number(customRestHours) || 0);
+      syncHoursFromCounts(calDays, approxRests, 0);
+    }
+  };
+
+  const handleDateChange = (nextStart: string, nextEnd: string) => {
+    setLeaveFormError(null);
+    if (isHourlyPermitMode) {
+      setStartDate(nextStart);
+      setEndDate(nextStart);
+      return;
+    }
+    const normalizedEnd = nextEnd < nextStart ? nextStart : nextEnd;
+    setStartDate(nextStart);
+    setEndDate(normalizedEnd);
+    const calDays = countCalendarDays(nextStart, normalizedEnd);
+    const nextRange = listDatesInRange(nextStart, normalizedEnd, 45);
+    const subHours = isVacationLocked ? 0 : Number(customRestHours) || 0;
+    if (isVacationLocked) setCustomRestHours('0');
+
+    if (nextRange.length > 0) {
+      let nextExcluded: string[] = [];
+      if (leaveAutoExcludeRest && !employee.variableRestDays) {
+        const fixed = Array.isArray(employee.restDays)
+          ? employee.restDays
+          : getDefaultRestDays(employee.workDaysPerWeek);
+        nextExcluded = nextRange
+          .filter((d) => fixed.includes(d.weekday))
+          .map((d) => d.iso);
+      }
+      setExcludedDates(nextExcluded);
+      syncHoursFromCounts(calDays, nextExcluded.length, subHours);
+    } else {
+      setExcludedDates([]);
+      const approxRests = leaveAutoExcludeRest
+        ? Math.round((calDays / 7) * Math.max(0, 7 - employee.workDaysPerWeek))
+        : 0;
+      setExtraRestCount(approxRests);
+      syncHoursFromCounts(calDays, approxRests, subHours);
     }
   };
 
@@ -610,7 +710,11 @@ export function EmployeePortal({
       ? excludedDates.filter((d) => d !== iso)
       : [...excludedDates, iso];
     setExcludedDates(nextExcluded);
-    syncHoursFromCounts(calendarDaysInRange, nextExcluded.length, Number(customRestHours) || 0);
+    syncHoursFromCounts(
+      calendarDaysInRange,
+      nextExcluded.length,
+      isVacationLocked ? 0 : Number(customRestHours) || 0
+    );
   };
 
   const handleClearExcludedDates = () => {
@@ -622,7 +726,11 @@ export function EmployeePortal({
   const handleExtraRestDelta = (delta: number) => {
     const next = Math.max(0, Math.min(calendarDaysInRange, extraRestCount + delta));
     setExtraRestCount(next);
-    syncHoursFromCounts(calendarDaysInRange, next, Number(customRestHours) || 0);
+    syncHoursFromCounts(
+      calendarDaysInRange,
+      next,
+      isVacationLocked ? 0 : Number(customRestHours) || 0
+    );
   };
 
   const handleManualSyncQueue = async () => {
@@ -909,6 +1017,7 @@ export function EmployeePortal({
     e.preventDefault();
     if (!leaveRequestsEnabled || submittingLeave) return;
     setLeaveFormError(null);
+    const submitEndDate = isHourlyPermitMode ? startDate : endDate;
     const numHours = Number(hours);
     if (!Number.isFinite(numHours) || numHours <= 0 || numHours > 2000) {
       const msg = 'Inserisci un numero di ore valido maggiore di 0.';
@@ -919,7 +1028,30 @@ export function EmployeePortal({
       });
       return;
     }
-    if (endDate < startDate) {
+    if (isHourlyPermitMode && numHours > 24) {
+      const msg =
+        'Per i permessi / ROL orari puoi inserire al massimo 24 ore nella giornata selezionata.';
+      setLeaveFormError(msg);
+      setFeedback({
+        kind: 'error',
+        text: msg,
+      });
+      return;
+    }
+    if (
+      leaveType === 'permesso' &&
+      Math.abs(Math.round(numHours / leavePermitStep) * leavePermitStep - numHours) >
+        0.01
+    ) {
+      const msg = `Le ore di permesso devono seguire lo scatto minimo aziendale di ${leavePermitStep} h.`;
+      setLeaveFormError(msg);
+      setFeedback({
+        kind: 'error',
+        text: msg,
+      });
+      return;
+    }
+    if (!isHourlyPermitMode && submitEndDate < startDate) {
       const msg = 'La data di fine non può precedere la data di inizio.';
       setLeaveFormError(msg);
       setFeedback({
@@ -932,14 +1064,22 @@ export function EmployeePortal({
     setSubmittingLeave(true);
     setFeedback(null);
     try {
-      const activeExcluded = excludedDates
-        .filter((iso) => iso >= startDate && iso <= endDate)
-        .sort();
+      const activeExcluded = isHourlyPermitMode
+        ? []
+        : excludedDates
+            .filter((iso) => iso >= startDate && iso <= submitEndDate)
+            .sort();
       const restNoteSuffix =
         activeExcluded.length > 0
           ? `Riposi esclusi: ${activeExcluded.map((d) => formatDateIT(d).slice(0, 5)).join(', ')}`
           : '';
-      const combinedNotes = [notes.trim(), restNoteSuffix]
+      const timeRangeSuffix =
+        isHourlyPermitMode &&
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(permitTimeFrom) &&
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(permitTimeTo)
+          ? `Fascia ${permitTimeFrom}-${permitTimeTo}`
+          : '';
+      const combinedNotes = [notes.trim(), timeRangeSuffix, restNoteSuffix]
         .filter(Boolean)
         .join(' · ')
         .slice(0, 300);
@@ -951,7 +1091,7 @@ export function EmployeePortal({
         department: employee.department,
         type: leaveType,
         startDate,
-        endDate,
+        endDate: submitEndDate,
         hours: Number(numHours.toFixed(2)),
         status: 'pending' as const,
         protocolCode: protocolCode.trim().slice(0, 80),
@@ -985,13 +1125,15 @@ export function EmployeePortal({
 
       const submittedLabel = leaveTypeLabel(leaveType);
       const periodLabel =
-        startDate === endDate
+        startDate === submitEndDate
           ? formatDateIT(startDate)
-          : `${formatDateIT(startDate)} → ${formatDateIT(endDate)}`;
+          : `${formatDateIT(startDate)} → ${formatDateIT(submitEndDate)}`;
 
       setProtocolCode('');
       setNotes('');
       setCustomRestHours('0');
+      setPermitTimeFrom('');
+      setPermitTimeTo('');
       setLeaveFormError(null);
       setFeedback({
         kind: 'success',
@@ -2007,6 +2149,16 @@ export function EmployeePortal({
               </div>
 
               <form onSubmit={handleLeaveSubmit} className="p-4 sm:p-5 space-y-4">
+                <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[#6B635B] dark:text-[#B8B0A6]">
+                    Il tuo contratto: <strong className="text-[#2D251F] dark:text-[#F5F3EE]">{employee.weeklyHours}h/sett</strong> ·{' '}
+                    {employee.workDaysPerWeek} gg/sett
+                  </span>
+                  <span className="font-mono font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                    {Number(dailyStandardHours.toFixed(2))} h / giorno
+                  </span>
+                </div>
+
                 <div>
                   <span className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-2">
                     Tipologia
@@ -2016,7 +2168,7 @@ export function EmployeePortal({
                       <button
                         key={opt.value}
                         type="button"
-                        onClick={() => setLeaveType(opt.value)}
+                        onClick={() => handleLeaveTypeChange(opt.value)}
                         className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap ${
                           leaveType === opt.value
                             ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-[#2D251F] dark:border-[#D63F34]'
@@ -2029,161 +2181,311 @@ export function EmployeePortal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="min-w-0">
-                    <label
-                      htmlFor="leave-start"
-                      className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
-                    >
-                      Dal
-                    </label>
-                    <input
-                      id="leave-start"
-                      type="date"
-                      required
-                      value={startDate}
-                      onChange={(e) => handleDateChange(e.target.value, endDate)}
-                      className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label
-                      htmlFor="leave-end"
-                      className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
-                    >
-                      Al
-                    </label>
-                    <input
-                      id="leave-end"
-                      type="date"
-                      required
-                      value={endDate}
-                      onChange={(e) => handleDateChange(startDate, e.target.value)}
-                      className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-                    />
-                  </div>
-                </div>
-
-                {calendarDaysInRange > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]">
-                        Tocca i tuoi giorni di riposo nel periodo
-                      </span>
-                      {rangeDates.length > 0 && excludedDates.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleClearExcludedDates}
-                          className="text-[11px] font-semibold text-[#D63F34] hover:underline"
-                        >
-                          Azzera riposi
-                        </button>
-                      )}
+                {isHourlyPermitMode ? (
+                  <div className="space-y-4">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="leave-start"
+                        className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                      >
+                        Giorno del Permesso / ROL
+                      </label>
+                      <input
+                        id="leave-start"
+                        type="date"
+                        required
+                        value={startDate}
+                        onChange={(e) => handleDateChange(e.target.value, e.target.value)}
+                        className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                      />
                     </div>
 
-                    {rangeDates.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {rangeDates.map((d) => {
-                          const isRest = excludedDates.includes(d.iso);
-                          return (
-                            <button
-                              key={d.iso}
-                              type="button"
-                              onClick={() => handleToggleExcludedDate(d.iso)}
-                              className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors tabular-nums ${
-                                isRest
-                                  ? 'bg-[#E6A100]/25 text-[#2D251F] dark:text-[#F8D477] border-[#E6A100]'
-                                  : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
-                              }`}
-                            >
-                              {d.shortDay} {d.dayNum}/{d.monthNum}
-                              {isRest ? ' (Riposo)' : ''}
-                            </button>
-                          );
-                        })}
+                    <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] p-3.5 space-y-2.5">
+                      <span className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                        Calcolo automatico da fascia oraria (opzionale)
+                      </span>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mb-1">
+                            Dalle
+                          </label>
+                          <AutoTimeInput
+                            value={permitTimeFrom}
+                            onChange={(val) => {
+                              setPermitTimeFrom(val);
+                              const computed = calcPermitHoursFromRange(val, permitTimeTo);
+                              if (computed !== null) {
+                                setHours(String(computed));
+                              }
+                            }}
+                            className="w-full min-h-[42px] px-3 py-2 text-sm font-mono bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mb-1">
+                            Alle
+                          </label>
+                          <AutoTimeInput
+                            value={permitTimeTo}
+                            onChange={(val) => {
+                              setPermitTimeTo(val);
+                              const computed = calcPermitHoursFromRange(permitTimeFrom, val);
+                              if (computed !== null) {
+                                setHours(String(computed));
+                              }
+                            }}
+                            className="w-full min-h-[42px] px-3 py-2 text-sm font-mono bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                          />
+                        </div>
                       </div>
-                    ) : (
-                      <div className="flex items-center justify-between gap-3 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-2 text-xs">
-                        <span className="text-[#6B635B] dark:text-[#B8B0A6]">
-                          Giorni di riposo nel periodo:
+                      <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                        Oppure scegli o digita direttamente le ore di permesso richieste (su tua giornata da {Number(dailyStandardHours.toFixed(2))} h).
+                      </p>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="leave-hours"
+                          className="text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]"
+                        >
+                          Ore Permesso / ROL richieste
+                        </label>
+                        <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          Scatto: {leavePermitStep} h
                         </span>
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleExtraRestDelta(-1)}
-                            className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
-                          >
-                            −
-                          </button>
-                          <span className="font-mono font-bold tabular-nums w-6 text-center text-[#2D251F] dark:text-[#F5F3EE]">
-                            {extraRestCount}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {Array.from(
+                          new Set(
+                            [1, 2, 3, 4, 6, Number(dailyStandardHours.toFixed(2))]
+                              .filter((h) => h <= Math.max(dailyStandardHours, 8) + 0.01)
+                              .map((h) => snapPermitHours(h))
+                              .filter((h) => h > 0 && h <= 24)
+                          )
+                        )
+                          .sort((a, b) => a - b)
+                          .map((preset) => {
+                            const isFullDay =
+                              Math.abs(preset - snapPermitHours(dailyStandardHours)) < 0.01;
+                            const isSelected = Number(hours) === preset;
+                            return (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => {
+                                  setPermitTimeFrom('');
+                                  setPermitTimeTo('');
+                                  setHours(String(preset));
+                                }}
+                                className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors ${
+                                  isSelected
+                                    ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-[#2D251F] dark:border-[#D63F34]'
+                                    : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
+                                }`}
+                              >
+                                {preset} h{isFullDay ? ' (Giornata)' : ''}
+                              </button>
+                            );
+                          })}
+                      </div>
+                      <input
+                        id="leave-hours"
+                        type="number"
+                        step={leavePermitStep}
+                        min={leavePermitStep}
+                        max="24"
+                        required
+                        value={hours}
+                        onChange={(e) => {
+                          setPermitTimeFrom('');
+                          setPermitTimeTo('');
+                          setHours(e.target.value);
+                        }}
+                        className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="leave-start"
+                          className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                        >
+                          Dal
+                        </label>
+                        <input
+                          id="leave-start"
+                          type="date"
+                          required
+                          value={startDate}
+                          onChange={(e) => handleDateChange(e.target.value, endDate)}
+                          className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label
+                          htmlFor="leave-end"
+                          className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                        >
+                          Al
+                        </label>
+                        <input
+                          id="leave-end"
+                          type="date"
+                          required
+                          value={endDate}
+                          onChange={(e) => handleDateChange(startDate, e.target.value)}
+                          className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                        />
+                      </div>
+                    </div>
+
+                    {calendarDaysInRange > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                            Tocca i tuoi giorni di riposo nel periodo
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleExtraRestDelta(1)}
-                            className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
-                          >
-                            +
-                          </button>
+                          {rangeDates.length > 0 && excludedDates.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleClearExcludedDates}
+                              className="text-[11px] font-semibold text-[#D63F34] hover:underline"
+                            >
+                              Azzera riposi
+                            </button>
+                          )}
+                        </div>
+
+                        {rangeDates.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {rangeDates.map((d) => {
+                              const isRest = excludedDates.includes(d.iso);
+                              return (
+                                <button
+                                  key={d.iso}
+                                  type="button"
+                                  onClick={() => handleToggleExcludedDate(d.iso)}
+                                  className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors tabular-nums ${
+                                    isRest
+                                      ? 'bg-[#E6A100]/25 text-[#2D251F] dark:text-[#F8D477] border-[#E6A100]'
+                                      : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
+                                  }`}
+                                >
+                                  {d.shortDay} {d.dayNum}/{d.monthNum}
+                                  {isRest ? ' (Riposo)' : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-2 text-xs">
+                            <span className="text-[#6B635B] dark:text-[#B8B0A6]">
+                              Giorni di riposo nel periodo:
+                            </span>
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleExtraRestDelta(-1)}
+                                className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
+                              >
+                                −
+                              </button>
+                              <span className="font-mono font-bold tabular-nums w-6 text-center text-[#2D251F] dark:text-[#F5F3EE]">
+                                {extraRestCount}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleExtraRestDelta(1)}
+                                className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-2.5 text-xs text-[#2D251F] dark:text-[#F5F3EE] space-y-2">
+                          {!isVacationLocked && (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-[#6B635B] dark:text-[#B8B0A6]">
+                                Ore di riposo extra da sottrarre (es. mezza giornata):
+                              </span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step={leavePermitStep}
+                                value={customRestHours}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setCustomRestHours(val);
+                                  syncHoursFromCounts(
+                                    calendarDaysInRange,
+                                    effectiveRestCount,
+                                    Number(val) || 0
+                                  );
+                                }}
+                                className="w-20 px-2 py-1 text-xs font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
+                              />
+                            </div>
+                          )}
+                          <div className="font-semibold tabular-nums">
+                            {calendarDaysInRange} gg nel periodo − {effectiveRestCount} riposi ={' '}
+                            {workingDaysInRange} gg lavorativi × {Number(dailyStandardHours.toFixed(2))} h/gg
+                            {!isVacationLocked && Number(customRestHours) > 0
+                              ? ` − ${Number(customRestHours)}h`
+                              : ''}{' '}
+                            ={' '}
+                            <span className="text-[#D63F34]">
+                              {hours} ore totali
+                            </span>
+                          </div>
+                          {isVacationLocked ? (
+                            <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                              Le ferie si richiedono per data e vengono conteggiate automaticamente in ore in base alle {Number(dailyStandardHours.toFixed(2))} h/giorno del tuo contratto.
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                              Se fai riposi spezzati o a mezza giornata, seleziona i giorni o inserisci le ore extra da sottrarre.
+                            </p>
+                          )}
                         </div>
                       </div>
                     )}
 
-                    <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-2.5 text-xs text-[#2D251F] dark:text-[#F5F3EE] space-y-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[#6B635B] dark:text-[#B8B0A6]">
-                          Ore di riposo extra da sottrarre (es. 4h per mezza giornata):
-                        </span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="0.5"
-                          value={customRestHours}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setCustomRestHours(val);
-                            syncHoursFromCounts(
-                              calendarDaysInRange,
-                              effectiveRestCount,
-                              Number(val) || 0
-                            );
-                          }}
-                          className="w-20 px-2 py-1 text-xs font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
-                        />
-                      </div>
-                      <div className="font-semibold tabular-nums pt-1 border-t border-[#EFEFED] dark:border-[#332D27]">
-                        {calendarDaysInRange} gg nel periodo − {effectiveRestCount} riposi − {Number(customRestHours) || 0}h riposo ={' '}
-                        <span className="text-[#D63F34]">
-                          {hours} ore totali richieste
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                        Se fai riposi spezzati o a mezza giornata (es. giovedì e venerdì 4 ore di riposo ciascuno), seleziona i giorni e inserisci le ore extra da sottrarre.
-                      </p>
+                    <div>
+                      <label
+                        htmlFor="leave-hours"
+                        className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                      >
+                        Ore totali richieste {isVacationLocked ? '(calcolo automatico da contratto)' : ''}
+                      </label>
+                      <input
+                        id="leave-hours"
+                        type="number"
+                        step={leavePermitStep}
+                        min={leavePermitStep}
+                        max="2000"
+                        required
+                        readOnly={isVacationLocked}
+                        value={hours}
+                        onChange={(e) => {
+                          if (isVacationLocked) return;
+                          setHours(e.target.value);
+                        }}
+                        className={`w-full min-h-[44px] px-3 py-2 text-sm font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100] ${
+                          isVacationLocked
+                            ? 'bg-[#F0EFEA] dark:bg-[#161411] text-[#6B635B] dark:text-[#B8B0A6] cursor-not-allowed'
+                            : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE]'
+                        }`}
+                      />
                     </div>
-                  </div>
+                  </>
                 )}
-
-                <div>
-                  <label
-                    htmlFor="leave-hours"
-                    className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
-                  >
-                    Ore totali richieste
-                  </label>
-                  <input
-                    id="leave-hours"
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    max="2000"
-                    required
-                    value={hours}
-                    onChange={(e) => setHours(e.target.value)}
-                    className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-                  />
-                </div>
 
                 {(leaveType === 'malattia' || leaveType === 'infortunio') && (
                   <div>
