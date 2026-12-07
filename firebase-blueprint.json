@@ -375,6 +375,8 @@
         "legalMobile": { "type": "string", "maxLength": 40 },
         "legalContactEmail": { "type": "string", "maxLength": 150 },
         "adminEmail": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "referentFirstName": { "type": "string", "maxLength": 80 },
+        "referentLastName": { "type": "string", "maxLength": 80 },
         "subscriptionPlan": { "type": "string", "enum": ["3_months", "6_months", "1_year", "2_years", "5_years", "custom"] },
         "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },

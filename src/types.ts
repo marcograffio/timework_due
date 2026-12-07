@@ -48,6 +48,8 @@ export interface CompanyTenant {
   legalMobile?: string;
   legalContactEmail?: string;
   adminEmail: string;
+  referentFirstName?: string;
+  referentLastName?: string;
   subscriptionPlan: SubscriptionPlanType;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD

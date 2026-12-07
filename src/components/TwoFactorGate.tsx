@@ -180,7 +180,7 @@ export function TwoFactorGate({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex items-center justify-center p-4 sm:p-6">
+    <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex items-center justify-center p-4 sm:p-6 px-safe-page">
       <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-5 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">

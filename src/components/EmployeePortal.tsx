@@ -1073,7 +1073,7 @@ export function EmployeePortal({
 
   return (
     <div className="flex-1 min-w-0 max-w-full overflow-x-clip pb-24 md:pb-10">
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-6 min-w-0">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 px-safe pt-4 sm:pt-6 space-y-4 sm:space-y-6 min-w-0">
         {/* Desktop App Navigation Toolbar */}
         <div className="hidden md:flex items-center justify-between gap-4">
           <div className="inline-flex items-center gap-1 p-1 bg-[#ECECE9] dark:bg-[#26221E] rounded-xl">

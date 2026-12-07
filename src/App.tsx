@@ -2662,7 +2662,7 @@ function AppContent() {
           </header>
         </div>
 
-        <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-10 lg:py-12 flex flex-col justify-center">
+        <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 px-safe py-4 sm:py-10 lg:py-12 flex flex-col justify-center">
           <section className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 items-stretch">
             {/* Left: Bauhaus Employee PWA Showcase */}
             <div className="md:col-span-6 lg:col-span-6 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden flex flex-col justify-between shadow-xs min-w-0">

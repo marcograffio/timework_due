@@ -134,7 +134,7 @@ service cloud.firestore {
           'phone', 'mobile', 'contactEmail', 'hasDifferentLegalAddress',
           'legalStreet', 'legalStreetNumber', 'legalPostalCode', 'legalCity', 'legalProvince',
           'legalPhone', 'legalMobile', 'legalContactEmail',
-          'adminEmail', 'subscriptionPlan', 'startDate', 'endDate', 'priceEur', 'status',
+          'adminEmail', 'referentFirstName', 'referentLastName', 'subscriptionPlan', 'startDate', 'endDate', 'priceEur', 'status',
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
@@ -162,6 +162,8 @@ service cloud.firestore {
         (!('legalMobile' in data) || (data.legalMobile is string && data.legalMobile.size() <= 40)) &&
         (!('legalContactEmail' in data) || (data.legalContactEmail is string && data.legalContactEmail.size() <= 150)) &&
         data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 150 &&
+        (!('referentFirstName' in data) || (data.referentFirstName is string && data.referentFirstName.size() <= 80)) &&
+        (!('referentLastName' in data) || (data.referentLastName is string && data.referentLastName.size() <= 80)) &&
         data.subscriptionPlan in ['3_months', '6_months', '1_year', '2_years', '5_years', 'custom'] &&
         isIsoDate(data.startDate) &&
         isIsoDate(data.endDate) &&

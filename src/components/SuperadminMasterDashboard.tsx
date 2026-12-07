@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -9,18 +9,17 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
-  Building2,
-  Calendar,
   CheckCircle2,
-  Euro,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   LogIn,
   PauseCircle,
   PlayCircle,
   Plus,
+  Search,
   ShieldCheck,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -57,6 +56,8 @@ interface CompanyFormState {
   ragioneSociale: string;
   companyName: string;
   vatNumber: string;
+  referentFirstName: string;
+  referentLastName: string;
   adminEmail: string;
   street: string;
   streetNumber: string;
@@ -105,12 +106,19 @@ export function SuperadminMasterDashboard({
   const [deletingComp, setDeletingComp] = useState<CompanyTenant | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [companySearch, setCompanySearch] = useState('');
+  const [selectedFilterCompanyId, setSelectedFilterCompanyId] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const COMPANIES_PER_PAGE = 10;
+
   const todayIso = formatIsoDate(new Date());
 
   const createEmptyForm = (start = todayIso): CompanyFormState => ({
     ragioneSociale: '',
     companyName: '',
     vatNumber: '',
+    referentFirstName: '',
+    referentLastName: '',
     adminEmail: '',
     street: '',
     streetNumber: '',
@@ -177,6 +185,8 @@ export function SuperadminMasterDashboard({
       ragioneSociale: comp.ragioneSociale || comp.companyName || '',
       companyName: comp.companyName,
       vatNumber: comp.vatNumber,
+      referentFirstName: comp.referentFirstName || '',
+      referentLastName: comp.referentLastName || '',
       adminEmail: comp.adminEmail || '',
       street: comp.street || comp.address || '',
       streetNumber: comp.streetNumber || '',
@@ -264,6 +274,8 @@ export function SuperadminMasterDashboard({
 
     const fullData = {
       ...baseCoreData,
+      referentFirstName: form.referentFirstName.trim().slice(0, 80),
+      referentLastName: form.referentLastName.trim().slice(0, 80),
       streetNumber: form.streetNumber.trim().slice(0, 20),
       phone: form.phone.trim().slice(0, 40),
       mobile: form.mobile.trim().slice(0, 40),
@@ -379,8 +391,62 @@ export function SuperadminMasterDashboard({
   const activeCompaniesCount = companies.filter((c) => c.status === 'active').length;
   const totalRevenue = companies.reduce((acc, c) => acc + (Number(c.priceEur) || 0), 0);
 
+  const sortedCompanies = useMemo(
+    () =>
+      [...companies].sort((a, b) =>
+        (a.companyName || '').localeCompare(b.companyName || '', 'it', {
+          sensitivity: 'base',
+        })
+      ),
+    [companies]
+  );
+
+  const filteredCompanies = useMemo(() => {
+    const q = companySearch.trim().toLowerCase();
+    return sortedCompanies.filter((comp) => {
+      if (selectedFilterCompanyId && comp.id !== selectedFilterCompanyId) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        comp.companyName,
+        comp.ragioneSociale,
+        comp.referentFirstName,
+        comp.referentLastName,
+        comp.adminEmail,
+        comp.vatNumber,
+        comp.city,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [sortedCompanies, selectedFilterCompanyId, companySearch]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCompanies.length / COMPANIES_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedCompanies = useMemo(() => {
+    const startIdx = (safePage - 1) * COMPANIES_PER_PAGE;
+    return filteredCompanies.slice(startIdx, startIdx + COMPANIES_PER_PAGE);
+  }, [filteredCompanies, safePage]);
+
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages: (number | 'ellipsis')[] = [1];
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let p = start; p <= end; p++) pages.push(p);
+    if (end < totalPages - 1) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  }, [safePage, totalPages]);
+
   return (
-    <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6 bg-[#F7F7F5] dark:bg-[#141210]">
+    <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6 bg-[#F7F7F5] dark:bg-[#141210]">
       {/* Superadmin Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -449,12 +515,69 @@ export function SuperadminMasterDashboard({
         </div>
       </div>
 
-      {/* Companies Table */}
+      {/* Companies List (Alphabetical, Search, Dropdown, Pagination) */}
       <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-            Elenco Aziende Clienti ({companies.length})
-          </h2>
+        <div className="px-4 sm:px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+              Elenco Aziende Clienti ({filteredCompanies.length}
+              {filteredCompanies.length !== companies.length ? ` di ${companies.length}` : ''})
+            </h2>
+            <span className="text-[11px] font-medium text-[#6B635B] dark:text-[#B8B0A6]">
+              Ordine alfabetico A–Z
+            </span>
+          </div>
+
+          {companies.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="sm:col-span-7 relative">
+                <Search className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={companySearch}
+                  onChange={(e) => {
+                    setCompanySearch(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Cerca azienda digitando il nome..."
+                  aria-label="Cerca azienda"
+                  className="w-full h-[42px] pl-9 pr-9 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] placeholder:text-[#6B635B]/70 dark:placeholder:text-[#B8B0A6]/60 focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+                />
+                {companySearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompanySearch('');
+                      setCurrentPage(1);
+                    }}
+                    aria-label="Pulisci ricerca"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="sm:col-span-5">
+                <select
+                  value={selectedFilterCompanyId}
+                  onChange={(e) => {
+                    setSelectedFilterCompanyId(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  aria-label="Seleziona azienda dalla tendina"
+                  className="w-full h-[42px] px-3 text-sm bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+                >
+                  <option value="">Tutte le aziende ({sortedCompanies.length})</option>
+                  {sortedCompanies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
         {companies.length === 0 ? (
@@ -466,130 +589,173 @@ export function SuperadminMasterDashboard({
               Clicca su &quot;Registra Nuova Azienda&quot; per configurare il primo cliente con piano e scadenze.
             </p>
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E]">
-                  <th className="py-2.5 px-4">Azienda</th>
-                  <th className="py-2.5 px-4">Admin Azienda</th>
-                  <th className="py-2.5 px-4">Piano / Durata</th>
-                  <th className="py-2.5 px-4">Attivazione → Scadenza</th>
-                  <th className="py-2.5 px-4 text-right">Prezzo</th>
-                  <th className="py-2.5 px-4">Stato</th>
-                  <th className="py-2.5 px-4 text-right">Azioni</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm">
-                {companies.map((comp) => {
-                  const planLabel = PLAN_CONFIGS[comp.subscriptionPlan]?.label || comp.subscriptionPlan;
-                  const isExpired = comp.endDate && comp.endDate < todayIso;
-                  return (
-                    <tr key={comp.id} className="hover:bg-[#F7F7F5] dark:hover:bg-[#26221E]/60">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                          {comp.companyName}
-                        </div>
-                        {comp.ragioneSociale && comp.ragioneSociale !== comp.companyName && (
-                          <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-xs">
-                            {comp.ragioneSociale}
-                          </div>
-                        )}
-                        <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] font-mono">
-                          P.IVA: {comp.vatNumber || '-'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-[#2D251F] dark:text-[#E7E2DA]">
-                        {comp.adminEmail || 'Non assegnato'}
-                      </td>
-                      <td className="py-3 px-4 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]">
-                        {planLabel}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
-                        {formatDateIT(comp.startDate)} → {formatDateIT(comp.endDate)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] tabular-nums">
-                        € {(Number(comp.priceEur) || 0).toLocaleString('it-IT')}
-                      </td>
-                      <td className="py-3 px-4 text-xs font-medium">
-                        {comp.status === 'active' && !isExpired ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-md">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Attiva
-                          </span>
-                        ) : comp.status === 'suspended' ? (
-                          <span className="text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md font-medium">
-                            Sospesa
-                          </span>
-                        ) : (
-                          <span className="text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 px-2.5 py-1 rounded-md font-medium">
-                            Scaduta
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onSelectCompany(comp)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity shadow-xs"
-                          title="Entra nel backend di questa azienda in modalità assistenza Superadmin"
-                        >
-                          <LogIn className="w-3.5 h-3.5" />
-                          <span>Entra nel Backend</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleStatus(comp)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                            comp.status === 'active'
-                              ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 hover:bg-amber-100'
-                              : 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
-                          }`}
-                          title={comp.status === 'active' ? 'Sospendi temporaneamente i servizi' : 'Riattiva i servizi per l’azienda'}
-                        >
-                          {comp.status === 'active' ? (
-                            <>
-                              <PauseCircle className="w-3.5 h-3.5" />
-                              <span>Sospendi</span>
-                            </>
-                          ) : (
-                            <>
-                              <PlayCircle className="w-3.5 h-3.5" />
-                              <span>Riattiva</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setViewingComp(comp)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
-                          title="Consulta tutti i dati dell’azienda in sola lettura"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Consulta</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmEditComp(comp)}
-                          className="px-2.5 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]"
-                        >
-                          Modifica
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingComp(comp)}
-                          className="p-1.5 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] inline-block align-middle rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30"
-                          aria-label={`Elimina ${comp.companyName}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        ) : filteredCompanies.length === 0 ? (
+          <div className="p-8 text-center space-y-3">
+            <p className="text-sm font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+              Nessuna azienda trovata con i filtri attuali
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setCompanySearch('');
+                setSelectedFilterCompanyId('');
+                setCurrentPage(1);
+              }}
+              className="px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+            >
+              Mostra tutte le aziende
+            </button>
           </div>
+        ) : (
+          <>
+            <div className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
+              {paginatedCompanies.map((comp) => {
+                const isExpired = comp.endDate && comp.endDate < todayIso;
+                return (
+                  <div
+                    key={comp.id}
+                    className="px-4 sm:px-5 py-4 hover:bg-[#F7F7F5]/70 dark:hover:bg-[#26221E]/50 transition-colors space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-base font-bold text-[#2D251F] dark:text-[#F5F3EE] tracking-tight">
+                        {comp.companyName}
+                      </h3>
+                      {comp.status === 'active' && !isExpired ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-md shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Attiva
+                        </span>
+                      ) : comp.status === 'suspended' ? (
+                        <span className="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md shrink-0">
+                          Sospesa
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 px-2.5 py-1 rounded-md shrink-0">
+                          Scaduta
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSelectCompany(comp)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity shadow-xs"
+                        title="Entra nel backend di questa azienda in modalità assistenza Superadmin"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>Entra nel Backend</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStatus(comp)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                          comp.status === 'active'
+                            ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 hover:bg-amber-100'
+                            : 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                        }`}
+                        title={
+                          comp.status === 'active'
+                            ? 'Sospendi temporaneamente i servizi'
+                            : 'Riattiva i servizi per l’azienda'
+                        }
+                      >
+                        {comp.status === 'active' ? (
+                          <>
+                            <PauseCircle className="w-3.5 h-3.5" />
+                            <span>Sospendi</span>
+                          </>
+                        ) : (
+                          <>
+                            <PlayCircle className="w-3.5 h-3.5" />
+                            <span>Riattiva</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewingComp(comp)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+                        title="Consulta tutti i dati dell’azienda in sola lettura"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Consulta</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmEditComp(comp)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]"
+                      >
+                        Modifica
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingComp(comp)}
+                        className="p-1.5 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] inline-flex items-center justify-center rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30"
+                        aria-label={`Elimina ${comp.companyName}`}
+                        title={`Elimina ${comp.companyName}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {totalPages > 1 && (
+              <div className="px-4 sm:px-5 py-3.5 border-t border-[#EFEFED] dark:border-[#332D27] bg-[#F7F7F5]/60 dark:bg-[#26221E]/40 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums">
+                  Mostrando {(safePage - 1) * COMPANIES_PER_PAGE + 1}–
+                  {Math.min(safePage * COMPANIES_PER_PAGE, filteredCompanies.length)} di{' '}
+                  {filteredCompanies.length} aziende · Pagina {safePage} di {totalPages}
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prec.</span>
+                  </button>
+                  {pageNumbers.map((item, idx) =>
+                    item === 'ellipsis' ? (
+                      <span
+                        key={`ell-${idx}`}
+                        className="px-1.5 text-xs text-[#6B635B] dark:text-[#B8B0A6]"
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => setCurrentPage(item)}
+                        className={`min-h-[34px] min-w-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg tabular-nums transition-colors ${
+                          item === safePage
+                            ? 'bg-[#D63F34] text-white'
+                            : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <span>Succ.</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -602,7 +768,7 @@ export function SuperadminMasterDashboard({
       {/* CREATE / EDIT COMPANY MODAL */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 px-safe-page"
           role="dialog"
           aria-modal="true"
         >
@@ -663,6 +829,35 @@ export function SuperadminMasterDashboard({
                     <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-1">
                       Nome mostrato sui QR Code.
                     </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <div>
+                    <label className={LABEL_CLASS}>Nome Referente (Admin Azienda)</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={form.referentFirstName}
+                      onChange={(e) =>
+                        setForm({ ...form, referentFirstName: e.target.value })
+                      }
+                      placeholder="Es. Mario"
+                      className={CONTROL_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className={LABEL_CLASS}>Cognome Referente (Admin Azienda)</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={form.referentLastName}
+                      onChange={(e) =>
+                        setForm({ ...form, referentLastName: e.target.value })
+                      }
+                      placeholder="Es. Rossi"
+                      className={CONTROL_CLASS}
+                    />
                   </div>
                 </div>
 
@@ -828,7 +1023,7 @@ export function SuperadminMasterDashboard({
       {/* VIEW COMPANY READ-ONLY MODAL (CONSULTA) */}
       {viewingComp && (
         <div
-          className="fixed inset-0 z-50 bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 px-safe-page"
           role="dialog"
           aria-modal="true"
         >
@@ -873,13 +1068,25 @@ export function SuperadminMasterDashboard({
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Nome Referente (Admin Azienda)</div>
+                  <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] mt-0.5">
+                    {viewingComp.referentFirstName || '—'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Cognome Referente (Admin Azienda)</div>
+                  <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] mt-0.5">
+                    {viewingComp.referentLastName || '—'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
                   <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Partita IVA / Codice Fiscale</div>
                   <div className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] mt-0.5">
                     {viewingComp.vatNumber || '—'}
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
-                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Email Amministratore Azienda</div>
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Admin Azienda (Email Accesso)</div>
                   <div className="font-medium text-[#2D251F] dark:text-[#F5F3EE] mt-0.5 break-all">
                     {viewingComp.adminEmail || '—'}
                   </div>

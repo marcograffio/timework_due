@@ -2920,7 +2920,7 @@ export function SuperadminBackend({
     <div className="min-h-[calc(100vh-57px)] flex flex-col bg-[#F7F7F5] dark:bg-[#141210] transition-colors">
       {/* Superadmin Assist Mode Banner - Sticky, high-visibility red alert */}
       {isSuperadminAssistMode && (
-        <div className="sticky top-below-header z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
+        <div className="sticky top-below-header z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 px-safe py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center shrink-0 shadow-md ring-2 ring-red-400/50">
               <AlertTriangle className="w-5 h-5 text-white animate-pulse" />
@@ -2961,7 +2961,7 @@ export function SuperadminBackend({
 
       <div className="flex-1 flex">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white dark:bg-[#1D1A17] border-r border-slate-200 dark:border-[#332D27] p-4 justify-between">
+        <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white dark:bg-[#1D1A17] border-r border-slate-200 dark:border-[#332D27] p-4 pl-safe justify-between">
           <nav className="space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -3044,7 +3044,7 @@ export function SuperadminBackend({
               className="fixed inset-0 bg-slate-900/50"
               onClick={() => setMobileNavOpen(false)}
             />
-            <aside className="relative w-72 max-w-[80vw] bg-white dark:bg-[#1D1A17] h-full border-r border-slate-200 dark:border-[#332D27] p-4 flex flex-col justify-between gap-2 z-50">
+            <aside className="relative w-72 max-w-[80vw] bg-white dark:bg-[#1D1A17] h-full border-r border-slate-200 dark:border-[#332D27] p-4 pl-safe flex flex-col justify-between gap-2 z-50">
               <div className="space-y-2">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#332D27]">
                   <span className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
@@ -3127,7 +3127,7 @@ export function SuperadminBackend({
         )}
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6">
           {/* Contextual Header */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
