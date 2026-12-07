@@ -86,6 +86,7 @@ import type {
   UserRole,
   ValidationStatus,
 } from '../types';
+import { AutoDateInput, AutoTimeInput } from './AutoSegmentInputs';
 import type { LegalTab } from './LegalComplianceModal';
 import {
   buildDailyTimesheetRows,
@@ -5556,14 +5557,14 @@ export function SuperadminBackend({
                       <label className="block text-xs font-medium text-slate-800 dark:text-[#F5F3EE] mb-1">
                         Orario ingresso previsto
                       </label>
-                      <input
-                        type="time"
+                      <AutoTimeInput
                         required
+                        ariaLabel="Orario ingresso previsto"
                         value={settingsForm.workStartTime}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setSettingsForm({
                             ...settingsForm,
-                            workStartTime: e.target.value,
+                            workStartTime: val,
                           })
                         }
                         className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
@@ -6517,17 +6518,16 @@ export function SuperadminBackend({
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                       Data Prossimo Scatto
                     </label>
-                    <input
-                      type="date"
+                    <AutoDateInput
+                      ariaLabel="Data Prossimo Scatto"
                       value={empForm.nextIncrementDate}
-                      onClick={openNativeDatePicker}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setEmpForm({
                           ...empForm,
-                          nextIncrementDate: e.target.value,
+                          nextIncrementDate: val,
                         })
                       }
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                     />
                   </div>
                 </div>
@@ -6573,32 +6573,30 @@ export function SuperadminBackend({
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                       Data Assunzione
                     </label>
-                    <input
-                      type="date"
+                    <AutoDateInput
                       required
+                      ariaLabel="Data Assunzione"
                       value={empForm.hireDate}
-                      onClick={openNativeDatePicker}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, hireDate: e.target.value })
+                      onChange={(val) =>
+                        setEmpForm({ ...empForm, hireDate: val })
                       }
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                       Scadenza (opz.)
                     </label>
-                    <input
-                      type="date"
+                    <AutoDateInput
+                      ariaLabel="Scadenza contratto"
                       value={empForm.contractEndDate}
-                      onClick={openNativeDatePicker}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setEmpForm({
                           ...empForm,
-                          contractEndDate: e.target.value,
+                          contractEndDate: val,
                         })
                       }
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] dark:bg-[#26221E] dark:text-[#F5F3EE] rounded-lg"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                     />
                   </div>
                 </div>
@@ -7305,12 +7303,11 @@ export function SuperadminBackend({
                   <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Giorno di riferimento
                   </label>
-                  <input
-                    type="date"
+                  <AutoDateInput
                     required
+                    ariaLabel="Giorno di riferimento"
                     value={editLogForm.date}
-                    onClick={openNativeDatePicker}
-                    onChange={(e) => setEditLogForm((prev) => ({ ...prev, date: e.target.value }))}
+                    onChange={(val) => setEditLogForm((prev) => ({ ...prev, date: val }))}
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                   />
                 </div>
@@ -7318,12 +7315,11 @@ export function SuperadminBackend({
                   <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Orario effettivo (HH:mm)
                   </label>
-                  <input
-                    type="time"
+                  <AutoTimeInput
                     required
-                    step={60}
+                    ariaLabel="Orario effettivo"
                     value={editLogForm.time}
-                    onChange={(e) => setEditLogForm((prev) => ({ ...prev, time: e.target.value }))}
+                    onChange={(val) => setEditLogForm((prev) => ({ ...prev, time: val }))}
                     className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono font-bold border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                   />
                   <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
@@ -7625,15 +7621,15 @@ export function SuperadminBackend({
                           <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
                             Entrata
                           </label>
-                          <input
-                            type="time"
+                          <AutoTimeInput
                             required
+                            ariaLabel="1° Turno Entrata"
                             value={manualShiftForm.inTime1}
-                            onChange={(e) => {
+                            onChange={(val) => {
                               setManualLogError('');
                               setManualShiftForm({
                                 ...manualShiftForm,
-                                inTime1: e.target.value,
+                                inTime1: val,
                               });
                             }}
                             className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
@@ -7643,15 +7639,15 @@ export function SuperadminBackend({
                           <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
                             Uscita
                           </label>
-                          <input
-                            type="time"
+                          <AutoTimeInput
                             required
+                            ariaLabel="1° Turno Uscita"
                             value={manualShiftForm.outTime1}
-                            onChange={(e) => {
+                            onChange={(val) => {
                               setManualLogError('');
                               setManualShiftForm({
                                 ...manualShiftForm,
-                                outTime1: e.target.value,
+                                outTime1: val,
                               });
                             }}
                             className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
@@ -7694,15 +7690,15 @@ export function SuperadminBackend({
                             <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
                               2° Turno · Entrata
                             </label>
-                            <input
-                              type="time"
+                            <AutoTimeInput
                               required
+                              ariaLabel="2° Turno Entrata"
                               value={manualShiftForm.inTime2}
-                              onChange={(e) => {
+                              onChange={(val) => {
                                 setManualLogError('');
                                 setManualShiftForm({
                                   ...manualShiftForm,
-                                  inTime2: e.target.value,
+                                  inTime2: val,
                                 });
                               }}
                               className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
@@ -7712,15 +7708,15 @@ export function SuperadminBackend({
                             <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
                               2° Turno · Uscita
                             </label>
-                            <input
-                              type="time"
+                            <AutoTimeInput
                               required
+                              ariaLabel="2° Turno Uscita"
                               value={manualShiftForm.outTime2}
-                              onChange={(e) => {
+                              onChange={(val) => {
                                 setManualLogError('');
                                 setManualShiftForm({
                                   ...manualShiftForm,
-                                  outTime2: e.target.value,
+                                  outTime2: val,
                                 });
                               }}
                               className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
@@ -7901,14 +7897,13 @@ export function SuperadminBackend({
                         <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Giorno di riferimento timbratura
                         </label>
-                        <input
-                          type="date"
+                        <AutoDateInput
                           required
+                          ariaLabel="Giorno di riferimento timbratura"
                           value={manualLogForm.date}
-                          onClick={openNativeDatePicker}
-                          onChange={(e) => {
+                          onChange={(val) => {
                             setManualLogError('');
-                            setManualLogForm({ ...manualLogForm, date: e.target.value });
+                            setManualLogForm({ ...manualLogForm, date: val });
                           }}
                           className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         />
@@ -7917,13 +7912,13 @@ export function SuperadminBackend({
                         <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                           {manualLogForm.type === 'OUT' ? 'Ora di chiusura' : 'Ora'}
                         </label>
-                        <input
-                          type="time"
+                        <AutoTimeInput
                           required
+                          ariaLabel={manualLogForm.type === 'OUT' ? 'Ora di chiusura' : 'Ora'}
                           value={manualLogForm.time}
-                          onChange={(e) => {
+                          onChange={(val) => {
                             setManualLogError('');
-                            setManualLogForm({ ...manualLogForm, time: e.target.value });
+                            setManualLogForm({ ...manualLogForm, time: val });
                           }}
                           className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         />

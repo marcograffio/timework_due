@@ -15,9 +15,11 @@ import {
   Circle,
   Clock,
   CloudOff,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FileText,
   Fingerprint,
   Home,
@@ -31,8 +33,8 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  User as UserIcon,
   WifiOff,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -78,6 +80,11 @@ import {
   type LatePenaltyConfig,
 } from '../utils/calculations';
 import {
+  exportEmployeePunchesCSV,
+  exportEmployeePunchesPDF,
+  exportPunchesExcel,
+} from '../utils/exports';
+import {
   enqueueOfflinePunch,
   getOfflineQueue,
   removeOfflinePunch,
@@ -91,6 +98,14 @@ import { BrandMark } from './BauhausArt';
 import type { LegalTab } from './LegalComplianceModal';
 import { QrScannerModal, type VerifiedPunchPayload } from './QrScannerModal';
 
+export type EmployeeMenuModal =
+  | 'badge'
+  | 'biometric'
+  | 'password'
+  | 'privacy'
+  | 'contract'
+  | null;
+
 interface EmployeePortalProps {
   employee: Employee;
   company: CompanySettings;
@@ -98,13 +113,15 @@ interface EmployeePortalProps {
   allTerminals?: Terminal[];
   logs: AttendanceLog[];
   leaves: LeaveRequest[];
+  activeMenuModal?: EmployeeMenuModal;
+  onCloseMenuModal?: () => void;
   onLockApp?: () => void;
   onBiometricChange?: (enrolled: boolean) => void;
   onOpenLegalModal?: (tab: LegalTab) => void;
   onEmployeeUpdated?: (updated: Employee) => void;
 }
 
-type AppTab = 'home' | 'history' | 'requests' | 'profile';
+type AppTab = 'home' | 'history' | 'requests';
 type HistoryFilter = 'all' | 'month' | 'overtime';
 
 const LEAVE_OPTIONS: { value: LeaveType; label: string }[] = [
@@ -208,6 +225,8 @@ export function EmployeePortal({
   allTerminals = terminals,
   logs,
   leaves,
+  activeMenuModal = null,
+  onCloseMenuModal,
   onLockApp,
   onBiometricChange,
   onOpenLegalModal,
@@ -216,6 +235,9 @@ export function EmployeePortal({
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [dlStart, setDlStart] = useState(() => getMonthBounds().start);
+  const [dlEnd, setDlEnd] = useState(() => getMonthBounds().end);
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -1093,18 +1115,6 @@ export function EmployeePortal({
                 Ferie &amp; Permessi
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveTab('profile')}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'profile'
-                  ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
-                  : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-              }`}
-            >
-              <UserIcon className="w-3.5 h-3.5" />
-              Badge &amp; Sicurezza
-            </button>
           </div>
 
           <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex items-center gap-2">
@@ -1368,7 +1378,13 @@ export function EmployeePortal({
             )}
 
             {/* Metric Strip with Bauhaus Progress Rings */}
-            <section className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+            <section
+              className={
+                leaveRequestsEnabled
+                  ? 'grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4'
+                  : 'grid grid-cols-1 gap-3'
+              }
+            >
               <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
                 <div className="space-y-0.5 sm:space-y-1 min-w-0">
                   <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
@@ -1388,58 +1404,62 @@ export function EmployeePortal({
                 />
               </div>
 
-              <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
-                <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                  <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                    Saldo Ferie
+              {leaveRequestsEnabled && (
+                <>
+                  <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                        Saldo Ferie
+                      </div>
+                      <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
+                        {formatHours(summary.vacationBalanceHours)} h
+                      </div>
+                      <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
+                        {summary.vacationBalanceDays.toFixed(1).replace('.', ',')} gg
+                        disponibili
+                      </div>
+                    </div>
+                    <ProgressRing
+                      percent={vacationProgressPct}
+                      strokeColor="#E6A100"
+                    />
                   </div>
-                  <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
-                    {formatHours(summary.vacationBalanceHours)} h
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
-                    {summary.vacationBalanceDays.toFixed(1).replace('.', ',')} gg
-                    disponibili
-                  </div>
-                </div>
-                <ProgressRing
-                  percent={vacationProgressPct}
-                  strokeColor="#E6A100"
-                />
-              </div>
 
-              <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
-                <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                  <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                    Permessi / ROL
+                  <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                        Permessi / ROL
+                      </div>
+                      <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
+                        {formatHours(summary.permitBalanceHours)} h
+                      </div>
+                      <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
+                        Goduti {formatHours(summary.permitTakenHours)} h
+                      </div>
+                    </div>
+                    <ProgressRing
+                      percent={permitProgressPct}
+                      strokeColor="#2D251F"
+                    />
                   </div>
-                  <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
-                    {formatHours(summary.permitBalanceHours)} h
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
-                    Goduti {formatHours(summary.permitTakenHours)} h
-                  </div>
-                </div>
-                <ProgressRing
-                  percent={permitProgressPct}
-                  strokeColor="#2D251F"
-                />
-              </div>
 
-              <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
-                <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                  <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                    Assenze Mese
+                  <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-3.5 sm:p-5 flex items-center justify-between gap-2 sm:gap-3 min-w-0 overflow-hidden">
+                    <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                        Assenze Mese
+                      </div>
+                      <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
+                        {formatHours(summary.sickHours + summary.injuryHours)} h
+                      </div>
+                      <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
+                        Mal. {formatHours(summary.sickHours)} h · Inf.{' '}
+                        {formatHours(summary.injuryHours)} h
+                      </div>
+                    </div>
+                    <CalendarDays className="w-5 h-5 sm:w-6 sm:h-6 text-[#D4CFC7] dark:text-[#4A433C] shrink-0" />
                   </div>
-                  <div className="text-lg sm:text-2xl font-bold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums truncate">
-                    {formatHours(summary.sickHours + summary.injuryHours)} h
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums truncate">
-                    Mal. {formatHours(summary.sickHours)} h · Inf.{' '}
-                    {formatHours(summary.injuryHours)} h
-                  </div>
-                </div>
-                <CalendarDays className="w-5 h-5 sm:w-6 sm:h-6 text-[#D4CFC7] dark:text-[#4A433C] shrink-0" />
-              </div>
+                </>
+              )}
             </section>
 
             {/* Two-Column Activity & Weekly Planner */}
@@ -1447,7 +1467,7 @@ export function EmployeePortal({
               {/* Interactive Current Week Strip + Selected Day Feed */}
               <section
                 className={`${
-                  leaveRequestsEnabled || myLeaves.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
+                  leaveRequestsEnabled ? 'lg:col-span-7' : 'lg:col-span-12'
                 } bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden min-w-0`}
               >
                 <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-2 sm:gap-4">
@@ -1516,7 +1536,7 @@ export function EmployeePortal({
                 {/* Selected Day Sessions & Leaves */}
                 <div className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
                   {selectedDaySessions.length === 0 &&
-                  selectedDayLeaves.length === 0 ? (
+                  (!leaveRequestsEnabled || selectedDayLeaves.length === 0) ? (
                     <div className="px-4 sm:px-5 py-8 text-center space-y-2">
                       <p className="text-sm font-medium text-[#2D251F] dark:text-[#F5F3EE]">
                         Nessuna attività registrata il {formatDateIT(selectedDayIso)}
@@ -1597,50 +1617,51 @@ export function EmployeePortal({
                         </div>
                       ))}
 
-                      {selectedDayLeaves.map((lv) => (
-                        <div
-                          key={lv.id}
-                          className="px-5 py-3.5 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                              {leaveTypeLabel(lv.type)} ·{' '}
-                              <span className="font-mono tabular-nums">
-                                {lv.hours} h
-                              </span>
-                            </div>
-                            <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
-                              {formatDateIT(lv.startDate)} → {formatDateIT(lv.endDate)}
-                            </div>
-                          </div>
-                          <span
-                            className={`text-xs font-semibold shrink-0 ${
-                              lv.status === 'approved'
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : lv.status === 'rejected'
-                                  ? 'text-[#D63F34]'
-                                  : 'text-[#B57B00] dark:text-[#E6A100]'
-                            }`}
+                      {leaveRequestsEnabled &&
+                        selectedDayLeaves.map((lv) => (
+                          <div
+                            key={lv.id}
+                            className="px-5 py-3.5 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]"
                           >
-                            {lv.status === 'approved'
-                              ? 'Approvato'
-                              : lv.status === 'rejected'
-                                ? 'Rifiutato'
-                                : 'In attesa'}
-                          </span>
-                        </div>
-                      ))}
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                                {leaveTypeLabel(lv.type)} ·{' '}
+                                <span className="font-mono tabular-nums">
+                                  {lv.hours} h
+                                </span>
+                              </div>
+                              <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] font-mono tabular-nums">
+                                {formatDateIT(lv.startDate)} → {formatDateIT(lv.endDate)}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-xs font-semibold shrink-0 ${
+                                lv.status === 'approved'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : lv.status === 'rejected'
+                                    ? 'text-[#D63F34]'
+                                    : 'text-[#B57B00] dark:text-[#E6A100]'
+                              }`}
+                            >
+                              {lv.status === 'approved'
+                                ? 'Approvato'
+                                : lv.status === 'rejected'
+                                  ? 'Rifiutato'
+                                  : 'In attesa'}
+                            </span>
+                          </div>
+                        ))}
                     </>
                   )}
                 </div>
               </section>
 
               {/* Recent Leave Requests Summary Card */}
-              {(leaveRequestsEnabled || myLeaves.length > 0) && (
+              {leaveRequestsEnabled && (
                 <section className="lg:col-span-5 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
                   <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-4">
                     <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                      {leaveRequestsEnabled ? 'Ultime Richieste' : 'Giustificativi & Assenze'}
+                      Ultime Richieste
                     </h2>
                     {leaveRequestsEnabled && (
                       <button
@@ -1766,14 +1787,29 @@ export function EmployeePortal({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] whitespace-nowrap shrink-0"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  Timbra ora
-                </button>
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mb = getMonthBounds();
+                      setDlStart(mb.start);
+                      setDlEnd(mb.end);
+                      setDownloadModalOpen(true);
+                    }}
+                    className="flex-1 sm:flex-none min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Scarica
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScannerOpen(true)}
+                    className="flex-1 sm:flex-none min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] whitespace-nowrap shrink-0"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    Timbra ora
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -2272,552 +2308,6 @@ export function EmployeePortal({
           </div>
         )}
 
-        {/* TAB 4: PROFILO, BADGE & SICUREZZA BIOMETRICA */}
-        {activeTab === 'profile' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start min-w-0">
-            <div className="lg:col-span-5 space-y-4 sm:space-y-5 min-w-0">
-              {/* Digital Badge Card */}
-              <section className="relative overflow-hidden bg-[#2D251F] text-white rounded-2xl p-4 sm:p-6 space-y-5 sm:space-y-6">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-2.5 text-xs font-medium text-[#E5E5E4] min-w-0">
-                    {company.logoDataUrl ? (
-                      <img
-                        src={company.logoDataUrl}
-                        alt={`Logo ${company.companyName}`}
-                        className="h-6 w-auto max-w-[72px] object-contain rounded bg-white p-0.5 shrink-0"
-                      />
-                    ) : (
-                      <BrandMark className="w-5 h-5 shrink-0" />
-                    )}
-                    <span className="truncate">Badge Digitale Aziendale</span>
-                  </div>
-                  <QrCode className="w-5 h-5 text-[#E6A100] shrink-0" />
-                </div>
-
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#E6A100] text-[#2D251F] flex items-center justify-center text-base sm:text-lg font-bold shrink-0">
-                    {initials}
-                  </div>
-                  <div className="min-w-0">
-                    <h1 className="text-lg sm:text-xl font-bold truncate">
-                      {employee.firstName} {employee.lastName}
-                    </h1>
-                    <p className="text-xs text-[#E5E5E4] truncate mt-0.5">
-                      {employee.email}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="border-t border-white/15 pt-4 grid grid-cols-2 gap-3 sm:gap-4 text-xs">
-                  <div className="min-w-0">
-                    <div className="text-[#E5E5E4]/75">Matricola</div>
-                    <div className="font-mono font-semibold text-sm text-white mt-0.5 tabular-nums truncate">
-                      {employee.badgeCode}
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[#E5E5E4]/75">Reparto</div>
-                    <div className="font-semibold text-sm text-white mt-0.5 truncate">
-                      {employee.department}
-                    </div>
-                  </div>
-                  <div className="col-span-2 min-w-0">
-                    <div className="text-[#E5E5E4]/75">Azienda</div>
-                    <div className="font-semibold text-sm text-white mt-0.5 break-words">
-                      {company.companyName}
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* Biometric Face ID / Touch ID Setup Card */}
-              <section className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-4 sm:p-5 space-y-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
-                    <Fingerprint className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                        Sblocco con Face ID o Impronta
-                      </h2>
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${
-                          bioEnrolledForMe
-                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                            : 'bg-[#ECECE9] dark:bg-[#26221E] text-[#6B635B] dark:text-[#B8B0A6] border border-[#E4E2DD] dark:border-[#332D27]'
-                        }`}
-                      >
-                        {bioEnrolledForMe ? 'Attivo' : 'Disattivato'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                      {bioEnrolledForMe
-                        ? 'Attivo su questo dispositivo: all’apertura dell’app ti verrà chiesto Face ID o l’impronta digitale per sbloccare la sessione.'
-                        : 'Disattivato: proteggi la tua sessione su questo telefono o computer usando Face ID, Touch ID o impronta digitale.'}
-                    </p>
-                  </div>
-                </div>
-
-                {bioMessage && (
-                  <div
-                    className={`text-xs rounded-xl p-3 border ${
-                      bioMessage.kind === 'success'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                        : 'bg-[#D63F34]/10 border-[#D63F34]/30 text-[#9E261E] dark:text-[#FFB4AC]'
-                    }`}
-                  >
-                    {bioMessage.text}
-                  </div>
-                )}
-
-                {bioBlockedInIframe && !bioEnrolledForMe && (
-                  <div className="text-xs bg-[#E6A100]/15 border border-[#E6A100]/40 text-[#5C4100] dark:text-[#F8D477] rounded-xl p-3 space-y-2">
-                    <p className="leading-relaxed">
-                      Stai aprendo l’app dentro un riquadro di anteprima: per motivi di sicurezza del telefono, <strong>Face ID / Impronta</strong> può essere attivato solo aprendo l’app direttamente in <strong>Safari o Chrome</strong>.
-                    </p>
-                    {typeof window !== 'undefined' && (
-                      <a
-                        href={window.location.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 transition-opacity"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        Apri nel browser (Safari / Chrome)
-                      </a>
-                    )}
-                  </div>
-                )}
-
-                {bioSupported === false && !bioBlockedInIframe && (
-                  <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3">
-                    Sensore biometrico non rilevato su questo dispositivo/browser: verifica di avere Face ID, Touch ID o impronta configurati su iOS / Android e di usare HTTPS in Safari o Chrome.
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {bioEnrolledForMe ? (
-                    <>
-                      {onLockApp && (
-                        <button
-                          type="button"
-                          onClick={onLockApp}
-                          className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#3A322B] rounded-xl hover:bg-[#1F1915] transition-colors whitespace-nowrap"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          Blocca ora
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleDisableBiometrics}
-                        className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-[#D63F34] bg-[#D63F34]/10 rounded-xl hover:bg-[#D63F34]/15 transition-colors whitespace-nowrap"
-                      >
-                        Disattiva
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={bioBusy || (!bioBlockedInIframe && bioSupported === false)}
-                      onClick={() => void handleEnableBiometrics()}
-                      className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#2D251F] bg-[#E6A100] rounded-xl hover:bg-[#CF8E00] disabled:opacity-50 transition-colors"
-                    >
-                      <Fingerprint className="w-4 h-4" />
-                      {bioBusy
-                        ? 'Configurazione in corso...'
-                        : 'Attiva Face ID / Impronta'}
-                    </button>
-                  )}
-                </div>
-              </section>
-
-              {/* Personal Password Change Card */}
-              <section className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-5 space-y-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#D63F34]/15 text-[#D63F34] flex items-center justify-center shrink-0">
-                    <KeyRound className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                      Cambia Password Personale
-                    </h2>
-                    <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                      Imposta una nuova password personale per il tuo accesso con email ({employee.email}).
-                    </p>
-                  </div>
-                </div>
-
-                {passwordMsg && (
-                  <div
-                    className={`text-xs rounded-xl p-3 border font-medium ${
-                      passwordMsg.kind === 'success'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                        : 'bg-[#D63F34]/10 border-[#D63F34]/30 text-[#9E261E] dark:text-[#FFB4AC]'
-                    }`}
-                  >
-                    {passwordMsg.text}
-                  </div>
-                )}
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setPasswordMsg(null);
-                    if (!newPasswordRules.isValid) {
-                      setPasswordMsg({ kind: 'error', text: PASSWORD_POLICY_ERROR });
-                      return;
-                    }
-                    if (newPasswordInput !== confirmPasswordInput) {
-                      setPasswordMsg({
-                        kind: 'error',
-                        text: 'Le due password non coincidono. Controlla e riprova.',
-                      });
-                      return;
-                    }
-                    const currentUser = auth.currentUser;
-                    if (!currentUser) {
-                      setPasswordMsg({
-                        kind: 'error',
-                        text: 'Sessione non attiva: effettua di nuovo il login.',
-                      });
-                      return;
-                    }
-                    setPasswordBusy(true);
-                    try {
-                      if (needsReauthForPassword && currentPasswordInput && currentUser.email) {
-                        const cred = EmailAuthProvider.credential(
-                          currentUser.email,
-                          currentPasswordInput
-                        );
-                        await reauthenticateWithCredential(currentUser, cred);
-                      }
-                      await updatePassword(currentUser, newPasswordInput);
-                      if (employee.mustChangePassword) {
-                        await updateDoc(doc(db, 'employees', employee.id), {
-                          mustChangePassword: false,
-                          updatedAt: serverTimestamp(),
-                        }).catch(() => {});
-                        onEmployeeUpdated?.({ ...employee, mustChangePassword: false });
-                      }
-                      setNewPasswordInput('');
-                      setConfirmPasswordInput('');
-                      setShowConfirmPasswordInput(false);
-                      setCurrentPasswordInput('');
-                      setNeedsReauthForPassword(false);
-                      setPasswordMsg({
-                        kind: 'success',
-                        text: 'Password aggiornata con successo!',
-                      });
-                    } catch (err) {
-                      const code =
-                        typeof err === 'object' && err && 'code' in err
-                          ? String((err as { code?: unknown }).code)
-                          : '';
-                      if (code === 'auth/requires-recent-login') {
-                        setNeedsReauthForPassword(true);
-                        setPasswordMsg({
-                          kind: 'error',
-                          text: 'Per sicurezza inserisci qui sotto la tua password attuale e poi premi di nuovo "Aggiorna Password".',
-                        });
-                      } else if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-                        setPasswordMsg({
-                          kind: 'error',
-                          text: 'La password attuale inserita non è corretta.',
-                        });
-                      } else {
-                        setPasswordMsg({
-                          kind: 'error',
-                          text:
-                            err instanceof Error
-                              ? err.message
-                              : 'Impossibile aggiornare la password.',
-                        });
-                      }
-                    } finally {
-                      setPasswordBusy(false);
-                    }
-                  }}
-                  className="space-y-3"
-                >
-                  {needsReauthForPassword && (
-                    <div>
-                      <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
-                        Password attuale
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        value={currentPasswordInput}
-                        onChange={(e) => setCurrentPasswordInput(e.target.value)}
-                        placeholder="Inserisci la password attuale"
-                        className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
-                      Nuova Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showNewPasswordInput ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        required
-                        value={newPasswordInput}
-                        onChange={(e) => setNewPasswordInput(e.target.value)}
-                        placeholder="Min. 8 caratteri, 1 Maiuscola, 1 Numero, 1 Speciale"
-                        className="w-full min-h-[44px] pl-3 pr-10 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewPasswordInput((p) => !p)}
-                        aria-label={showNewPasswordInput ? 'Nascondi password' : 'Mostra password'}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#6B635B] dark:text-[#B8B0A6]"
-                      >
-                        {showNewPasswordInput ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
-                      Conferma Nuova Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showConfirmPasswordInput ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        required
-                        value={confirmPasswordInput}
-                        onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                        placeholder="Ripeti esattamente la nuova password"
-                        className="w-full min-h-[44px] pl-3 pr-10 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPasswordInput((p) => !p)}
-                        aria-label={showConfirmPasswordInput ? 'Nascondi password di conferma' : 'Mostra password di conferma'}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#6B635B] dark:text-[#B8B0A6]"
-                      >
-                        {showConfirmPasswordInput ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    {confirmPasswordInput.length > 0 && (
-                      <p
-                        className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${
-                          newPasswordInput === confirmPasswordInput
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-[#D63F34] dark:text-[#FFB4AC]'
-                        }`}
-                      >
-                        {newPasswordInput === confirmPasswordInput ? (
-                          <>
-                            <Check className="w-3 h-3 shrink-0" />
-                            <span>Le password coincidono</span>
-                          </>
-                        ) : (
-                          <span>Le password non coincidono</span>
-                        )}
-                      </p>
-                    )}
-                  </div>
-
-                  {newPasswordInput.length > 0 && (
-                    <div className="bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-2.5 grid grid-cols-2 gap-1.5 text-[11px]">
-                      <div className={`flex items-center gap-1.5 ${newPasswordRules.minLength ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
-                        {newPasswordRules.minLength ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
-                        <span>8+ caratteri</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${newPasswordRules.hasUppercase ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
-                        {newPasswordRules.hasUppercase ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
-                        <span>1 Maiuscola</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${newPasswordRules.hasDigit ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
-                        {newPasswordRules.hasDigit ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
-                        <span>1 Numero</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${newPasswordRules.hasSpecial ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
-                        {newPasswordRules.hasSpecial ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
-                        <span>1 Speciale</span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={passwordBusy}
-                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 disabled:opacity-50"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      {passwordBusy ? 'Salvataggio...' : 'Aggiorna Password'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={passwordBusy}
-                      onClick={async () => {
-                        setPasswordMsg(null);
-                        setPasswordBusy(true);
-                        try {
-                          const res = await sendPasswordResetWithReturn(employee.email, '/');
-                          setPasswordMsg({
-                            kind: 'success',
-                            text: res.usedContinueUrl
-                              ? `Link di reset inviato a ${employee.email}. Dopo aver cambiato password clicca "Continua" per tornare subito all’app.`
-                              : `Link di reset inviato a ${employee.email}.`,
-                          });
-                        } catch (err) {
-                          setPasswordMsg({
-                            kind: 'error',
-                            text:
-                              err instanceof Error
-                                ? err.message
-                                : 'Impossibile inviare il link di reset.',
-                          });
-                        } finally {
-                          setPasswordBusy(false);
-                        }
-                      }}
-                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9]"
-                    >
-                      <Mail className="w-3.5 h-3.5" />
-                      Via Email
-                    </button>
-                  </div>
-                </form>
-              </section>
-
-              {/* Legal / GDPR & Garante Lavoro Card */}
-              {onOpenLegalModal && (
-                <section className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-5 space-y-3">
-                  <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                    Privacy GDPR, GPS Lavoro &amp; Cookie
-                  </h2>
-                  <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                    {employee.privacyConsentAt
-                      ? `Consenso registrato (${formatDateIT(employee.privacyConsentAt.slice(0, 10))}) · Policy v.${employee.privacyPolicyVersion || '2026.1'}.`
-                      : 'Consulta in qualsiasi momento le informative ai sensi del Reg. UE 2016/679 e dell’Art. 4 Statuto dei Lavoratori.'}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegalModal('privacy')}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
-                    >
-                      Privacy GDPR
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegalModal('gps')}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
-                    >
-                      GPS &amp; Art. 4
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenLegalModal('cookies')}
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
-                    >
-                      Cookie
-                    </button>
-                  </div>
-                </section>
-              )}
-            </div>
-
-            {/* Contract Details */}
-            <section className="lg:col-span-7 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#D63F34]" />
-                <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                  Dettagli Contratto &amp; Maturazioni
-                </h2>
-              </div>
-
-              <dl className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm">
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex items-center gap-2">
-                    <Briefcase className="w-3.5 h-3.5 text-[#6B635B] dark:text-[#B8B0A6]" />
-                    Tipologia Contratto
-                  </dt>
-                  <dd className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] text-right">
-                    {contractTypeLabel(employee.contractType)}
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Livello CCNL</dt>
-                  <dd className="font-medium text-[#2D251F] dark:text-[#F5F3EE] text-right">
-                    {employee.ccnlLevel}
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Orario Settimanale &amp; Giornaliero</dt>
-                  <dd className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                    <div>{employee.weeklyHours} h / {employee.workDaysPerWeek} gg</div>
-                    <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Media: {formatHours(dailyStandardHours)} h/giorno</div>
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Ferie Attuale</dt>
-                  <dd className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums text-right">
-                    {formatHours(summary.vacationBalanceHours)} h <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">({summary.vacationBalanceDays.toFixed(2).replace('.', ',')} gg)</span>
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Permessi / ROL</dt>
-                  <dd className="font-mono font-semibold text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                    {formatHours(summary.permitBalanceHours)} h
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]" title="Ore lavorate oltre l'orario giornaliero da contratto">
-                    Ore Extra / Straordinari
-                  </dt>
-                  <dd className="font-mono font-semibold text-[#B57B00] dark:text-[#E6A100] tabular-nums text-right">
-                    {formatHours(summary.overtimeHours)} h <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] font-normal block">Oltre l’orario da contratto</span>
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Data Assunzione</dt>
-                  <dd className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                    {formatDateIT(employee.hireDate)}
-                  </dd>
-                </div>
-                {employee.contractEndDate && (
-                  <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Scadenza Contratto</dt>
-                    <dd className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                      {formatDateIT(employee.contractEndDate)}
-                    </dd>
-                  </div>
-                )}
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Ferie Annue Contrattuali</dt>
-                  <dd className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                    {employee.annualVacationDays} giorni/anno
-                  </dd>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                  <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Permessi / ROL Annui</dt>
-                  <dd className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
-                    {employee.annualPermitHours} ore/anno
-                  </dd>
-                </div>
-              </dl>
-            </section>
-          </div>
-        )}
       </div>
 
       {/* Mobile Fixed Bottom Tab Bar */}
@@ -2825,7 +2315,7 @@ export function EmployeePortal({
         aria-label="Navigazione app dipendente"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#1D1A17]/95 backdrop-blur-md border-t border-[#E4E2DD] dark:border-[#332D27] pb-safe px-safe no-print"
       >
-        <div className={`grid ${leaveRequestsEnabled ? 'grid-cols-4' : 'grid-cols-3'} items-center h-14`}>
+        <div className={`grid ${leaveRequestsEnabled ? 'grid-cols-3' : 'grid-cols-2'} items-center h-14`}>
           <button
             type="button"
             onClick={() => setActiveTab('home')}
@@ -2873,23 +2363,748 @@ export function EmployeePortal({
               </span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setActiveTab('profile')}
-            className={`relative min-h-[44px] flex flex-col items-center justify-center transition-colors ${
-              activeTab === 'profile' ? 'text-[#D63F34]' : 'text-[#6B635B] dark:text-[#B8B0A6]'
-            }`}
-          >
-            {activeTab === 'profile' && (
-              <span className="absolute top-0 w-8 h-0.5 bg-[#D63F34]" />
-            )}
-            <UserIcon className="w-5 h-5" />
-            <span className="text-[11px] font-semibold tracking-tight mt-0.5">
-              Profilo
-            </span>
-          </button>
         </div>
       </nav>
+
+      {/* EPHEMERAL DOWNLOAD PUNCHES MODAL (EXCEL / PDF / CSV) */}
+      {downloadModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#2D251F]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="emp-download-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDownloadModalOpen(false);
+          }}
+        >
+          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="emp-download-title"
+                  className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]"
+                >
+                  Scarica Le Mie Timbrature
+                </h2>
+                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
+                  Scegli il periodo e scarica direttamente sul dispositivo (nulla viene salvato in app).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDownloadModalOpen(false)}
+                className="p-1.5 text-[#6B635B] hover:text-[#2D251F] dark:hover:text-[#F5F3EE] rounded-lg"
+                aria-label="Chiudi"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const mb = getMonthBounds();
+                    setDlStart(mb.start);
+                    setDlEnd(mb.end);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                    dlStart === monthBounds.start && dlEnd === monthBounds.end
+                      ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white border-transparent'
+                      : 'bg-[#F7F7F5] dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27]'
+                  }`}
+                >
+                  Questo mese
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+                    const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), 1);
+                    setDlStart(formatIsoDate(prevStart));
+                    setDlEnd(formatIsoDate(prevEnd));
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border bg-[#F7F7F5] dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27]"
+                >
+                  Mese scorso
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = new Date();
+                    const d = base.getDay();
+                    const mon = new Date(base.getFullYear(), base.getMonth(), base.getDate() + (d === 0 ? -6 : 1 - d));
+                    const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+                    setDlStart(formatIsoDate(mon));
+                    setDlEnd(formatIsoDate(sun));
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border bg-[#F7F7F5] dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27]"
+                >
+                  Questa settimana
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                    Dal
+                  </label>
+                  <input
+                    type="date"
+                    value={dlStart}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setDlStart(next);
+                      if (next && dlEnd < next) setDlEnd(next);
+                    }}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                    Al
+                  </label>
+                  <input
+                    type="date"
+                    value={dlEnd}
+                    min={dlStart || undefined}
+                    onChange={(e) => setDlEnd(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                  />
+                </div>
+              </div>
+
+              {(() => {
+                const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                const scopedCount = sessions.filter(
+                  (s) => s.date >= dlStart && s.date <= safeEnd
+                ).length;
+                return (
+                  <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                    <span>Periodo: {formatDateIT(dlStart)} → {formatDateIT(safeEnd)}</span>
+                    <strong className="font-mono text-[#2D251F] dark:text-[#F5F3EE]">
+                      {scopedCount} turni
+                    </strong>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!dlStart || !dlEnd}
+                  onClick={() => {
+                    const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                    exportPunchesExcel([employee], sessions, dlStart, safeEnd, employee.id);
+                    setDownloadModalOpen(false);
+                  }}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl transition-colors"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  disabled={!dlStart || !dlEnd}
+                  onClick={() => {
+                    const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                    exportEmployeePunchesPDF(company, employee, sessions, dlStart, safeEnd);
+                    setDownloadModalOpen(false);
+                  }}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 disabled:opacity-50 rounded-xl transition-opacity"
+                >
+                  <FileText className="w-4 h-4 shrink-0" />
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  disabled={!dlStart || !dlEnd}
+                  onClick={() => {
+                    const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                    exportEmployeePunchesCSV(employee, sessions, dlStart, safeEnd);
+                    setDownloadModalOpen(false);
+                  }}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] disabled:opacity-50 rounded-xl transition-colors"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  CSV
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TOP 3-DOTS MENU MODALS (BADGE, FACE ID, PASSWORD, PRIVACY, CONTRACT) */}
+      {activeMenuModal && (
+        <div
+          className="fixed inset-0 z-50 bg-[#2D251F]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onCloseMenuModal?.();
+          }}
+        >
+          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="px-5 py-3.5 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
+              <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                {activeMenuModal === 'badge'
+                  ? 'Badge Digitale Aziendale'
+                  : activeMenuModal === 'biometric'
+                    ? 'Sblocco con Face ID / Impronta'
+                    : activeMenuModal === 'password'
+                      ? 'Cambia Password Personale'
+                      : activeMenuModal === 'privacy'
+                        ? 'Privacy GDPR, GPS & Cookie'
+                        : 'Dettagli Contratto'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => onCloseMenuModal?.()}
+                className="p-1.5 text-[#6B635B] hover:text-[#2D251F] dark:hover:text-[#F5F3EE] rounded-lg"
+                aria-label="Chiudi finestra"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+              {activeMenuModal === 'badge' && (
+                <section className="relative overflow-hidden bg-[#2D251F] text-white rounded-2xl p-5 space-y-5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-2.5 text-xs font-medium text-[#E5E5E4] min-w-0">
+                      {company.logoDataUrl ? (
+                        <img
+                          src={company.logoDataUrl}
+                          alt={`Logo ${company.companyName}`}
+                          className="h-6 w-auto max-w-[72px] object-contain rounded bg-white p-0.5 shrink-0"
+                        />
+                      ) : (
+                        <BrandMark className="w-5 h-5 shrink-0" />
+                      )}
+                      <span className="truncate">Badge Digitale Aziendale</span>
+                    </div>
+                    <QrCode className="w-5 h-5 text-[#E6A100] shrink-0" />
+                  </div>
+
+                  <div className="flex items-center gap-4">
+                    <div className="w-14 h-14 rounded-2xl bg-[#E6A100] text-[#2D251F] flex items-center justify-center text-lg font-bold shrink-0">
+                      {initials}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-lg font-bold truncate">
+                        {employee.firstName} {employee.lastName}
+                      </div>
+                      <p className="text-xs text-[#E5E5E4] truncate mt-0.5">
+                        {employee.email}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/15 pt-4 grid grid-cols-2 gap-4 text-xs">
+                    <div className="min-w-0">
+                      <div className="text-[#E5E5E4]/75">Matricola</div>
+                      <div className="font-mono font-semibold text-sm text-white mt-0.5 tabular-nums truncate">
+                        {employee.badgeCode}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[#E5E5E4]/75">Reparto</div>
+                      <div className="font-semibold text-sm text-white mt-0.5 truncate">
+                        {employee.department}
+                      </div>
+                    </div>
+                    <div className="col-span-2 min-w-0">
+                      <div className="text-[#E5E5E4]/75">Azienda</div>
+                      <div className="font-semibold text-sm text-white mt-0.5 break-words">
+                        {company.companyName}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {activeMenuModal === 'biometric' && (
+                <div className="space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100] flex items-center justify-center shrink-0">
+                      <Fingerprint className="w-5 h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                          Accesso Rapido Biometrico
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${
+                            bioEnrolledForMe
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                              : 'bg-[#ECECE9] dark:bg-[#26221E] text-[#6B635B] dark:text-[#B8B0A6] border border-[#E4E2DD] dark:border-[#332D27]'
+                          }`}
+                        >
+                          {bioEnrolledForMe ? 'Attivo' : 'Disattivato'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                        {bioEnrolledForMe
+                          ? 'Attivo su questo dispositivo: all’apertura dell’app ti verrà chiesto Face ID o l’impronta digitale per sbloccare la sessione.'
+                          : 'Proteggi la tua sessione su questo telefono o computer usando Face ID, Touch ID o impronta digitale.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {bioMessage && (
+                    <div
+                      className={`text-xs rounded-xl p-3 border ${
+                        bioMessage.kind === 'success'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-[#D63F34]/10 border-[#D63F34]/30 text-[#9E261E] dark:text-[#FFB4AC]'
+                      }`}
+                    >
+                      {bioMessage.text}
+                    </div>
+                  )}
+
+                  {bioBlockedInIframe && !bioEnrolledForMe && (
+                    <div className="text-xs bg-[#E6A100]/15 border border-[#E6A100]/40 text-[#5C4100] dark:text-[#F8D477] rounded-xl p-3 space-y-2">
+                      <p className="leading-relaxed">
+                        Stai aprendo l’app dentro un riquadro di anteprima: per motivi di sicurezza del telefono, <strong>Face ID / Impronta</strong> può essere attivato solo aprendo l’app direttamente in <strong>Safari o Chrome</strong>.
+                      </p>
+                      {typeof window !== 'undefined' && (
+                        <a
+                          href={window.location.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 transition-opacity"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Apri nel browser (Safari / Chrome)
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  {bioSupported === false && !bioBlockedInIframe && (
+                    <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3">
+                      Sensore biometrico non rilevato su questo dispositivo/browser: verifica di avere Face ID, Touch ID o impronta configurati su iOS / Android e di usare HTTPS in Safari o Chrome.
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {bioEnrolledForMe ? (
+                      <>
+                        {onLockApp && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onCloseMenuModal?.();
+                              onLockApp();
+                            }}
+                            className="min-h-[44px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#3A322B] rounded-xl hover:bg-[#1F1915] transition-colors whitespace-nowrap"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            Blocca ora
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleDisableBiometrics}
+                          className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-[#D63F34] bg-[#D63F34]/10 rounded-xl hover:bg-[#D63F34]/15 transition-colors whitespace-nowrap"
+                        >
+                          Disattiva
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={bioBusy || (!bioBlockedInIframe && bioSupported === false)}
+                        onClick={() => void handleEnableBiometrics()}
+                        className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#2D251F] bg-[#E6A100] rounded-xl hover:bg-[#CF8E00] disabled:opacity-50 transition-colors"
+                      >
+                        <Fingerprint className="w-4 h-4" />
+                        {bioBusy
+                          ? 'Configurazione in corso...'
+                          : 'Attiva Face ID / Impronta'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeMenuModal === 'password' && (
+                <div className="space-y-4">
+                  <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                    Imposta una nuova password personale per il tuo accesso con email ({employee.email}).
+                  </p>
+
+                  {passwordMsg && (
+                    <div
+                      className={`text-xs rounded-xl p-3 border font-medium ${
+                        passwordMsg.kind === 'success'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-[#D63F34]/10 border-[#D63F34]/30 text-[#9E261E] dark:text-[#FFB4AC]'
+                      }`}
+                    >
+                      {passwordMsg.text}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setPasswordMsg(null);
+                      if (!newPasswordRules.isValid) {
+                        setPasswordMsg({ kind: 'error', text: PASSWORD_POLICY_ERROR });
+                        return;
+                      }
+                      if (newPasswordInput !== confirmPasswordInput) {
+                        setPasswordMsg({
+                          kind: 'error',
+                          text: 'Le due password non coincidono. Controlla e riprova.',
+                        });
+                        return;
+                      }
+                      const currentUser = auth.currentUser;
+                      if (!currentUser) {
+                        setPasswordMsg({
+                          kind: 'error',
+                          text: 'Sessione non attiva: effettua di nuovo il login.',
+                        });
+                        return;
+                      }
+                      setPasswordBusy(true);
+                      try {
+                        if (needsReauthForPassword && currentPasswordInput && currentUser.email) {
+                          const cred = EmailAuthProvider.credential(
+                            currentUser.email,
+                            currentPasswordInput
+                          );
+                          await reauthenticateWithCredential(currentUser, cred);
+                        }
+                        await updatePassword(currentUser, newPasswordInput);
+                        if (employee.mustChangePassword) {
+                          await updateDoc(doc(db, 'employees', employee.id), {
+                            mustChangePassword: false,
+                            updatedAt: serverTimestamp(),
+                          }).catch(() => {});
+                          onEmployeeUpdated?.({ ...employee, mustChangePassword: false });
+                        }
+                        setNewPasswordInput('');
+                        setConfirmPasswordInput('');
+                        setShowConfirmPasswordInput(false);
+                        setCurrentPasswordInput('');
+                        setNeedsReauthForPassword(false);
+                        setPasswordMsg({
+                          kind: 'success',
+                          text: 'Password aggiornata con successo!',
+                        });
+                      } catch (err) {
+                        const code =
+                          typeof err === 'object' && err && 'code' in err
+                            ? String((err as { code?: unknown }).code)
+                            : '';
+                        if (code === 'auth/requires-recent-login') {
+                          setNeedsReauthForPassword(true);
+                          setPasswordMsg({
+                            kind: 'error',
+                            text: 'Per sicurezza inserisci qui sotto la tua password attuale e poi premi di nuovo "Aggiorna Password".',
+                          });
+                        } else if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+                          setPasswordMsg({
+                            kind: 'error',
+                            text: 'La password attuale inserita non è corretta.',
+                          });
+                        } else {
+                          setPasswordMsg({
+                            kind: 'error',
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : 'Impossibile aggiornare la password.',
+                          });
+                        }
+                      } finally {
+                        setPasswordBusy(false);
+                      }
+                    }}
+                    className="space-y-3"
+                  >
+                    {needsReauthForPassword && (
+                      <div>
+                        <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                          Password attuale
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={currentPasswordInput}
+                          onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                          placeholder="Inserisci la password attuale"
+                          className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                        Nuova Password
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showNewPasswordInput ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          required
+                          value={newPasswordInput}
+                          onChange={(e) => setNewPasswordInput(e.target.value)}
+                          placeholder="Min. 8 caratteri, 1 Maiuscola, 1 Numero, 1 Speciale"
+                          className="w-full min-h-[44px] pl-3 pr-10 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPasswordInput((p) => !p)}
+                          aria-label={showNewPasswordInput ? 'Nascondi password' : 'Mostra password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#6B635B] dark:text-[#B8B0A6]"
+                        >
+                          {showNewPasswordInput ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
+                        Conferma Nuova Password
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showConfirmPasswordInput ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          required
+                          value={confirmPasswordInput}
+                          onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                          placeholder="Ripeti esattamente la nuova password"
+                          className="w-full min-h-[44px] pl-3 pr-10 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPasswordInput((p) => !p)}
+                          aria-label={showConfirmPasswordInput ? 'Nascondi password di conferma' : 'Mostra password di conferma'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[#6B635B] dark:text-[#B8B0A6]"
+                        >
+                          {showConfirmPasswordInput ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                      {confirmPasswordInput.length > 0 && (
+                        <p
+                          className={`mt-1 text-[11px] font-semibold flex items-center gap-1 ${
+                            newPasswordInput === confirmPasswordInput
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-[#D63F34] dark:text-[#FFB4AC]'
+                          }`}
+                        >
+                          {newPasswordInput === confirmPasswordInput ? (
+                            <>
+                              <Check className="w-3 h-3 shrink-0" />
+                              <span>Le password coincidono</span>
+                            </>
+                          ) : (
+                            <span>Le password non coincidono</span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+
+                    {newPasswordInput.length > 0 && (
+                      <div className="bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-2.5 grid grid-cols-2 gap-1.5 text-[11px]">
+                        <div className={`flex items-center gap-1.5 ${newPasswordRules.minLength ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                          {newPasswordRules.minLength ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
+                          <span>8+ caratteri</span>
+                        </div>
+                        <div className={`flex items-center gap-1.5 ${newPasswordRules.hasUppercase ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                          {newPasswordRules.hasUppercase ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
+                          <span>1 Maiuscola</span>
+                        </div>
+                        <div className={`flex items-center gap-1.5 ${newPasswordRules.hasDigit ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                          {newPasswordRules.hasDigit ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
+                          <span>1 Numero</span>
+                        </div>
+                        <div className={`flex items-center gap-1.5 ${newPasswordRules.hasSpecial ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-[#6B635B] dark:text-[#B8B0A6]'}`}>
+                          {newPasswordRules.hasSpecial ? <Check className="w-3 h-3 shrink-0" /> : <Circle className="w-3 h-3 shrink-0" />}
+                          <span>1 Speciale</span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={passwordBusy}
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 disabled:opacity-50"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        {passwordBusy ? 'Salvataggio...' : 'Aggiorna Password'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={passwordBusy}
+                        onClick={async () => {
+                          setPasswordMsg(null);
+                          setPasswordBusy(true);
+                          try {
+                            const res = await sendPasswordResetWithReturn(employee.email, '/');
+                            setPasswordMsg({
+                              kind: 'success',
+                              text: res.usedContinueUrl
+                                ? `Link di reset inviato a ${employee.email}. Dopo aver cambiato password clicca "Continua" per tornare subito all’app.`
+                                : `Link di reset inviato a ${employee.email}.`,
+                            });
+                          } catch (err) {
+                            setPasswordMsg({
+                              kind: 'error',
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Impossibile inviare il link di reset.',
+                            });
+                          } finally {
+                            setPasswordBusy(false);
+                          }
+                        }}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9]"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        Via Email
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              {activeMenuModal === 'privacy' && (
+                <div className="space-y-4">
+                  <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                    {employee.privacyConsentAt
+                      ? `Consenso registrato (${formatDateIT(employee.privacyConsentAt.slice(0, 10))}) · Policy v.${employee.privacyPolicyVersion || '2026.1'}.`
+                      : 'Consulta in qualsiasi momento le informative ai sensi del Reg. UE 2016/679 e dell’Art. 4 Statuto dei Lavoratori.'}
+                  </p>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseMenuModal?.();
+                        onOpenLegalModal?.('privacy');
+                      }}
+                      className="min-h-[44px] px-4 py-2.5 text-xs font-semibold text-left flex items-center justify-between text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+                    >
+                      <span>Informativa Privacy GDPR</span>
+                      <ChevronRight className="w-4 h-4 opacity-60" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseMenuModal?.();
+                        onOpenLegalModal?.('gps');
+                      }}
+                      className="min-h-[44px] px-4 py-2.5 text-xs font-semibold text-left flex items-center justify-between text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+                    >
+                      <span>Informativa GPS &amp; Art. 4 Statuto Lavoratori</span>
+                      <ChevronRight className="w-4 h-4 opacity-60" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseMenuModal?.();
+                        onOpenLegalModal?.('cookies');
+                      }}
+                      className="min-h-[44px] px-4 py-2.5 text-xs font-semibold text-left flex items-center justify-between text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+                    >
+                      <span>Preferenze Cookie Tecnici</span>
+                      <ChevronRight className="w-4 h-4 opacity-60" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeMenuModal === 'contract' && (
+                <dl className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm border border-[#EFEFED] dark:border-[#332D27] rounded-xl overflow-hidden">
+                  <div className="px-4 py-3 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex items-center gap-2">
+                      <Briefcase className="w-3.5 h-3.5 text-[#6B635B] dark:text-[#B8B0A6]" />
+                      Tipologia Contratto
+                    </dt>
+                    <dd className="font-semibold text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] text-right">
+                      {contractTypeLabel(employee.contractType)}
+                    </dd>
+                  </div>
+                  <div className="px-4 py-3 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Livello CCNL</dt>
+                    <dd className="font-medium text-xs text-[#2D251F] dark:text-[#F5F3EE] text-right">
+                      {employee.ccnlLevel}
+                    </dd>
+                  </div>
+                  <div className="px-4 py-3 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Orario Settimanale</dt>
+                    <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                      <div>{employee.weeklyHours} h / {employee.workDaysPerWeek} gg</div>
+                      <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                        Media: {formatHours(dailyStandardHours)} h/giorno
+                      </div>
+                    </dd>
+                  </div>
+                  {leaveRequestsEnabled && (
+                    <>
+                      <div className="px-4 py-3 flex items-center justify-between gap-4">
+                        <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Ferie Attuale</dt>
+                        <dd className="font-mono font-semibold text-xs sm:text-sm text-emerald-700 dark:text-emerald-400 tabular-nums text-right">
+                          {formatHours(summary.vacationBalanceHours)} h{' '}
+                          <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                            ({summary.vacationBalanceDays.toFixed(2).replace('.', ',')} gg)
+                          </span>
+                        </dd>
+                      </div>
+                      <div className="px-4 py-3 flex items-center justify-between gap-4">
+                        <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Saldo Permessi / ROL</dt>
+                        <dd className="font-mono font-semibold text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                          {formatHours(summary.permitBalanceHours)} h
+                        </dd>
+                      </div>
+                    </>
+                  )}
+                  <div className="px-4 py-3 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]">
+                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Ore Extra / Straordinari</dt>
+                    <dd className="font-mono font-semibold text-xs sm:text-sm text-[#B57B00] dark:text-[#E6A100] tabular-nums text-right">
+                      {formatHours(summary.overtimeHours)} h
+                    </dd>
+                  </div>
+                  <div className="px-4 py-3 flex items-center justify-between gap-4">
+                    <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Data Assunzione</dt>
+                    <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                      {formatDateIT(employee.hireDate)}
+                    </dd>
+                  </div>
+                  {employee.contractEndDate && (
+                    <div className="px-4 py-3 flex items-center justify-between gap-4">
+                      <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Scadenza Contratto</dt>
+                      <dd className="font-mono font-medium text-xs sm:text-sm text-[#2D251F] dark:text-[#F5F3EE] tabular-nums text-right">
+                        {formatDateIT(employee.contractEndDate)}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <QrScannerModal
         open={scannerOpen}

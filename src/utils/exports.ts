@@ -761,3 +761,202 @@ export function exportReportPDF(
 
   doc.save(`report_presenze_${startDate}_${endDate}.pdf`);
 }
+
+/**
+ * Ephemeral CSV download of an employee's punches for a selected date range (nothing persisted).
+ */
+export function exportEmployeePunchesCSV(
+  employee: Employee,
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string
+): void {
+  const safeEnd = endDate >= startDate ? endDate : startDate;
+  const days = listDatesInRange(startDate, safeEnd, 366);
+  const empSessions = sessions
+    .filter((s) => s.employeeId === employee.id && s.date >= startDate && s.date <= safeEnd)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.inTimeMs - b.inTimeMs);
+
+  let maxDailyShifts = 2;
+  const byDate = new Map<string, WorkSession[]>();
+  for (const s of empSessions) {
+    const arr = byDate.get(s.date) || [];
+    arr.push(s);
+    byDate.set(s.date, arr);
+    if (arr.length > maxDailyShifts) maxDailyShifts = arr.length;
+  }
+
+  const shiftHeaders: string[] = [];
+  for (let i = 1; i <= maxDailyShifts; i++) {
+    shiftHeaders.push(`Entrata ${i}`, `Uscita ${i}`);
+  }
+
+  const empName = `${employee.lastName} ${employee.firstName}`.trim();
+  const lines: string[] = [
+    [`TIMBRATURE: ${empName}`, `Matricola: ${employee.badgeCode}`, `Periodo: ${formatDateIT(startDate)} - ${formatDateIT(safeEnd)}`]
+      .map(escapeCsvCell)
+      .join(';'),
+    ['Giorno', 'Data', ...shiftHeaders, 'Ore Totali', 'Note']
+      .map(escapeCsvCell)
+      .join(';'),
+  ];
+
+  let totalMinutes = 0;
+  let totalShifts = 0;
+
+  for (const day of days) {
+    const dayShifts = byDate.get(day.iso) || [];
+    const timeCells: string[] = [];
+    let dayMin = 0;
+    const dayNotes: string[] = [];
+
+    for (let i = 0; i < maxDailyShifts; i++) {
+      const sh = dayShifts[i];
+      if (sh) {
+        totalShifts++;
+        timeCells.push(formatTimeIT(sh.inTimeMs), formatSessionEndTime(sh));
+        if (!sh.isOpen) dayMin += sh.workedMinutes || 0;
+        if (sh.note?.trim()) dayNotes.push(sh.note.trim());
+      } else {
+        timeCells.push('', '');
+      }
+    }
+
+    totalMinutes += dayMin;
+    lines.push(
+      [
+        day.dayNum,
+        `${day.shortDay} ${formatDateIT(day.iso)}`,
+        ...timeCells,
+        dayMin > 0 ? formatMinutesAsHHMM(dayMin) : '',
+        Array.from(new Set(dayNotes)).join(' · '),
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+  }
+
+  const emptyShiftCols = Array.from({ length: maxDailyShifts * 2 }, () => '');
+  lines.push(
+    [
+      'TOTALE',
+      `${totalShifts} turni`,
+      ...emptyShiftCols,
+      `${formatMinutesAsHHMM(totalMinutes)} (${(totalMinutes / 60).toFixed(2)}h)`,
+      empName,
+    ]
+      .map(escapeCsvCell)
+      .join(';')
+  );
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const slug = empName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  triggerDownload(blob, `timbrature_${slug}_${startDate}_${safeEnd}.csv`);
+}
+
+/**
+ * Ephemeral PDF download of an employee's punches for a selected date range (nothing persisted).
+ */
+export function exportEmployeePunchesPDF(
+  company: CompanySettings,
+  employee: Employee,
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string
+): void {
+  const safeEnd = endDate >= startDate ? endDate : startDate;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const days = listDatesInRange(startDate, safeEnd, 366);
+  const empSessions = sessions
+    .filter((s) => s.employeeId === employee.id && s.date >= startDate && s.date <= safeEnd)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.inTimeMs - b.inTimeMs);
+
+  let maxDailyShifts = 2;
+  const byDate = new Map<string, WorkSession[]>();
+  for (const s of empSessions) {
+    const arr = byDate.get(s.date) || [];
+    arr.push(s);
+    byDate.set(s.date, arr);
+    if (arr.length > maxDailyShifts) maxDailyShifts = arr.length;
+  }
+
+  const empName = `${employee.lastName} ${employee.firstName}`.trim();
+
+  doc.setFontSize(15);
+  doc.setTextColor(45, 37, 31);
+  doc.text(company.companyName || 'Azienda', 14, 15);
+
+  doc.setFontSize(10);
+  doc.setTextColor(107, 99, 91);
+  doc.text(
+    `Foglio Timbrature — ${empName} · Matricola: ${employee.badgeCode} · Reparto: ${employee.department}`,
+    14,
+    21
+  );
+
+  doc.setFontSize(9);
+  doc.setTextColor(214, 63, 52);
+  doc.text(`Periodo: Dal ${formatDateIT(startDate)} al ${formatDateIT(safeEnd)}`, 14, 27);
+
+  const shiftHeaders: string[] = [];
+  for (let i = 1; i <= maxDailyShifts; i++) {
+    shiftHeaders.push(`Entrata ${i}`, `Uscita ${i}`);
+  }
+
+  let totalMinutes = 0;
+  let totalShifts = 0;
+
+  const body = days.map((day) => {
+    const dayShifts = byDate.get(day.iso) || [];
+    const timeCells: string[] = [];
+    let dayMin = 0;
+    const dayNotes: string[] = [];
+
+    for (let i = 0; i < maxDailyShifts; i++) {
+      const sh = dayShifts[i];
+      if (sh) {
+        totalShifts++;
+        timeCells.push(formatTimeIT(sh.inTimeMs), formatSessionEndTime(sh));
+        if (!sh.isOpen) dayMin += sh.workedMinutes || 0;
+        if (sh.note?.trim()) dayNotes.push(sh.note.trim());
+      } else {
+        timeCells.push('', '');
+      }
+    }
+
+    totalMinutes += dayMin;
+    return [
+      String(day.dayNum),
+      `${day.shortDay} ${formatDateIT(day.iso)}`,
+      ...timeCells,
+      dayMin > 0 ? formatMinutesAsHHMM(dayMin) : '',
+      Array.from(new Set(dayNotes)).join(' · '),
+    ];
+  });
+
+  const emptyShiftCols = Array.from({ length: maxDailyShifts * 2 }, () => '');
+
+  autoTable(doc, {
+    startY: 31,
+    head: [['Giorno', 'Data', ...shiftHeaders, 'Ore Totali', 'Note']],
+    body,
+    foot: [
+      [
+        'TOTALE',
+        `${totalShifts} turni`,
+        ...emptyShiftCols,
+        `${formatMinutesAsHHMM(totalMinutes)} (${(totalMinutes / 60).toFixed(2)}h)`,
+        empName,
+      ],
+    ],
+    styles: { fontSize: 8, cellPadding: 1.8 },
+    headStyles: { fillColor: [45, 37, 31], textColor: 255 },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+  });
+
+  const slug = empName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  doc.save(`timbrature_${slug}_${startDate}_${safeEnd}.pdf`);
+}
+

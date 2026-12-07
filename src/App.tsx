@@ -27,6 +27,7 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
+  Briefcase,
   Building2,
   Check,
   Circle,
@@ -39,6 +40,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  MoreVertical,
   QrCode,
   Shield,
   ShieldAlert,
@@ -55,7 +57,7 @@ import {
   getStoredCookieConsent,
   type StoredCookieConsent,
 } from './components/CookieConsentBanner';
-import { EmployeePortal } from './components/EmployeePortal';
+import { EmployeePortal, type EmployeeMenuModal } from './components/EmployeePortal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   LEGAL_POLICY_VERSION,
@@ -496,6 +498,11 @@ function AppContent() {
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab>('privacy');
 
+  // Employee header three-dots menu & active modal
+  const [employeeMenuOpen, setEmployeeMenuOpen] = useState(false);
+  const [employeeActiveModal, setEmployeeActiveModal] =
+    useState<EmployeeMenuModal>(null);
+
   // First-login temporary password change state
   const [personalPassNew, setPersonalPassNew] = useState('');
   const [personalPassShow, setPersonalPassShow] = useState(false);
@@ -544,6 +551,8 @@ function AppContent() {
     if (!nextUser) {
       justSignedInRef.current = false;
       setBiometricLocked(false);
+      setEmployeeMenuOpen(false);
+      setEmployeeActiveModal(null);
       setMyEmployee(null);
       setEmployeeChecked(false);
       setCompanyAdminResolved(false);
@@ -1701,6 +1710,8 @@ function AppContent() {
     setUser(null);
     setIsEmailVerified(false);
     setBiometricLocked(false);
+    setEmployeeMenuOpen(false);
+    setEmployeeActiveModal(null);
     setMyEmployee(null);
     setEmployeeChecked(false);
     setCompanyAdminResolved(false);
@@ -3341,6 +3352,21 @@ function AppContent() {
   // ============================================================================
   // AUTHENTICATED TOP BAR (SCOPED STRICTLY PER PORTAL)
   // ============================================================================
+  const showEmployeeTopMenu =
+    portalRoute === 'employee' &&
+    employeeChecked &&
+    !sessionError &&
+    Boolean(myEmployee) &&
+    myEmployee?.status === 'active' &&
+    !myEmployee?.mustChangePassword &&
+    !biometricLocked &&
+    isEmailVerified;
+
+  const openEmployeeMenuModal = (modal: Exclude<EmployeeMenuModal, null>) => {
+    setEmployeeMenuOpen(false);
+    setEmployeeActiveModal(modal);
+  };
+
   const topBar = (
     <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
       <OfflineIndicator />
@@ -3363,6 +3389,8 @@ function AppContent() {
                   onClick={() => {
                     setSelectedCompany(null);
                     setSessionError(null);
+                    setEmployeeMenuOpen(false);
+                    setEmployeeActiveModal(null);
                     setPortalRoute('superadmin');
                     window.history.pushState(null, '', '/superadmin');
                   }}
@@ -3441,6 +3469,84 @@ function AppContent() {
             <LogOut className="w-3.5 h-3.5 shrink-0" />
             <span>Esci</span>
           </button>
+          {showEmployeeTopMenu && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setEmployeeMenuOpen((prev) => !prev)}
+                aria-label="Menu opzioni dipendente"
+                aria-expanded={employeeMenuOpen}
+                title="Badge, Face ID, Password e Privacy"
+                className={`min-h-[38px] sm:min-h-[40px] w-[38px] sm:w-[40px] inline-flex items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                  employeeMenuOpen
+                    ? 'bg-[#D63F34] text-white border-[#D63F34]'
+                    : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
+                }`}
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+              {employeeMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setEmployeeMenuOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl shadow-xl py-1.5 z-50">
+                    <div className="px-3.5 py-2 border-b border-[#E4E2DD] dark:border-[#332D27]">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B635B] dark:text-[#B8B0A6]">
+                        Profilo &amp; Sicurezza
+                      </p>
+                      <p className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
+                        {myEmployee?.firstName} {myEmployee?.lastName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEmployeeMenuModal('badge')}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
+                    >
+                      <QrCode className="w-4 h-4 text-[#D63F34] shrink-0" />
+                      <span>Badge Digitale</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEmployeeMenuModal('biometric')}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
+                    >
+                      <Fingerprint className="w-4 h-4 text-[#E6A100] shrink-0" />
+                      <span>Sblocco Face ID / Impronta</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEmployeeMenuModal('password')}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
+                    >
+                      <KeyRound className="w-4 h-4 text-[#34659D] dark:text-sky-400 shrink-0" />
+                      <span>Cambia Password</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEmployeeMenuModal('privacy')}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
+                    >
+                      <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Privacy, GPS &amp; Cookie</span>
+                    </button>
+                    <div className="my-1 border-t border-[#E4E2DD] dark:border-[#332D27]" />
+                    <button
+                      type="button"
+                      onClick={() => openEmployeeMenuModal('contract')}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] flex items-center gap-2.5 transition-colors"
+                    >
+                      <Briefcase className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] shrink-0" />
+                      <span>Dettagli Contratto</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </header>
     </div>
@@ -3932,6 +4038,8 @@ function AppContent() {
         allTerminals={terminals}
         logs={logs}
         leaves={leaves}
+        activeMenuModal={employeeActiveModal}
+        onCloseMenuModal={() => setEmployeeActiveModal(null)}
         onLockApp={() => {
           setBiometricError('');
           setBiometricLocked(true);
