@@ -4525,34 +4525,7 @@ export function SuperadminBackend({
                   </div>
                 </div>
 
-                {(() => {
-                  const closuresSummary = formatCompanyClosuresSummary(company);
-                  if (!closuresSummary) return null;
-                  const todayClosure = getCompanyClosureForWeekday(
-                    company,
-                    new Date().getDay()
-                  );
-                  return (
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 text-xs">
-                      <div className="flex flex-wrap items-center gap-2 text-emerald-900 dark:text-emerald-200">
-                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[11px] font-bold font-mono rounded bg-emerald-600 text-white">
-                          R
-                        </span>
-                        <span>
-                          Chiusure aziendali (segnate automaticamente con <strong>R</strong> nelle timbrature):{' '}
-                          <strong>{closuresSummary}</strong>
-                        </span>
-                      </div>
-                      {todayClosure && (
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-bold">
-                          {todayClosure === 'full'
-                            ? 'Oggi: Chiusura (R)'
-                            : 'Oggi: Mezza giornata (R ½)'}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })()}
+
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4">
                   <div>
@@ -4636,8 +4609,7 @@ export function SuperadminBackend({
                         <th className="py-2.5 px-4">Terminale</th>
                         <th className="py-2.5 px-4">Origine / Sync</th>
                         <th className="py-2.5 px-4">Posizione GPS</th>
-                        <th className="py-2.5 px-4">Stato Validazione</th>
-                        <th className="py-2.5 px-4">Note</th>
+                        <th className="py-2.5 px-4">Stato</th>
                         <th className="py-2.5 px-4 text-right">Azioni</th>
                       </tr>
                     </thead>
@@ -4699,11 +4671,6 @@ export function SuperadminBackend({
                                         ? 'Immagine QR'
                                         : 'Codice Terminale'}
                                 </div>
-                                {forgotten && (
-                                  <span className="inline-block mt-0.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60">
-                                    Chiusura dimenticata
-                                  </span>
-                                )}
                                 {log.offlineSynced && (
                                   <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
                                     Sync offline
@@ -4727,34 +4694,32 @@ export function SuperadminBackend({
                                 </span>
                               </td>
                               <td className="py-2.5 px-4 text-xs">
-                                <span
-                                  className={`inline-block font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                                    isManual
+                                <div className="flex flex-col gap-0.5">
+                                  <span
+                                    className={`inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] w-fit whitespace-nowrap ${
+                                      isManual
+                                        ? status === 'approved'
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                                          : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                                        : forgotten
+                                          ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300'
+                                          : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
+                                    }`}
+                                  >
+                                    {isManual
                                       ? status === 'approved'
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                                      : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
-                                  }`}
-                                >
-                                  {isManual
-                                    ? status === 'approved'
-                                      ? 'Approvato'
-                                      : 'Manuale (Da approvare)'
-                                    : 'Automatico'}
-                                </span>
-                                {reasons && (
-                                  <div className="text-[11px] text-red-700 dark:text-red-400 max-w-[200px] truncate mt-0.5">
-                                    {reasons}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6] max-w-[200px] truncate">
-                                {forgotten && (
-                                  <span className="inline-block mr-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300">
-                                    Chiusura dimenticata
+                                        ? 'Approvato'
+                                        : 'Timbratura modificata'
+                                      : forgotten
+                                        ? 'Chiusura dimenticata'
+                                        : 'OK'}
                                   </span>
-                                )}
-                                {log.note || '-'}
+                                  {(log.note || reasons) && (
+                                    <span className="text-[11px] text-slate-500 dark:text-[#B8B0A6] truncate max-w-[220px]">
+                                      {log.note || reasons}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-2.5 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">

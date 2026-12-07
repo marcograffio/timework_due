@@ -46,11 +46,11 @@
   }
 
   .top-below-header {
-    top: calc(3.5rem + max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)));
+    top: calc(5.75rem + max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)));
   }
 
   html.macos-standalone .top-below-header {
-    top: calc(3.5rem + max(40px, env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)));
+    top: calc(5.75rem + max(40px, env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)));
   }
 
   header button,

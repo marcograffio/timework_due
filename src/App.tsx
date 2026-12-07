@@ -40,7 +40,6 @@ import {
   Mail,
   MoreVertical,
   QrCode,
-  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -450,7 +449,6 @@ function AppContent() {
   const [employeeCompanyDoc, setEmployeeCompanyDoc] = useState<CompanySettings | null>(null);
   const [companies, setCompanies] = useState<CompanyTenant[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<CompanyTenant | null>(null);
-  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [myEmployee, setMyEmployee] = useState<Employee | null>(null);
   const [employeeChecked, setEmployeeChecked] = useState(false);
 
@@ -3387,126 +3385,55 @@ function AppContent() {
   };
 
   const topBar = (
-    <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
+    <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] shadow-xs">
       <OfflineIndicator />
-      <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="inline-flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
-            <BrandMark className="w-5 h-5 shrink-0" />
-            <span className="truncate">PresenzeQR</span>
-          </div>
-          {isBootstrapSuperadmin && (
-            <>
-              {portalRoute === 'superadmin' && !selectedCompany && (
-                <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#D63F34]/15 text-[#D63F34]">
-                  Console Superadmin
-                </span>
-              )}
-              {portalRoute === 'superadmin' && Boolean(selectedCompany) && (
-                null
-              )}
-              {portalRoute !== 'superadmin' && !Boolean(selectedCompany) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCompany(null);
-                    setSessionError(null);
-                    setEmployeeMenuOpen(false);
-                    setEmployeeActiveModal(null);
-                    setPortalRoute('superadmin');
-                    window.history.pushState(null, '', '/superadmin');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg transition-colors shrink-0"
-                  title="Torna alla Console Superadmin"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Torna al Superadmin</span>
-                </button>
-              )}
-              {portalRoute !== 'employee' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCompany(null);
-                    setSessionError(null);
-                    setPortalRoute('employee');
-                    window.history.pushState(null, '', '/');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] shrink-0"
-                  title="Entra nell'App Utenti"
-                >
-                  <Smartphone className="w-3.5 h-3.5 text-[#D63F34]" />
-                  <span>App</span>
-                </button>
-              )}
-            </>
-          )}
-          {!isBootstrapSuperadmin && portalRoute === 'company_admin' && companyAdminAllowed && (
-            <>
-              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#E6A100]/20 text-[#2D251F] dark:text-[#E6A100]">
-                Backend Aziendale
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSessionError(null);
-                  setPortalRoute('employee');
-                  window.history.pushState(null, '', '/');
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] shrink-0"
-                title="Entra nell'App Utenti"
-              >
-                <Smartphone className="w-3.5 h-3.5 text-[#D63F34]" />
-                <span>App</span>
-              </button>
-            </>
-          )}
+      {/* Barra superiore: Logo e pulsante App */}
+      <header className="px-3 sm:px-6 px-safe h-12 flex items-center justify-between gap-2 border-b border-[#E4E2DD]/70 dark:border-[#332D27]/70">
+        <div className="inline-flex items-center gap-2 text-base font-bold tracking-tight text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap min-w-0">
+          <BrandMark className="w-5 h-5 shrink-0" />
+          <span className="truncate">PresenzeQR</span>
+        </div>
+        {portalRoute !== 'employee' && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCompany(null);
+              setSessionError(null);
+              setPortalRoute('employee');
+              window.history.pushState(null, '', '/');
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] transition-colors shrink-0"
+            title="App Utenti"
+          >
+            <Smartphone className="w-3.5 h-3.5 text-[#D63F34]" />
+            <span>App</span>
+          </button>
+        )}
+      </header>
+
+      {/* Sotto: Pulsanti (Aggiorna, Tema, PWA, Esci) e 'Superadmin' al posto dell'email */}
+      <div className="px-3 sm:px-6 px-safe h-11 flex items-center justify-between gap-2 bg-[#FAF9F7] dark:bg-[#191613]">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold bg-[#D63F34]/15 text-[#D63F34] whitespace-nowrap">
+            {isBootstrapSuperadmin
+              ? 'Superadmin'
+              : portalRoute === 'company_admin'
+                ? 'Amministratore'
+                : 'Dipendente'}
+          </span>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <span className="hidden md:inline text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[190px]">
-            {user.email}
-          </span>
-          <div className="hidden sm:flex items-center gap-2">
-            <PWAInstallButton />
-            <RefreshButton compact />
-            <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
-          </div>
-          <div className="sm:hidden relative">
-            <button
-              type="button"
-              onClick={() => setMobileToolsOpen((prev) => !prev)}
-              aria-label="Strumenti e impostazioni"
-              className="min-h-[38px] w-[38px] inline-flex items-center justify-center rounded-xl border bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27]"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-            {mobileToolsOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setMobileToolsOpen(false)} />
-                <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl shadow-xl p-2.5 z-50 space-y-2.5">
-                  <div className="flex items-center justify-between px-2 py-1">
-                    <span className="text-xs font-semibold text-[#6B635B]">Tema</span>
-                    <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
-                  </div>
-                  <div className="flex items-center justify-between px-2 py-1">
-                    <span className="text-xs font-semibold text-[#6B635B]">Aggiorna</span>
-                    <RefreshButton compact />
-                  </div>
-                  <div className="px-2 pt-1 border-t border-[#E4E2DD] dark:border-[#332D27]">
-                    <PWAInstallButton />
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <RefreshButton compact />
+          <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
+          <PWAInstallButton />
           <button
             type="button"
             onClick={() => void handleSignOut()}
-            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Esci</span>
+            <span>Esci</span>
           </button>
           {showEmployeeTopMenu && (
             <div className="relative">
@@ -3578,7 +3505,7 @@ function AppContent() {
             </div>
           )}
         </div>
-      </header>
+      </div>
     </div>
   );
 
