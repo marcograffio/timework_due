@@ -51,6 +51,42 @@
             var mql = window.matchMedia('(display-mode: standalone)');
             if (mql.addEventListener) mql.addEventListener('change', updateMacStandalone);
           }
+          var recoverKey = 'presenzaqr_asset_recover_ts';
+          window.addEventListener(
+            'error',
+            function (ev) {
+              var target = ev && ev.target;
+              if (!target || (target.tagName !== 'LINK' && target.tagName !== 'SCRIPT')) return;
+              var src = target.href || target.src || '';
+              if (!src || src.indexOf('/assets/') === -1) return;
+              try {
+                var last = Number(window.sessionStorage.getItem(recoverKey) || '0');
+                if (Date.now() - last < 15000) return;
+                window.sessionStorage.setItem(recoverKey, String(Date.now()));
+              } catch (err) {}
+              var finishReload = function () {
+                window.location.reload();
+              };
+              if ('serviceWorker' in navigator) {
+                navigator.serviceWorker
+                  .getRegistrations()
+                  .then(function (regs) {
+                    return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                  })
+                  .then(function () {
+                    if ('caches' in window) {
+                      return caches.keys().then(function (keys) {
+                        return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                      });
+                    }
+                  })
+                  .finally(finishReload);
+              } else {
+                finishReload();
+              }
+            },
+            true
+          );
         } catch (e) {}
       })();
     </script>

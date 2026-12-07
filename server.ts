@@ -413,10 +413,39 @@ async function startServer() {
     res.status(500).json({ error: message });
   });
 
+  const isStaticAssetRequest = (reqPath: string): boolean => {
+    const cleanPath = reqPath.split('?')[0].toLowerCase();
+    if (cleanPath.startsWith('/assets/')) return true;
+    return /\.(?:css|js|mjs|map|png|jpg|jpeg|gif|webp|svg|ico|json|webmanifest|woff|woff2|ttf|txt|xml)$/.test(
+      cleanPath
+    );
+  };
+
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(import.meta.dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('/{*splat}', (_req: Request, res: Response) => {
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath).toLowerCase();
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registersw.js' ||
+            base === 'manifest.webmanifest'
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
+    app.get('/{*splat}', (req: Request, res: Response) => {
+      if (isStaticAssetRequest(req.path)) {
+        res.status(404).type('text/plain').send('Asset not found');
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
@@ -427,7 +456,11 @@ async function startServer() {
     app.use(vite.middlewares);
 
     app.use(async (req: Request, res: Response, next: NextFunction) => {
-      if (req.method !== 'GET' || req.originalUrl.startsWith('/api')) {
+      if (
+        req.method !== 'GET' ||
+        req.originalUrl.startsWith('/api') ||
+        isStaticAssetRequest(req.path)
+      ) {
         next();
         return;
       }
@@ -435,7 +468,13 @@ async function startServer() {
         const indexPath = path.resolve(import.meta.dirname, 'index.html');
         const rawHtml = await fs.promises.readFile(indexPath, 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          })
+          .end(transformed);
       } catch (e) {
         next(e);
       }

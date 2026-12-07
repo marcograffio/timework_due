@@ -1,6 +1,8 @@
 export function BrandMark({ className = 'w-7 h-7' }: { className?: string }) {
   return (
     <svg
+      width={24}
+      height={24}
       viewBox="0 0 32 32"
       className={className}
       fill="none"
@@ -18,6 +20,8 @@ export function BrandMark({ className = 'w-7 h-7' }: { className?: string }) {
 export function BauhausBanner({ className = '' }: { className?: string }) {
   return (
     <svg
+      width={320}
+      height={200}
       viewBox="0 0 320 200"
       className={className}
       fill="none"
