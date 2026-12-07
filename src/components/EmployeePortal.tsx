@@ -1679,18 +1679,22 @@ export function EmployeePortal({
                           {d.dayNum}
                         </span>
                         <span
-                          className={`text-[9px] sm:text-[10px] font-mono tabular-nums tracking-tighter mt-0.5 truncate max-w-full ${
-                            isSelected
-                              ? 'text-[#E6A100]'
-                              : d.dayMinutes > 0
-                                ? 'text-emerald-700 font-semibold'
-                                : d.restMarker === 'R'
-                                  ? 'text-emerald-700 dark:text-emerald-400 font-bold'
-                                  : d.restMarker === 'R ½'
-                                    ? 'text-amber-700 dark:text-amber-400 font-bold'
-                                    : d.hasLeave
-                                      ? 'text-[#D63F34] font-semibold'
-                                      : 'text-transparent'
+                          className={`font-mono tabular-nums mt-0.5 truncate max-w-full ${
+                            d.dayMinutes === 0 && d.restMarker
+                              ? `text-xs sm:text-[13px] font-extrabold tracking-normal leading-none ${
+                                  isSelected
+                                    ? 'text-white'
+                                    : 'text-white bg-[#2D251F] dark:bg-transparent px-1.5 py-0.5 rounded dark:p-0'
+                                }`
+                              : `text-[9px] sm:text-[10px] tracking-tighter ${
+                                  isSelected
+                                    ? 'text-[#E6A100]'
+                                    : d.dayMinutes > 0
+                                      ? 'text-emerald-700 font-semibold'
+                                      : d.hasLeave
+                                        ? 'text-[#D63F34] font-semibold'
+                                        : 'text-transparent'
+                                }`
                           }`}
                         >
                           {d.dayMinutes > 0
@@ -1712,10 +1716,10 @@ export function EmployeePortal({
                     <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 bg-emerald-50/70 dark:bg-emerald-950/20">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
-                          className={`inline-flex items-center justify-center px-2 py-0.5 text-xs font-bold font-mono rounded-md shrink-0 ${
+                          className={`inline-flex items-center justify-center min-w-[28px] px-2.5 py-0.5 text-sm font-extrabold font-mono text-white rounded-md shrink-0 ${
                             selectedDayCompanyClosure === 'full'
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-amber-600 text-white'
+                              ? 'bg-emerald-600'
+                              : 'bg-amber-600'
                           }`}
                         >
                           {selectedDayCompanyClosure === 'full' ? 'R' : 'R ½'}
@@ -2039,7 +2043,7 @@ export function EmployeePortal({
               if (!closuresSummary) return null;
               return (
                 <div className="px-4 sm:px-5 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/20 border-b border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white shrink-0">
+                  <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 text-xs font-extrabold font-mono rounded bg-emerald-600 text-white shrink-0">
                     R
                   </span>
                   <span>

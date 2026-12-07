@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -616,6 +616,7 @@ export function SuperadminBackend({
   // Company settings & QR branding form
   const [settingsForm, setSettingsForm] = useState(buildSettingsFormState);
   const [savingSettings, setSavingSettings] = useState(false);
+  const savingSettingsRef = useRef(false);
 
   const [qrBrandForm, setQrBrandForm] = useState({
     companyName: company.companyName,
@@ -630,7 +631,9 @@ export function SuperadminBackend({
   const [logoUploadError, setLogoUploadError] = useState('');
 
   useEffect(() => {
-    setSettingsForm(buildSettingsFormState());
+    if (!savingSettingsRef.current) {
+      setSettingsForm(buildSettingsFormState());
+    }
     setQrBrandForm({
       companyName: company.companyName,
       logoDataUrl: company.logoDataUrl || '',
@@ -2810,39 +2813,42 @@ export function SuperadminBackend({
     }
   };
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const persistSettingsForm = async (
+    nextForm: typeof settingsForm,
+    customSuccessText?: string
+  ) => {
+    savingSettingsRef.current = true;
     setSavingSettings(true);
 
     const formattedOperationalAddress = buildFormattedAddress(
-      settingsForm.street,
-      settingsForm.streetNumber,
-      settingsForm.postalCode,
-      settingsForm.city,
-      settingsForm.province
+      nextForm.street,
+      nextForm.streetNumber,
+      nextForm.postalCode,
+      nextForm.city,
+      nextForm.province
     );
 
-    const combinedStreet = [settingsForm.street.trim(), settingsForm.streetNumber.trim()]
+    const combinedStreet = [nextForm.street.trim(), nextForm.streetNumber.trim()]
       .filter(Boolean)
       .join(' ')
       .slice(0, 120);
 
     const validWorkStart = /^([01]\d|2[0-3]):[0-5]\d$/.test(
-      settingsForm.workStartTime
+      nextForm.workStartTime
     )
-      ? settingsForm.workStartTime
+      ? nextForm.workStartTime
       : '09:00';
 
     const coreIdentityPayload = {
-      ragioneSociale: settingsForm.ragioneSociale.trim().slice(0, 120) || 'Azienda S.r.l.',
-      companyName: settingsForm.companyName.trim().slice(0, 120) || 'Azienda',
-      vatNumber: settingsForm.vatNumber.trim().slice(0, 40),
+      ragioneSociale: nextForm.ragioneSociale.trim().slice(0, 120) || 'Azienda S.r.l.',
+      companyName: nextForm.companyName.trim().slice(0, 120) || 'Azienda',
+      vatNumber: nextForm.vatNumber.trim().slice(0, 40),
       address: formattedOperationalAddress || companyTenant?.address || company.address || '',
-      postalCode: settingsForm.postalCode.trim().slice(0, 16),
-      city: settingsForm.city.trim().slice(0, 80),
-      province: settingsForm.province.trim().toUpperCase().slice(0, 10),
-      latePenaltyEnabled: Boolean(settingsForm.latePenaltyEnabled),
-      latePenaltyMinutes: (settingsForm.latePenaltyMinutes === 30 ? 30 : 15) as 15 | 30,
+      postalCode: nextForm.postalCode.trim().slice(0, 16),
+      city: nextForm.city.trim().slice(0, 80),
+      province: nextForm.province.trim().toUpperCase().slice(0, 10),
+      latePenaltyEnabled: Boolean(nextForm.latePenaltyEnabled),
+      latePenaltyMinutes: (nextForm.latePenaltyMinutes === 30 ? 30 : 15) as 15 | 30,
       workStartTime: validWorkStart,
       updatedAt: serverTimestamp(),
     };
@@ -2850,68 +2856,91 @@ export function SuperadminBackend({
     const companySettingsCorePayload = {
       ...coreIdentityPayload,
       street: combinedStreet,
-      dynamicQrReaderEnabled: Boolean(settingsForm.dynamicQrReaderEnabled),
-      totpCheckEnabled: Boolean(settingsForm.totpCheckEnabled),
+      defaultWeeklyHours: company.defaultWeeklyHours || 40,
+      defaultAnnualVacationDays: company.defaultAnnualVacationDays || 26,
+      defaultAnnualPermitHours: company.defaultAnnualPermitHours || 104,
+      dynamicQrReaderEnabled: Boolean(nextForm.dynamicQrReaderEnabled),
+      totpCheckEnabled: Boolean(nextForm.totpCheckEnabled),
+    };
+
+    const companySettingsModulesPayload = {
+      ...companySettingsCorePayload,
+      gpsRandomCodeEnabled: Boolean(nextForm.gpsRandomCodeEnabled),
+      leaveRequestsEnabled: Boolean(nextForm.leaveRequestsEnabled),
     };
 
     const companySettingsPayload = {
-      ...companySettingsCorePayload,
-      gpsRandomCodeEnabled: Boolean(settingsForm.gpsRandomCodeEnabled),
-      leaveRequestsEnabled: Boolean(settingsForm.leaveRequestsEnabled),
-      leavePermitMode: settingsForm.leavePermitMode,
-      leaveVacationMode: settingsForm.leaveVacationMode,
-      leavePermitStepHours: settingsForm.leavePermitStepHours,
-      leaveAutoExcludeRestDays: Boolean(settingsForm.leaveAutoExcludeRestDays),
-      closureFullDays: settingsForm.closureFullDays,
-      closureHalfDays: settingsForm.closureHalfDays,
+      ...companySettingsModulesPayload,
+      leavePermitMode: nextForm.leavePermitMode,
+      leaveVacationMode: nextForm.leaveVacationMode,
+      leavePermitStepHours: nextForm.leavePermitStepHours,
+      leaveAutoExcludeRestDays: Boolean(nextForm.leaveAutoExcludeRestDays),
+      closureFullDays: nextForm.closureFullDays,
+      closureHalfDays: nextForm.closureHalfDays,
+    };
+
+    const companyTenantModulesPayload = {
+      ...coreIdentityPayload,
+      street: combinedStreet,
+      dynamicQrReaderEnabled: Boolean(nextForm.dynamicQrReaderEnabled),
+      totpCheckEnabled: Boolean(nextForm.totpCheckEnabled),
+      gpsRandomCodeEnabled: Boolean(nextForm.gpsRandomCodeEnabled),
+      leaveRequestsEnabled: Boolean(nextForm.leaveRequestsEnabled),
     };
 
     const companyTenantFullPayload = {
       ...coreIdentityPayload,
-      street: settingsForm.street.trim().slice(0, 120),
-      streetNumber: settingsForm.streetNumber.trim().slice(0, 20),
-      phone: settingsForm.phone.trim().slice(0, 40),
-      mobile: settingsForm.mobile.trim().slice(0, 40),
-      contactEmail: settingsForm.contactEmail.trim().toLowerCase().slice(0, 150),
-      hasDifferentLegalAddress: settingsForm.hasDifferentLegalAddress,
-      legalStreet: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalStreet.trim().slice(0, 120)
+      street: nextForm.street.trim().slice(0, 120),
+      streetNumber: nextForm.streetNumber.trim().slice(0, 20),
+      phone: nextForm.phone.trim().slice(0, 40),
+      mobile: nextForm.mobile.trim().slice(0, 40),
+      contactEmail: nextForm.contactEmail.trim().toLowerCase().slice(0, 150),
+      hasDifferentLegalAddress: nextForm.hasDifferentLegalAddress,
+      legalStreet: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalStreet.trim().slice(0, 120)
         : '',
-      legalStreetNumber: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalStreetNumber.trim().slice(0, 20)
+      legalStreetNumber: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalStreetNumber.trim().slice(0, 20)
         : '',
-      legalPostalCode: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalPostalCode.trim().slice(0, 16)
+      legalPostalCode: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalPostalCode.trim().slice(0, 16)
         : '',
-      legalCity: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalCity.trim().slice(0, 80)
+      legalCity: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalCity.trim().slice(0, 80)
         : '',
-      legalProvince: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalProvince.trim().toUpperCase().slice(0, 10)
+      legalProvince: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalProvince.trim().toUpperCase().slice(0, 10)
         : '',
-      legalPhone: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalPhone.trim().slice(0, 40)
+      legalPhone: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalPhone.trim().slice(0, 40)
         : '',
-      legalMobile: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalMobile.trim().slice(0, 40)
+      legalMobile: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalMobile.trim().slice(0, 40)
         : '',
-      legalContactEmail: settingsForm.hasDifferentLegalAddress
-        ? settingsForm.legalContactEmail.trim().toLowerCase().slice(0, 150)
+      legalContactEmail: nextForm.hasDifferentLegalAddress
+        ? nextForm.legalContactEmail.trim().toLowerCase().slice(0, 150)
         : '',
-      dynamicQrReaderEnabled: Boolean(settingsForm.dynamicQrReaderEnabled),
-      totpCheckEnabled: Boolean(settingsForm.totpCheckEnabled),
-      gpsRandomCodeEnabled: Boolean(settingsForm.gpsRandomCodeEnabled),
-      leaveRequestsEnabled: Boolean(settingsForm.leaveRequestsEnabled),
-      leavePermitMode: settingsForm.leavePermitMode,
-      leaveVacationMode: settingsForm.leaveVacationMode,
-      leavePermitStepHours: settingsForm.leavePermitStepHours,
-      leaveAutoExcludeRestDays: Boolean(settingsForm.leaveAutoExcludeRestDays),
-      closureFullDays: settingsForm.closureFullDays,
-      closureHalfDays: settingsForm.closureHalfDays,
+      dynamicQrReaderEnabled: Boolean(nextForm.dynamicQrReaderEnabled),
+      totpCheckEnabled: Boolean(nextForm.totpCheckEnabled),
+      gpsRandomCodeEnabled: Boolean(nextForm.gpsRandomCodeEnabled),
+      leaveRequestsEnabled: Boolean(nextForm.leaveRequestsEnabled),
+      leavePermitMode: nextForm.leavePermitMode,
+      leaveVacationMode: nextForm.leaveVacationMode,
+      leavePermitStepHours: nextForm.leavePermitStepHours,
+      leaveAutoExcludeRestDays: Boolean(nextForm.leaveAutoExcludeRestDays),
+      closureFullDays: nextForm.closureFullDays,
+      closureHalfDays: nextForm.closureHalfDays,
     };
 
     try {
-      let usedCoreFallback = false;
+      let usedExtendedFallback = false;
+      let modulesBlockedByRules = false;
+      const isPermissionDenied = (err: unknown) =>
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        String((err as { code?: unknown }).code) === 'permission-denied';
+
       const writeCompanySettingsWithFallback = async (
         docId: string,
         extraFields: Record<string, unknown> = {}
@@ -2923,19 +2952,23 @@ export function SuperadminBackend({
             { merge: true }
           );
         } catch (settingsErr) {
-          const code =
-            typeof settingsErr === 'object' && settingsErr && 'code' in settingsErr
-              ? String((settingsErr as { code?: unknown }).code)
-              : '';
-          if (code === 'permission-denied') {
+          if (!isPermissionDenied(settingsErr)) throw settingsErr;
+          try {
+            await setDoc(
+              doc(db, 'companySettings', docId),
+              { ...companySettingsModulesPayload, ...extraFields },
+              { merge: true }
+            );
+            usedExtendedFallback = true;
+          } catch (modErr) {
+            if (!isPermissionDenied(modErr)) throw modErr;
             await setDoc(
               doc(db, 'companySettings', docId),
               { ...companySettingsCorePayload, ...extraFields },
               { merge: true }
             );
-            usedCoreFallback = true;
-          } else {
-            throw settingsErr;
+            usedExtendedFallback = true;
+            modulesBlockedByRules = true;
           }
         }
       };
@@ -2944,39 +2977,50 @@ export function SuperadminBackend({
         try {
           await updateDoc(doc(db, 'companies', companyTenant.id), companyTenantFullPayload);
         } catch (tenantErr) {
-          const code =
-            typeof tenantErr === 'object' && tenantErr && 'code' in tenantErr
-              ? String((tenantErr as { code?: unknown }).code)
-              : '';
-          if (code === 'permission-denied') {
+          if (!isPermissionDenied(tenantErr)) throw tenantErr;
+          try {
+            await updateDoc(doc(db, 'companies', companyTenant.id), companyTenantModulesPayload);
+            usedExtendedFallback = true;
+          } catch (modErr) {
+            if (!isPermissionDenied(modErr)) throw modErr;
             await updateDoc(doc(db, 'companies', companyTenant.id), {
               ...coreIdentityPayload,
               street: combinedStreet,
             });
-            usedCoreFallback = true;
-          } else {
-            throw tenantErr;
+            usedExtendedFallback = true;
+            modulesBlockedByRules = true;
           }
         }
         await writeCompanySettingsWithFallback(companyTenant.id, {
           companyId: companyTenant.id,
-          defaultWeeklyHours: company.defaultWeeklyHours || 40,
-          defaultAnnualVacationDays: company.defaultAnnualVacationDays || 26,
-          defaultAnnualPermitHours: company.defaultAnnualPermitHours || 104,
         });
       }
       await writeCompanySettingsWithFallback('main');
-      setBanner({
-        kind: 'success',
-        text: usedCoreFallback
-          ? 'Dati aziendali principali salvati. Per salvare tutti i flag estesi, aggiorna le regole Firestore pubblicate in Console.'
-          : 'Dati aziendali e impostazioni salvati correttamente.',
-      });
+
+      if (modulesBlockedByRules) {
+        setBanner({
+          kind: 'error',
+          text: 'Le regole Firestore pubblicate in Console bloccano il salvataggio dei moduli (es. Richieste Ferie e Permessi). Aggiorna le regole Firestore in Console e riprova.',
+        });
+      } else {
+        setBanner({
+          kind: 'success',
+          text: usedExtendedFallback
+            ? `${customSuccessText || 'Moduli e dati principali salvati.'} Per salvare anche i parametri estesi (modalità ferie/permessi o giorni di chiusura), aggiorna le regole Firestore in Console.`
+            : customSuccessText || 'Dati aziendali e impostazioni salvati correttamente.',
+        });
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `companySettings/${activeCompanyId}`);
     } finally {
+      savingSettingsRef.current = false;
       setSavingSettings(false);
     }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistSettingsForm(settingsForm);
   };
 
   const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -5600,12 +5644,20 @@ export function SuperadminBackend({
                     <input
                       type="checkbox"
                       checked={settingsForm.leaveRequestsEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
                           ...settingsForm,
-                          leaveRequestsEnabled: e.target.checked,
-                        })
-                      }
+                          leaveRequestsEnabled: enabled,
+                        };
+                        setSettingsForm(nextForm);
+                        void persistSettingsForm(
+                          nextForm,
+                          enabled
+                            ? 'Modulo Richieste Ferie e Permessi attivato e visibile subito nell’App Dipendenti.'
+                            : 'Modulo Richieste Ferie e Permessi disattivato nell’App Dipendenti.'
+                        );
+                      }}
                       className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
                     <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
@@ -5636,12 +5688,14 @@ export function SuperadminBackend({
                       </label>
                       <select
                         value={settingsForm.leavePermitMode}
-                        onChange={(e) =>
-                          setSettingsForm({
+                        onChange={(e) => {
+                          const nextForm = {
                             ...settingsForm,
                             leavePermitMode: e.target.value as LeavePermitMode,
-                          })
-                        }
+                          };
+                          setSettingsForm(nextForm);
+                          void persistSettingsForm(nextForm, 'Regola Permessi / ROL salvata.');
+                        }}
                         className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
                       >
                         <option value="hours_only">
@@ -5659,14 +5713,16 @@ export function SuperadminBackend({
                       </label>
                       <select
                         value={String(settingsForm.leavePermitStepHours)}
-                        onChange={(e) =>
-                          setSettingsForm({
+                        onChange={(e) => {
+                          const nextForm = {
                             ...settingsForm,
                             leavePermitStepHours: Number(
                               e.target.value
                             ) as LeavePermitStepHours,
-                          })
-                        }
+                          };
+                          setSettingsForm(nextForm);
+                          void persistSettingsForm(nextForm, 'Scatto minimo ore Permessi / ROL salvato.');
+                        }}
                         className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
                       >
                         <option value="0.25">15 minuti (0,25 ore)</option>
@@ -5681,12 +5737,14 @@ export function SuperadminBackend({
                       </label>
                       <select
                         value={settingsForm.leaveVacationMode}
-                        onChange={(e) =>
-                          setSettingsForm({
+                        onChange={(e) => {
+                          const nextForm = {
                             ...settingsForm,
                             leaveVacationMode: e.target.value as LeaveVacationMode,
-                          })
-                        }
+                          };
+                          setSettingsForm(nextForm);
+                          void persistSettingsForm(nextForm, 'Regola gestione Ferie salvata.');
+                        }}
                         className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
                       >
                         <option value="days_to_hours">
@@ -5703,12 +5761,14 @@ export function SuperadminBackend({
                     <input
                       type="checkbox"
                       checked={settingsForm.leaveAutoExcludeRestDays}
-                      onChange={(e) =>
-                        setSettingsForm({
+                      onChange={(e) => {
+                        const nextForm = {
                           ...settingsForm,
                           leaveAutoExcludeRestDays: e.target.checked,
-                        })
-                      }
+                        };
+                        setSettingsForm(nextForm);
+                        void persistSettingsForm(nextForm, 'Regola esclusione riposi salvata.');
+                      }}
                       className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 shrink-0"
                     />
                     <span>
@@ -5733,12 +5793,20 @@ export function SuperadminBackend({
                     <input
                       type="checkbox"
                       checked={settingsForm.gpsRandomCodeEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
                           ...settingsForm,
-                          gpsRandomCodeEnabled: e.target.checked,
-                        })
-                      }
+                          gpsRandomCodeEnabled: enabled,
+                        };
+                        setSettingsForm(nextForm);
+                        void persistSettingsForm(
+                          nextForm,
+                          enabled
+                            ? 'Codice Casuale GPS attivato e salvato.'
+                            : 'Codice Casuale GPS disattivato e salvato.'
+                        );
+                      }}
                       className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
                     <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
@@ -5767,12 +5835,20 @@ export function SuperadminBackend({
                     <input
                       type="checkbox"
                       checked={settingsForm.totpCheckEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
                           ...settingsForm,
-                          totpCheckEnabled: e.target.checked,
-                        })
-                      }
+                          totpCheckEnabled: enabled,
+                        };
+                        setSettingsForm(nextForm);
+                        void persistSettingsForm(
+                          nextForm,
+                          enabled
+                            ? 'Controllo Display Sede attivato e salvato.'
+                            : 'Controllo Display Sede disattivato e salvato.'
+                        );
+                      }}
                       className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
                     <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
@@ -5801,12 +5877,20 @@ export function SuperadminBackend({
                     <input
                       type="checkbox"
                       checked={settingsForm.dynamicQrReaderEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
                           ...settingsForm,
-                          dynamicQrReaderEnabled: e.target.checked,
-                        })
-                      }
+                          dynamicQrReaderEnabled: enabled,
+                        };
+                        setSettingsForm(nextForm);
+                        void persistSettingsForm(
+                          nextForm,
+                          enabled
+                            ? 'QR Dinamico Dipendente attivato e salvato.'
+                            : 'QR Dinamico Dipendente disattivato e salvato.'
+                        );
+                      }}
                       className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
                     <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
@@ -5835,12 +5919,20 @@ export function SuperadminBackend({
                     <input
                       type="checkbox"
                       checked={settingsForm.latePenaltyEnabled}
-                      onChange={(e) =>
-                        setSettingsForm({
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
                           ...settingsForm,
-                          latePenaltyEnabled: e.target.checked,
-                        })
-                      }
+                          latePenaltyEnabled: enabled,
+                        };
+                        setSettingsForm(nextForm);
+                        void persistSettingsForm(
+                          nextForm,
+                          enabled
+                            ? 'Penalità ritardo attivata e salvata.'
+                            : 'Penalità ritardo disattivata e salvata.'
+                        );
+                      }}
                       className="w-5 h-5 rounded border-slate-300 text-red-600 focus:ring-red-600"
                     />
                     <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${

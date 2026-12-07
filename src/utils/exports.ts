@@ -427,8 +427,12 @@ function getDayRestMarker(
   dayIso: string,
   weekday: number,
   company: { closureFullDays?: number[]; closureHalfDays?: number[] } | undefined,
-  leaves: LeaveRequest[]
+  leaves: LeaveRequest[],
+  hasWorkedOnDay: boolean
 ): { marker: '' | 'R' | 'R (1/2)'; note: string } {
+  if (hasWorkedOnDay) {
+    return { marker: '', note: '' };
+  }
   const hasApprovedRiposo = leaves.some(
     (lv) =>
       lv.employeeId === empId &&
@@ -438,14 +442,14 @@ function getDayRestMarker(
       lv.endDate >= dayIso
   );
   if (hasApprovedRiposo) {
-    return { marker: 'R', note: 'R · Riposo' };
+    return { marker: 'R', note: 'Riposo' };
   }
   const closure = getCompanyClosureForWeekday(company, weekday);
   if (closure === 'full') {
-    return { marker: 'R', note: 'R · Riposo / Chiusura aziendale' };
+    return { marker: 'R', note: 'Riposo' };
   }
   if (closure === 'half') {
-    return { marker: 'R (1/2)', note: 'R (1/2) · Chiusura mezza giornata' };
+    return { marker: 'R (1/2)', note: 'Riposo (Mezza giornata)' };
   }
   return { marker: '', note: '' };
 }
@@ -532,7 +536,8 @@ export function exportPunchesExcel(
 
       for (const day of days) {
         const dayShifts = sessionsByDate.get(day.iso) || [];
-        const restInfo = getDayRestMarker(emp.id, day.iso, day.weekday, company, leaves);
+        const hasWorked = dayShifts.length > 0;
+        const restInfo = getDayRestMarker(emp.id, day.iso, day.weekday, company, leaves, hasWorked);
         const timeCells: string[] = [];
         let dayMinutes = 0;
         const dayNotes: string[] = [];
@@ -545,7 +550,10 @@ export function exportPunchesExcel(
             if (!shift.isOpen) {
               dayMinutes += shift.workedMinutes || 0;
             }
-            if (shift.note && shift.note.trim()) {
+            const rawNote = (shift.note || '').toLowerCase();
+            if (rawNote.includes('dimenticata') || rawNote.includes('mancata') || rawNote.includes('senza uscita')) {
+              dayNotes.push('Dimenticata timbratura');
+            } else if (shift.note && shift.note.trim()) {
               dayNotes.push(shift.note.trim());
             }
           } else if (i === 0 && dayShifts.length === 0 && restInfo.marker) {
@@ -850,7 +858,8 @@ export function exportEmployeePunchesCSV(
 
   for (const day of days) {
     const dayShifts = byDate.get(day.iso) || [];
-    const restInfo = getDayRestMarker(employee.id, day.iso, day.weekday, company, leaves);
+    const hasWorked = dayShifts.length > 0;
+    const restInfo = getDayRestMarker(employee.id, day.iso, day.weekday, company, leaves, hasWorked);
     const timeCells: string[] = [];
     let dayMin = 0;
     const dayNotes: string[] = [];
@@ -861,7 +870,12 @@ export function exportEmployeePunchesCSV(
         totalShifts++;
         timeCells.push(formatTimeIT(sh.inTimeMs), formatSessionEndTime(sh));
         if (!sh.isOpen) dayMin += sh.workedMinutes || 0;
-        if (sh.note?.trim()) dayNotes.push(sh.note.trim());
+        const rawNote = (sh.note || '').toLowerCase();
+        if (rawNote.includes('dimenticata') || rawNote.includes('mancata') || rawNote.includes('senza uscita')) {
+          dayNotes.push('Dimenticata timbratura');
+        } else if (sh.note?.trim()) {
+          dayNotes.push(sh.note.trim());
+        }
       } else if (i === 0 && dayShifts.length === 0 && restInfo.marker) {
         timeCells.push(restInfo.marker, restInfo.marker);
       } else {
@@ -965,7 +979,8 @@ export function exportEmployeePunchesPDF(
 
   const body = days.map((day) => {
     const dayShifts = byDate.get(day.iso) || [];
-    const restInfo = getDayRestMarker(employee.id, day.iso, day.weekday, company, leaves);
+    const hasWorked = dayShifts.length > 0;
+    const restInfo = getDayRestMarker(employee.id, day.iso, day.weekday, company, leaves, hasWorked);
     const timeCells: string[] = [];
     let dayMin = 0;
     const dayNotes: string[] = [];
@@ -976,7 +991,12 @@ export function exportEmployeePunchesPDF(
         totalShifts++;
         timeCells.push(formatTimeIT(sh.inTimeMs), formatSessionEndTime(sh));
         if (!sh.isOpen) dayMin += sh.workedMinutes || 0;
-        if (sh.note?.trim()) dayNotes.push(sh.note.trim());
+        const rawNote = (sh.note || '').toLowerCase();
+        if (rawNote.includes('dimenticata') || rawNote.includes('mancata') || rawNote.includes('senza uscita')) {
+          dayNotes.push('Dimenticata timbratura');
+        } else if (sh.note?.trim()) {
+          dayNotes.push(sh.note.trim());
+        }
       } else if (i === 0 && dayShifts.length === 0 && restInfo.marker) {
         timeCells.push(restInfo.marker, restInfo.marker);
       } else {

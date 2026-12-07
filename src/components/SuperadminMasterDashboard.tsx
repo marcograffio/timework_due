@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -350,11 +351,24 @@ export function SuperadminMasterDashboard({
       }
 
       if (!usedCoreFallback && savedId) {
-        void updateDoc(doc(db, 'companySettings', savedId), {
-          closureFullDays: fullData.closureFullDays,
-          closureHalfDays: fullData.closureHalfDays,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
+        void setDoc(
+          doc(db, 'companySettings', savedId),
+          {
+            companyId: savedId,
+            companyName: fullData.companyName,
+            ragioneSociale: fullData.ragioneSociale,
+            vatNumber: fullData.vatNumber,
+            address: fullData.address,
+            defaultWeeklyHours: editingComp?.defaultWeeklyHours ?? 40,
+            defaultAnnualVacationDays: editingComp?.defaultAnnualVacationDays ?? 26,
+            defaultAnnualPermitHours: editingComp?.defaultAnnualPermitHours ?? 104,
+            leaveRequestsEnabled: editingComp?.leaveRequestsEnabled ?? true,
+            closureFullDays: fullData.closureFullDays,
+            closureHalfDays: fullData.closureHalfDays,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {});
       }
 
       void recordAuditLog({
