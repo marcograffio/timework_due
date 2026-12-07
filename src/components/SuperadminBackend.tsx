@@ -3123,18 +3123,14 @@ export function SuperadminBackend({
                   ATTENZIONE
                 </span>
                 <span className="font-extrabold text-red-200 text-xs sm:text-sm tracking-wide uppercase">
-                  MODALITÀ ASSISTENZA SUPERADMIN
+                  MODALITÀ ASSISTENZA
                 </span>
               </div>
               <div className="text-xs sm:text-sm text-slate-100 font-medium truncate">
-                Stai operando nel backend di{' '}
+                Backend di{' '}
                 <strong className="text-yellow-300 font-bold text-sm sm:text-base underline decoration-red-400 decoration-2 underline-offset-2">
                   {companyTenant?.companyName || company.companyName}
                 </strong>
-                {companyTenant?.ragioneSociale &&
-                companyTenant.ragioneSociale !== (companyTenant?.companyName || company.companyName)
-                  ? ` (${companyTenant.ragioneSociale})`
-                  : ''}
               </div>
             </div>
           </div>
@@ -4931,11 +4927,8 @@ export function SuperadminBackend({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Selezione Periodo &amp; Creazione Report
+                    Selezione Periodo
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                    Seleziona il periodo (Giornaliero, Settimanale, Mensile o date dal calendario) e clicca &ldquo;Crea Report&rdquo;. Troverai poi i tasti Esporta CSV, Excel e PDF sul report creato.
-                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
