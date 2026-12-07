@@ -608,18 +608,185 @@ export function SuperadminMasterDashboard({
           </div>
         ) : (
           <>
-            <div className="divide-y divide-[#EFEFED] dark:divide-[#332D27]">
+            {/* Desktop Table (all columns with Referente name instead of email) */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EFEFED] dark:border-[#332D27] text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">
+                    <th className="py-3 px-5">Azienda</th>
+                    <th className="py-3 px-4">Admin Azienda</th>
+                    <th className="py-3 px-4">Piano / Durata</th>
+                    <th className="py-3 px-4">Attivazione → Scadenza</th>
+                    <th className="py-3 px-4">Prezzo</th>
+                    <th className="py-3 px-4">Stato</th>
+                    <th className="py-3 px-5 text-right">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm">
+                  {paginatedCompanies.map((comp) => {
+                    const isExpired = comp.endDate && comp.endDate < todayIso;
+                    const referentFullName = [
+                      comp.referentFirstName,
+                      comp.referentLastName,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')
+                      .trim();
+                    const planLabel =
+                      PLAN_CONFIGS[comp.subscriptionPlan]?.label ||
+                      comp.subscriptionPlan;
+
+                    return (
+                      <tr
+                        key={comp.id}
+                        className="hover:bg-[#F7F7F5]/70 dark:hover:bg-[#26221E]/50 transition-colors"
+                      >
+                        <td className="py-3.5 px-5 align-middle">
+                          <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                            {comp.companyName}
+                          </div>
+                          {comp.ragioneSociale && (
+                            <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
+                              {comp.ragioneSociale}
+                            </div>
+                          )}
+                          <div className="text-[11px] font-mono text-[#6B635B] dark:text-[#B8B0A6]">
+                            P.IVA: {comp.vatNumber || '-'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 align-middle font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                          {referentFullName || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 align-middle text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap">
+                          {planLabel}
+                        </td>
+                        <td className="py-3.5 px-4 align-middle font-mono text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
+                          {formatDateIT(comp.startDate)} → {formatDateIT(comp.endDate)}
+                        </td>
+                        <td className="py-3.5 px-4 align-middle font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] tabular-nums whitespace-nowrap">
+                          € {Number(comp.priceEur || 0).toLocaleString('it-IT')}
+                        </td>
+                        <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                          {comp.status === 'active' && !isExpired ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-md">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Attiva
+                            </span>
+                          ) : comp.status === 'suspended' ? (
+                            <span className="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md">
+                              Sospesa
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 px-2.5 py-1 rounded-md">
+                              Scaduta
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-5 align-middle text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onSelectCompany(comp)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity shadow-xs"
+                              title="Entra nel backend di questa azienda in modalità assistenza Superadmin"
+                            >
+                              <LogIn className="w-3.5 h-3.5" />
+                              <span>Entra nel Backend</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleStatus(comp)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                                comp.status === 'active'
+                                  ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 hover:bg-amber-100'
+                                  : 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                              }`}
+                              title={
+                                comp.status === 'active'
+                                  ? 'Sospendi temporaneamente i servizi'
+                                  : 'Riattiva i servizi per l’azienda'
+                              }
+                            >
+                              {comp.status === 'active' ? (
+                                <>
+                                  <PauseCircle className="w-3.5 h-3.5" />
+                                  <span>Sospendi</span>
+                                </>
+                              ) : (
+                                <>
+                                  <PlayCircle className="w-3.5 h-3.5" />
+                                  <span>Riattiva</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setViewingComp(comp)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27]"
+                              title="Consulta tutti i dati dell’azienda in sola lettura"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Consulta</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmEditComp(comp)}
+                              className="px-2.5 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]"
+                            >
+                              Modifica
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingComp(comp)}
+                              className="p-1.5 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#D63F34] inline-flex items-center justify-center rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30"
+                              aria-label={`Elimina ${comp.companyName}`}
+                              title={`Elimina ${comp.companyName}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile & Landscape Phone Cards (full details + actions below name) */}
+            <div className="lg:hidden divide-y divide-[#EFEFED] dark:divide-[#332D27]">
               {paginatedCompanies.map((comp) => {
                 const isExpired = comp.endDate && comp.endDate < todayIso;
+                const referentFullName = [
+                  comp.referentFirstName,
+                  comp.referentLastName,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .trim();
+                const planLabel =
+                  PLAN_CONFIGS[comp.subscriptionPlan]?.label ||
+                  comp.subscriptionPlan;
+
                 return (
                   <div
                     key={comp.id}
                     className="px-4 sm:px-5 py-4 hover:bg-[#F7F7F5]/70 dark:hover:bg-[#26221E]/50 transition-colors space-y-3"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-base font-bold text-[#2D251F] dark:text-[#F5F3EE] tracking-tight">
-                        {comp.companyName}
-                      </h3>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold text-[#2D251F] dark:text-[#F5F3EE] tracking-tight">
+                          {comp.companyName}
+                        </h3>
+                        {comp.ragioneSociale && (
+                          <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
+                            {comp.ragioneSociale}
+                          </div>
+                        )}
+                        <div className="text-[11px] font-mono text-[#6B635B] dark:text-[#B8B0A6]">
+                          P.IVA: {comp.vatNumber || '-'}
+                        </div>
+                      </div>
                       {comp.status === 'active' && !isExpired ? (
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded-md shrink-0">
                           <CheckCircle2 className="w-3.5 h-3.5" />
@@ -634,6 +801,41 @@ export function SuperadminMasterDashboard({
                           Scaduta
                         </span>
                       )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-[#F7F7F5]/80 dark:bg-[#26221E]/70 border border-[#EFEFED] dark:border-[#332D27] rounded-xl px-3 py-2">
+                      <div>
+                        <span className="block text-[10px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          Admin Azienda
+                        </span>
+                        <span className="font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                          {referentFullName || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          Piano / Durata
+                        </span>
+                        <span className="font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                          {planLabel}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          Attivazione → Scadenza
+                        </span>
+                        <span className="font-mono text-[11px] text-[#2D251F] dark:text-[#F5F3EE] tabular-nums">
+                          {formatDateIT(comp.startDate)} → {formatDateIT(comp.endDate)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-[#6B635B] dark:text-[#B8B0A6]">
+                          Prezzo
+                        </span>
+                        <span className="font-mono font-semibold text-[#2D251F] dark:text-[#F5F3EE] tabular-nums">
+                          € {Number(comp.priceEur || 0).toLocaleString('it-IT')}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
