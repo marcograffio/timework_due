@@ -24,6 +24,16 @@ export function getMonthBounds(date = new Date()): { start: string; end: string 
   return { start: formatIsoDate(start), end: formatIsoDate(end) };
 }
 
+export function isFullMonthRange(startDate: string, endDate: string): boolean {
+  if (!startDate || !endDate || startDate.length !== 10 || endDate.length !== 10) return false;
+  const [startY, startM, startD] = startDate.split('-').map(Number);
+  const [endY, endM, endD] = endDate.split('-').map(Number);
+  if (startY !== endY || startM !== endM || startD !== 1) return false;
+  const lastDay = new Date(startY, startM, 0).getDate();
+  return endD === lastDay;
+}
+
+
 export function formatTimeIT(ms: number): string {
   return new Date(ms).toLocaleTimeString('it-IT', {
     hour: '2-digit',
@@ -203,7 +213,7 @@ export function countBusinessDays(
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
 
   const restSet = new Set(
-    Array.isArray(customRestDays)
+    Array.isArray(customRestDays) && customRestDays.length > 0
       ? customRestDays
       : getDefaultRestDays(workDaysPerWeek)
   );
@@ -500,6 +510,7 @@ export function computeEmployeeSummary(
     closedAllSessions.reduce((acc, s) => acc + s.workedMinutes, 0) / 60;
 
   const dailyStandardHours = employee.weeklyHours / Math.max(1, employee.workDaysPerWeek);
+  const isFullMonth = isFullMonthRange(startDate, endDate);
   const businessDaysInPeriod = employee.variableRestDays
     ? Number(
         (
@@ -513,7 +524,10 @@ export function computeEmployeeSummary(
         employee.workDaysPerWeek,
         employee.restDays
       );
-  const expectedPeriodHours = businessDaysInPeriod * dailyStandardHours;
+  const expectedPeriodHours = isFullMonth
+    ? Number(((employee.weeklyHours * 52) / 12).toFixed(2))
+    : Number((businessDaysInPeriod * dailyStandardHours).toFixed(2));
+
 
   const approvedLeavesAll = allLeaves.filter(
     (r) => r.employeeId === employee.id && r.status === 'approved'
@@ -609,7 +623,7 @@ function allocateLeaveHoursByDate(
   const restSet = new Set(
     employee.variableRestDays
       ? []
-      : Array.isArray(employee.restDays)
+      : Array.isArray(employee.restDays) && employee.restDays.length > 0
         ? employee.restDays
         : getDefaultRestDays(employee.workDaysPerWeek)
   );
@@ -750,7 +764,7 @@ export function buildDailyTimesheetRows(
     const restSet = new Set(
       emp.variableRestDays
         ? []
-        : Array.isArray(emp.restDays)
+        : Array.isArray(emp.restDays) && emp.restDays.length > 0
           ? emp.restDays
           : getDefaultRestDays(emp.workDaysPerWeek)
     );

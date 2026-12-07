@@ -309,7 +309,7 @@ export function EmployeePortal({
   const [endDate, setEndDate] = useState(todayIso);
   const [excludedDates, setExcludedDates] = useState<string[]>(() => {
     if (!leaveAutoExcludeRest || employee.variableRestDays) return [];
-    const fixed = Array.isArray(employee.restDays)
+    const fixed = Array.isArray(employee.restDays) && employee.restDays.length > 0
       ? employee.restDays
       : getDefaultRestDays(employee.workDaysPerWeek);
     return listDatesInRange(todayIso, todayIso)
@@ -677,7 +677,7 @@ export function EmployeePortal({
     if (nextRange.length > 0) {
       let nextExcluded: string[] = [];
       if (leaveAutoExcludeRest && !employee.variableRestDays) {
-        const fixed = Array.isArray(employee.restDays)
+        const fixed = Array.isArray(employee.restDays) && employee.restDays.length > 0
           ? employee.restDays
           : getDefaultRestDays(employee.workDaysPerWeek);
         nextExcluded = nextRange
@@ -720,7 +720,7 @@ export function EmployeePortal({
     if (nextRange.length > 0) {
       let nextExcluded: string[] = [];
       if (leaveAutoExcludeRest && !employee.variableRestDays) {
-        const fixed = Array.isArray(employee.restDays)
+        const fixed = Array.isArray(employee.restDays) && employee.restDays.length > 0
           ? employee.restDays
           : getDefaultRestDays(employee.workDaysPerWeek);
         nextExcluded = nextRange

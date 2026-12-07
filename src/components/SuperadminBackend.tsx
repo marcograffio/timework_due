@@ -584,7 +584,7 @@ export function SuperadminBackend({
   ): string[] => {
     if (!activeLeaveAutoExcludeRest || !emp || emp.variableRestDays) return [];
     const range = listDatesInRange(startIso, endIso, 45);
-    const fixed = Array.isArray(emp.restDays)
+    const fixed = Array.isArray(emp.restDays) && emp.restDays.length > 0
       ? emp.restDays
       : getDefaultRestDays(emp.workDaysPerWeek);
     return range.filter((d) => fixed.includes(d.weekday)).map((d) => d.iso);
@@ -1022,7 +1022,7 @@ export function SuperadminBackend({
       ccnlLevel: emp.ccnlLevel,
       weeklyHours: String(emp.weeklyHours),
       workDaysPerWeek: String(emp.workDaysPerWeek),
-      restDays: Array.isArray(emp.restDays)
+      restDays: Array.isArray(emp.restDays) && emp.restDays.length > 0
         ? emp.restDays
         : getDefaultRestDays(emp.workDaysPerWeek),
       variableRestDays: Boolean(emp.variableRestDays),
