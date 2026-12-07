@@ -221,14 +221,13 @@ export function AuditLogViewer({
               <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-[11px] font-semibold text-[#6B635B] dark:text-[#B8B0A6]">
                 <th className="py-2.5 px-4">Data / Ora</th>
                 <th className="py-2.5 px-4">Livello</th>
-                <th className="py-2.5 px-4">Azione</th>
                 <th className="py-2.5 px-4">Attore (PII Oscurata)</th>
-                <th className="py-2.5 px-4">Risorsa &amp; Dettagli</th>
+                <th className="py-2.5 px-4">Azione &amp; Dettagli</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-xs">
               {filteredLogs.map((entry) => (
-                <tr key={entry.id} className="hover:bg-[#F7F7F5]/60 dark:hover:bg-[#26221E]/50">
+                <tr key={entry.id} className="hover:bg-[#F7F7F5]/60 dark:hover:bg-[#26221E]/50 align-top">
                   <td className="py-2.5 px-4 font-mono text-[11px] text-[#6B635B] dark:text-[#B8B0A6] whitespace-nowrap tabular-nums">
                     {new Date(entry.createdAtMs).toLocaleString('it-IT')}
                   </td>
@@ -250,9 +249,6 @@ export function AuditLogViewer({
                       </span>
                     )}
                   </td>
-                  <td className="py-2.5 px-4 font-mono font-semibold text-[11px] text-[#2D251F] dark:text-[#F5F3EE] whitespace-nowrap">
-                    {entry.action}
-                  </td>
                   <td className="py-2.5 px-4 whitespace-nowrap">
                     <span className="inline-block px-1.5 py-0.5 mr-1.5 rounded bg-[#ECECE9] dark:bg-[#26221E] text-[10px] font-bold text-[#2D251F] dark:text-[#E6A100]">
                       {entry.actorRole}
@@ -261,11 +257,18 @@ export function AuditLogViewer({
                       {entry.actorEmailMasked}
                     </span>
                   </td>
-                  <td className="py-2.5 px-4 max-w-md">
-                    <div className="font-medium text-[#2D251F] dark:text-[#F5F3EE] truncate">
-                      {entry.resource}
+                  <td className="py-2.5 px-4 max-w-xl">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-mono font-semibold text-[11px] text-[#2D251F] dark:text-[#F5F3EE]">
+                        {entry.action}
+                      </span>
+                      {entry.resource && entry.resource !== '-' && (
+                        <span className="font-mono text-[11px] text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-xs">
+                          · {entry.resource}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] break-words">
+                    <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-0.5 break-words">
                       {entry.details}
                     </div>
                   </td>
