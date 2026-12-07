@@ -51,11 +51,11 @@ export function formatMinutesAsHHMM(minutes: number): string {
 export function validationStatusLabel(status: ValidationStatus): string {
   switch (status) {
     case 'approved':
-      return 'Approvato da responsabile';
+      return 'Approvato';
     case 'valid':
-      return 'Validato';
+      return 'Automatico';
     case 'anomalous':
-      return 'Anomalo';
+      return 'Da verificare';
     case 'missing':
       return 'Mancante';
   }

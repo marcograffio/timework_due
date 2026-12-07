@@ -324,6 +324,7 @@ export function SuperadminBackend({
   const [reportEnd, setReportEnd] = useState(monthBounds.end);
   const [logsFilterStart, setLogsFilterStart] = useState('');
   const [logsFilterEnd, setLogsFilterEnd] = useState('');
+  const [logsPage, setLogsPage] = useState(1);
   const [reportEmpId, setReportEmpId] = useState<string>('all');
   const [reportDept, setReportDept] = useState<string>('all');
   const [reportTerminalId, setReportTerminalId] = useState<string>('all');
@@ -4493,6 +4494,14 @@ export function SuperadminBackend({
                 )
                 .sort((a, b) => b.timestampMs - a.timestampMs);
 
+              const logsPageSize = 20;
+              const totalLogPages = Math.ceil(filteredLogsList.length / logsPageSize) || 1;
+              const safeLogsPage = Math.min(logsPage, totalLogPages);
+              const paginatedLogsList = filteredLogsList.slice(
+                (safeLogsPage - 1) * logsPageSize,
+                safeLogsPage * logsPageSize
+              );
+
               return (
             <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] space-y-4">
@@ -4633,7 +4642,7 @@ export function SuperadminBackend({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
-                      {filteredLogsList.map((log) => {
+                      {paginatedLogsList.map((log) => {
                           const sessMeta = sessionByLogId.get(log.id);
                           const status =
                             log.validationStatus || sessMeta?.status || 'valid';
@@ -4642,6 +4651,7 @@ export function SuperadminBackend({
                             sessMeta?.reasons.join(' · ') ||
                             '';
                           const forgotten = isForgottenCloseNote(log.note);
+                          const isManual = log.source === 'admin_manual';
                           return (
                             <tr
                               key={log.id}
@@ -4719,14 +4729,18 @@ export function SuperadminBackend({
                               <td className="py-2.5 px-4 text-xs">
                                 <span
                                   className={`inline-block font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                                    status === 'approved'
-                                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                                      : status === 'anomalous'
-                                        ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
-                                        : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
+                                    isManual
+                                      ? status === 'approved'
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                                      : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
                                   }`}
                                 >
-                                  {validationStatusLabel(status)}
+                                  {isManual
+                                    ? status === 'approved'
+                                      ? 'Approvato'
+                                      : 'Manuale (Da approvare)'
+                                    : 'Automatico'}
                                 </span>
                                 {reasons && (
                                   <div className="text-[11px] text-red-700 dark:text-red-400 max-w-[200px] truncate mt-0.5">
@@ -4753,14 +4767,14 @@ export function SuperadminBackend({
                                     <Pencil className="w-3 h-3" />
                                     Modifica
                                   </button>
-                                  {status !== 'approved' && (
+                                  {isManual && status !== 'approved' && (
                                     <button
                                       type="button"
                                       disabled={resolvingLogKey === log.id}
                                       onClick={() =>
                                         void handleApproveLogs([log.id], log.id)
                                       }
-                                      title="Approva timbratura da responsabile"
+                                      title="Approva timbratura manuale"
                                       className="px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800/50 rounded-md"
                                     >
                                       Approva
