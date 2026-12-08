@@ -213,8 +213,6 @@ export function exportReportCSV(
       'Ferie',
       'Permessi / ROL',
       'Malattia',
-      'Note/Anomalie',
-      'Stato Validazione',
     ]
       .map(escapeCsvCell)
       .join(';')
@@ -242,8 +240,6 @@ export function exportReportCSV(
           row.vacationHours.toFixed(2),
           row.permitHours.toFixed(2),
           row.sickHours.toFixed(2),
-          row.notesAndAnomalies || '-',
-          validationStatusLabel(row.validationStatus),
         ]
           .map(escapeCsvCell)
           .join(';')
@@ -258,8 +254,6 @@ export function exportReportCSV(
         sumVac.toFixed(2),
         sumPerm.toFixed(2),
         sumSick.toFixed(2),
-        '',
-        '',
       ]
         .map(escapeCsvCell)
         .join(';')
@@ -291,8 +285,6 @@ export function exportReportExcel(
     'Ferie',
     'Permessi / ROL',
     'Malattia',
-    'Note/Anomalie',
-    'Stato Validazione',
   ];
   const payrollAoa: (string | number)[][] = [payrollHeader];
   const payrollHeaderIndices: number[] = [0];
@@ -320,8 +312,6 @@ export function exportReportExcel(
         Number(row.vacationHours.toFixed(2)),
         Number(row.permitHours.toFixed(2)),
         Number(row.sickHours.toFixed(2)),
-        row.notesAndAnomalies || '-',
-        validationStatusLabel(row.validationStatus),
       ]);
     }
 
@@ -334,8 +324,6 @@ export function exportReportExcel(
       Number(sumVac.toFixed(2)),
       Number(sumPerm.toFixed(2)),
       Number(sumSick.toFixed(2)),
-      '',
-      '',
     ]);
     payrollAoa.push([]);
   }

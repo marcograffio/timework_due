@@ -110,7 +110,6 @@ import {
   getMonthBounds,
   leaveTypeLabel,
   listDatesInRange,
-  validationStatusLabel,
 } from '../utils/calculations';
 import {
   exportPunchesExcel,
@@ -325,6 +324,10 @@ export function SuperadminBackend({
   const [reportEnd, setReportEnd] = useState(monthBounds.end);
   const [logsFilterStart, setLogsFilterStart] = useState('');
   const [logsFilterEnd, setLogsFilterEnd] = useState('');
+  const [logsFilterEmpId, setLogsFilterEmpId] = useState<string>('all');
+  const [logsDraftStart, setLogsDraftStart] = useState('');
+  const [logsDraftEnd, setLogsDraftEnd] = useState('');
+  const [logsDraftEmpId, setLogsDraftEmpId] = useState<string>('all');
   const [logsPage, setLogsPage] = useState(1);
   const [reportEmpId, setReportEmpId] = useState<string>('all');
   const [reportDept, setReportDept] = useState<string>('all');
@@ -4377,10 +4380,7 @@ export function SuperadminBackend({
                     >
                       <div className="space-y-0.5 min-w-0">
                         <div className="font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                          {formatDateIT(row.date)} · {row.employeeName}{' '}
-                          <span className="font-mono text-slate-500 dark:text-[#B8B0A6] font-normal">
-                            ({row.badgeCode})
-                          </span>
+                          {formatDateIT(row.date)} · {row.employeeName}
                         </div>
                         <div className="text-red-700 dark:text-red-400">{row.notesAndAnomalies}</div>
                       </div>
@@ -4437,7 +4437,8 @@ export function SuperadminBackend({
                 .filter(
                   (log) =>
                     (!logsFilterStart || log.date >= logsFilterStart) &&
-                    (!logsFilterEnd || log.date <= logsFilterEnd)
+                    (!logsFilterEnd || log.date <= logsFilterEnd) &&
+                    (logsFilterEmpId === 'all' || log.employeeId === logsFilterEmpId)
                 )
                 .sort((a, b) => b.timestampMs - a.timestampMs);
 
@@ -4448,6 +4449,13 @@ export function SuperadminBackend({
                 (safeLogsPage - 1) * logsPageSize,
                 safeLogsPage * logsPageSize
               );
+
+              const applyLogsFilter = () => {
+                setLogsFilterStart(logsDraftStart);
+                setLogsFilterEnd(logsDraftEnd);
+                setLogsFilterEmpId(logsDraftEmpId);
+                setLogsPage(1);
+              };
 
               return (
             <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
@@ -4472,42 +4480,77 @@ export function SuperadminBackend({
                   </div>
                 </div>
 
-
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4">
-                  <div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    applyLogsFilter();
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
+                >
+                  <div className="lg:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                      Dipendente
+                    </label>
+                    <select
+                      value={logsDraftEmpId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setLogsDraftEmpId(nextId);
+                        setLogsFilterEmpId(nextId);
+                        setLogsPage(1);
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    >
+                      <option value="all">Tutti i dipendenti</option>
+                      {sortedCompanyEmployees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.lastName} {emp.firstName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="lg:col-span-2">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Periodo Dal
                     </label>
                     <input
                       type="date"
-                      value={logsFilterStart}
+                      value={logsDraftStart}
                       onClick={openNativeDatePicker}
-                      onChange={(e) => setLogsFilterStart(e.target.value)}
+                      onChange={(e) => setLogsDraftStart(e.target.value)}
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div>
+                  <div className="lg:col-span-2">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Periodo Al
                     </label>
                     <input
                       type="date"
-                      value={logsFilterEnd}
+                      value={logsDraftEnd}
                       onClick={openNativeDatePicker}
-                      onChange={(e) => setLogsFilterEnd(e.target.value)}
+                      onChange={(e) => setLogsDraftEnd(e.target.value)}
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+                    >
+                      OK
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         const cur = getMonthBounds();
+                        setLogsDraftStart(cur.start);
+                        setLogsDraftEnd(cur.end);
                         setLogsFilterStart(cur.start);
                         setLogsFilterEnd(cur.end);
+                        setLogsPage(1);
                       }}
-                      className="px-3 py-2 md:py-3 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27]"
+                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
                     >
                       Mese corrente
                     </button>
@@ -4515,27 +4558,40 @@ export function SuperadminBackend({
                       type="button"
                       onClick={() => {
                         const prev = getPreviousMonthBounds();
+                        setLogsDraftStart(prev.start);
+                        setLogsDraftEnd(prev.end);
                         setLogsFilterStart(prev.start);
                         setLogsFilterEnd(prev.end);
+                        setLogsPage(1);
                       }}
-                      className="px-3 py-2 md:py-3 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27]"
+                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
                     >
                       Mese scorso
                     </button>
-                    {(logsFilterStart || logsFilterEnd) && (
+                    {(logsFilterStart ||
+                      logsFilterEnd ||
+                      logsFilterEmpId !== 'all' ||
+                      logsDraftStart ||
+                      logsDraftEnd ||
+                      logsDraftEmpId !== 'all') && (
                       <button
                         type="button"
                         onClick={() => {
+                          setLogsDraftStart('');
+                          setLogsDraftEnd('');
+                          setLogsDraftEmpId('all');
                           setLogsFilterStart('');
                           setLogsFilterEnd('');
+                          setLogsFilterEmpId('all');
+                          setLogsPage(1);
                         }}
-                        className="px-3 py-2 md:py-3 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100"
+                        className="px-3 py-2 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100 whitespace-nowrap"
                       >
-                        Tutte le date
+                        Reset
                       </button>
                     )}
                   </div>
-                </div>
+                </form>
               </div>
 
               {filteredLogsList.length === 0 ? (
@@ -4586,12 +4642,9 @@ export function SuperadminBackend({
                               <td className="py-2.5 px-4 font-mono text-xs text-slate-900 dark:text-[#F5F3EE] tabular-nums">
                                 {formatTimeIT(log.timestampMs)}
                               </td>
-                              <td className="py-2.5 px-4 text-xs">
+                              <td className="py-2.5 px-4 text-xs whitespace-nowrap">
                                 <span className="font-medium text-slate-900 dark:text-[#F5F3EE]">
                                   {log.employeeName}
-                                </span>{' '}
-                                <span className="text-slate-500 dark:text-[#B8B0A6]">
-                                  ({log.badgeCode})
                                 </span>
                               </td>
                               <td className="py-2.5 px-4 text-xs font-semibold">
@@ -4627,7 +4680,10 @@ export function SuperadminBackend({
                               <td className="py-2.5 px-4 text-xs whitespace-nowrap">
                                 <span
                                   className={
-                                    log.geoStatus === 'verified'
+                                    log.geoStatus === 'verified' ||
+                                    (log.geoStatus === 'not_required' &&
+                                      typeof log.distanceMeters === 'number' &&
+                                      log.distanceMeters > 0)
                                       ? 'text-emerald-700 dark:text-emerald-400 font-medium'
                                       : log.geoStatus === 'unavailable'
                                         ? 'text-amber-700 dark:text-amber-400'
@@ -4708,6 +4764,31 @@ export function SuperadminBackend({
                         })}
                     </tbody>
                   </table>
+                </div>
+              )}
+              {totalLogPages > 1 && (
+                <div className="px-5 py-3 border-t border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3 text-xs text-slate-600 dark:text-[#B8B0A6]">
+                  <span className="tabular-nums">
+                    Pagina {safeLogsPage} di {totalLogPages}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safeLogsPage <= 1}
+                      onClick={() => setLogsPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 font-medium rounded-lg border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#F5F3EE] hover:bg-slate-100 dark:hover:bg-[#332D27] disabled:opacity-40"
+                    >
+                      Precedente
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeLogsPage >= totalLogPages}
+                      onClick={() => setLogsPage((p) => Math.min(totalLogPages, p + 1))}
+                      className="px-3 py-1.5 font-medium rounded-lg border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#F5F3EE] hover:bg-slate-100 dark:hover:bg-[#332D27] disabled:opacity-40"
+                    >
+                      Successiva
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -5242,14 +5323,9 @@ export function SuperadminBackend({
             {/* Clean Payroll Daily Preview Table */}
             <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Tracciato Giornaliero Buste Paga (Colonne Consulente del Lavoro)
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
-                    Le righe anomale o mancanti sono evidenziate per la risoluzione e vengono omesse dall’export Excel/CSV finché non vengono approvate o giustificate.
-                  </p>
-                </div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                  Tracciato Giornaliero Buste Paga (Colonne Consulente del Lavoro)
+                </h2>
                 <span className="text-xs font-mono text-slate-600 dark:text-[#B8B0A6] tabular-nums">
                   {cleanReportPayrollRows.length} pulite / {reportPayrollRows.length} totali
                 </span>
@@ -5270,9 +5346,6 @@ export function SuperadminBackend({
                         <th className="py-2.5 px-4 text-right">Ferie</th>
                         <th className="py-2.5 px-4 text-right">Permessi</th>
                         <th className="py-2.5 px-4 text-right">Malattia</th>
-                        <th className="py-2.5 px-4">Note/Anomalie</th>
-                        <th className="py-2.5 px-4">Stato Validazione</th>
-                        <th className="py-2.5 px-4 text-right">Azione</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
@@ -5305,79 +5378,6 @@ export function SuperadminBackend({
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-[#F5F3EE]">
                             {row.sickHours.toFixed(2)}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6] max-w-[240px]">
-                            {isForgottenCloseNote(row.notesAndAnomalies) && (
-                              <span className="inline-block mb-0.5 mr-1.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60">
-                                Chiusura dimenticata
-                              </span>
-                            )}
-                            <span className="block truncate">
-                              {row.notesAndAnomalies || '-'}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <span
-                              className={`inline-block font-semibold px-2 py-0.5 rounded-md ${
-                                row.validationStatus === 'approved'
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                                  : row.validationStatus === 'valid'
-                                    ? 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
-                                    : row.validationStatus === 'anomalous'
-                                      ? 'bg-red-100 dark:bg-red-950/40 text-red-800 dark:text-red-300'
-                                      : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                              }`}
-                            >
-                              {validationStatusLabel(row.validationStatus)}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            {!row.isClean ? (
-                              <div className="inline-flex items-center gap-1">
-                                {row.logIds.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const targetLog = activeLogs.find((l) => l.id === row.logIds[0]);
-                                      if (targetLog) openEditLogModal(targetLog);
-                                    }}
-                                    className="px-2 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 hover:bg-blue-100 rounded"
-                                  >
-                                    Modifica
-                                  </button>
-                                )}
-                                {row.logIds.length > 0 && (
-                                  <button
-                                    type="button"
-                                    disabled={resolvingLogKey === row.id}
-                                    onClick={() =>
-                                      void handleApproveLogs(row.logIds, row.id)
-                                    }
-                                    className="px-2 py-1 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded"
-                                  >
-                                    Approva
-                                  </button>
-                                )}
-                                {row.anomalyKinds.includes('missing_out') && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openCompleteExitForRow(row)}
-                                    className="px-2 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/50 rounded"
-                                  >
-                                    Uscita
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => openLinkLeaveForRow(row)}
-                                  className="px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-[#F5F3EE] bg-slate-100 dark:bg-[#26221E] rounded"
-                                >
-                                  Giustifica
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">Pulito</span>
-                            )}
                           </td>
                         </tr>
                       ))}

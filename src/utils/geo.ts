@@ -211,8 +211,8 @@ export function formatGeoStatusLabel(
   switch (status) {
     case 'verified':
       return typeof distanceMeters === 'number'
-        ? `Verificata (${distanceMeters} m)`
-        : 'GPS Verificato';
+        ? `OK (${distanceMeters} m)`
+        : 'OK';
     case 'admin_override':
       return 'Manuale Admin';
     case 'unavailable':
@@ -220,7 +220,7 @@ export function formatGeoStatusLabel(
     case 'not_required':
     default:
       return typeof distanceMeters === 'number' && distanceMeters > 0
-        ? `Rilevata (${distanceMeters} m)`
+        ? `OK (${distanceMeters} m)`
         : 'Non richiesta';
   }
 }
