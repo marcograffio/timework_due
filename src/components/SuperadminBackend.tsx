@@ -105,6 +105,8 @@ import {
   formatTimeIT,
   getCompanyClosureForWeekday,
   getDefaultRestDays,
+  isAdminModifiedLog,
+  isForgottenCloseNote,
   type CompanyClosuresConfig,
   type LatePenaltyConfig,
   getMonthBounds,
@@ -969,9 +971,6 @@ export function SuperadminBackend({
       ? punchExportEmployeeId
       : 'all';
 
-  const isForgottenCloseNote = (text?: string) =>
-    Boolean(text && text.toLowerCase().includes('chiusura dimenticata'));
-
   const pendingEmployees = useMemo(
     () => employees.filter((e) => e.status === 'pending'),
     [employees]
@@ -1017,7 +1016,8 @@ export function SuperadminBackend({
         leaves,
         startDate,
         safeEnd,
-        latePenaltyConfig
+        latePenaltyConfig,
+        company
       )
     );
     const sessions = allSessions.filter(
@@ -4087,14 +4087,20 @@ export function SuperadminBackend({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    setHistoryFilterStart(historyDraftStart || historyDraftEnd || todayIso);
-                    setHistoryFilterEnd(historyDraftEnd || historyDraftStart || todayIso);
+                    const rawS = historyDraftStart || historyDraftEnd || todayIso;
+                    const rawE = historyDraftEnd || historyDraftStart || todayIso;
+                    const s = rawS <= rawE ? rawS : rawE;
+                    const end = rawE >= rawS ? rawE : rawS;
+                    setHistoryDraftStart(s);
+                    setHistoryDraftEnd(end);
+                    setHistoryFilterStart(s);
+                    setHistoryFilterEnd(end);
                     setHistoryFilterDept(historyDraftDept);
                     setHistoryShowAll(false);
                   }}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
+                  className="flex flex-wrap items-end gap-3 bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
                 >
-                  <div className="lg:col-span-2">
+                  <div className="w-full sm:w-[175px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Dal
                     </label>
@@ -4106,7 +4112,7 @@ export function SuperadminBackend({
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="lg:col-span-2">
+                  <div className="w-full sm:w-[175px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Al
                     </label>
@@ -4118,7 +4124,7 @@ export function SuperadminBackend({
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="lg:col-span-3">
+                  <div className="w-full sm:w-[200px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Reparto
                     </label>
@@ -4140,10 +4146,10 @@ export function SuperadminBackend({
                       ))}
                     </select>
                   </div>
-                  <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2">
+                  <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="submit"
-                      className="px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+                      className="min-h-[38px] px-5 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
                     >
                       OK
                     </button>
@@ -4156,7 +4162,7 @@ export function SuperadminBackend({
                         setHistoryFilterEnd(lastYearSameDateIso);
                         setHistoryShowAll(false);
                       }}
-                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                      className="min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
                     >
                       Anno scorso
                     </button>
@@ -4169,7 +4175,7 @@ export function SuperadminBackend({
                         setHistoryFilterEnd(todayIso);
                         setHistoryShowAll(false);
                       }}
-                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                      className="min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
                     >
                       Ultimi 7 gg
                     </button>
@@ -4183,7 +4189,7 @@ export function SuperadminBackend({
                         setHistoryFilterEnd(prev.end);
                         setHistoryShowAll(false);
                       }}
-                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                      className="min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
                     >
                       Mese scorso
                     </button>
@@ -4909,13 +4915,26 @@ export function SuperadminBackend({
                 (safeLogsPage - 1) * logsPageSize,
                 safeLogsPage * logsPageSize
               );
+              const hasAdminModifiedLogs = paginatedLogsList.some(isAdminModifiedLog);
 
               const applyLogsFilter = () => {
-                setLogsFilterStart(logsDraftStart);
-                setLogsFilterEnd(logsDraftEnd);
+                let nextStart = logsDraftStart;
+                let nextEnd = logsDraftEnd;
+                if (nextStart && nextEnd && nextStart > nextEnd) {
+                  [nextStart, nextEnd] = [nextEnd, nextStart];
+                  setLogsDraftStart(nextStart);
+                  setLogsDraftEnd(nextEnd);
+                }
+                setLogsFilterStart(nextStart);
+                setLogsFilterEnd(nextEnd);
                 setLogsFilterEmpId(logsDraftEmpId);
                 setLogsPage(1);
               };
+
+              const hasPendingLogsFilterChanges =
+                logsDraftStart !== logsFilterStart ||
+                logsDraftEnd !== logsFilterEnd ||
+                logsDraftEmpId !== logsFilterEmpId;
 
               return (
             <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
@@ -4945,9 +4964,9 @@ export function SuperadminBackend({
                     e.preventDefault();
                     applyLogsFilter();
                   }}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
+                  className="flex flex-wrap items-end gap-3 bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
                 >
-                  <div className="lg:col-span-3">
+                  <div className="w-full sm:w-[220px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Dipendente
                     </label>
@@ -4969,7 +4988,7 @@ export function SuperadminBackend({
                       ))}
                     </select>
                   </div>
-                  <div className="lg:col-span-2">
+                  <div className="w-full sm:w-[175px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Periodo Dal
                     </label>
@@ -4981,7 +5000,7 @@ export function SuperadminBackend({
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="lg:col-span-2">
+                  <div className="w-full sm:w-[175px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Periodo Al
                     </label>
@@ -4993,10 +5012,15 @@ export function SuperadminBackend({
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2">
+                  <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
                     <button
-                      type="submit"
-                      className="px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+                      type="button"
+                      onClick={applyLogsFilter}
+                      className={`min-h-[38px] px-5 py-2 text-xs font-semibold text-white rounded-lg active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
+                        hasPendingLogsFilterChanges
+                          ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-500/30'
+                          : 'bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90'
+                      }`}
                     >
                       OK
                     </button>
@@ -5010,7 +5034,7 @@ export function SuperadminBackend({
                         setLogsFilterEnd(cur.end);
                         setLogsPage(1);
                       }}
-                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                      className="min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
                     >
                       Mese corrente
                     </button>
@@ -5024,7 +5048,7 @@ export function SuperadminBackend({
                         setLogsFilterEnd(prev.end);
                         setLogsPage(1);
                       }}
-                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                      className="min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
                     >
                       Mese scorso
                     </button>
@@ -5045,7 +5069,7 @@ export function SuperadminBackend({
                           setLogsFilterEmpId('all');
                           setLogsPage(1);
                         }}
-                        className="px-3 py-2 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100 whitespace-nowrap"
+                        className="min-h-[38px] px-3 py-2 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100 cursor-pointer whitespace-nowrap"
                       >
                         Reset
                       </button>
@@ -5073,6 +5097,9 @@ export function SuperadminBackend({
                         <th className="py-2.5 px-4">Origine / Sync</th>
                         <th className="py-2.5 px-4">Posizione GPS</th>
                         <th className="py-2.5 px-4">Stato</th>
+                        {hasAdminModifiedLogs && (
+                          <th className="py-2.5 px-4">Modifica Admin</th>
+                        )}
                         <th className="py-2.5 px-4 text-right">Azioni</th>
                       </tr>
                     </thead>
@@ -5087,6 +5114,7 @@ export function SuperadminBackend({
                             '';
                           const forgotten = isForgottenCloseNote(log.note);
                           const isManual = log.source === 'admin_manual';
+                          const adminModified = isAdminModifiedLog(log);
                           return (
                             <tr
                               key={log.id}
@@ -5184,6 +5212,24 @@ export function SuperadminBackend({
                                   )}
                                 </div>
                               </td>
+                              {hasAdminModifiedLogs && (
+                                <td className="py-2.5 px-4 text-xs">
+                                  {adminModified ? (
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] w-fit whitespace-nowrap bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60">
+                                        Modificato da Admin
+                                      </span>
+                                      {log.approvedBy && (
+                                        <span className="text-[11px] text-slate-500 dark:text-[#B8B0A6] truncate max-w-[180px]">
+                                          {log.approvedBy}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 dark:text-[#6B635B]">-</span>
+                                  )}
+                                </td>
+                              )}
                               <td className="py-2.5 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
                                   <button

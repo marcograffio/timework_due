@@ -66,7 +66,9 @@ import {
   isBiometricIframeBlocked,
 } from '../utils/biometrics';
 import {
+  buildDailyTimesheetRows,
   buildWorkSessions,
+  computeAutoRolByDateForEmployee,
   computeEmployeeSummary,
   computeLeavePeriodBreakdown,
   contractTypeLabel,
@@ -78,6 +80,8 @@ import {
   formatTimeIT,
   getCompanyClosureForWeekday,
   getMonthBounds,
+  isAdminModifiedLog,
+  isForgottenCloseNote,
   leaveTypeLabel,
   listDatesInRange,
   validationStatusLabel,
@@ -87,7 +91,11 @@ import {
   exportEmployeePunchesCSV,
   exportEmployeePunchesPDF,
   exportPunchesExcel,
+  exportReportCSV,
+  exportReportExcel,
+  exportReportPDF,
 } from '../utils/exports';
+import { formatGeoStatusLabel } from '../utils/geo';
 import {
   enqueueOfflinePunch,
   getOfflineQueue,
@@ -127,7 +135,24 @@ interface EmployeePortalProps {
 }
 
 type AppTab = 'home' | 'history' | 'requests';
-type HistoryFilter = 'all' | 'month' | 'overtime';
+
+function getPreviousMonthBounds(): { start: string; end: string } {
+  const now = new Date();
+  const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+  const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), 1);
+  return { start: formatIsoDate(prevStart), end: formatIsoDate(prevEnd) };
+}
+
+function openNativeDatePicker(e: React.MouseEvent<HTMLInputElement>): void {
+  const input = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+  if (typeof input.showPicker === 'function') {
+    try {
+      input.showPicker();
+    } catch {
+      // ignore on browsers restricting programmatic showPicker
+    }
+  }
+}
 
 const LEAVE_OPTIONS: { value: LeaveType; label: string }[] = [
   { value: 'ferie', label: 'Ferie' },
@@ -239,11 +264,17 @@ export function EmployeePortal({
   onEmployeeUpdated,
 }: EmployeePortalProps) {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
-  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const [logsDraftStart, setLogsDraftStart] = useState('');
+  const [logsDraftEnd, setLogsDraftEnd] = useState('');
+  const [logsFilterStart, setLogsFilterStart] = useState('');
+  const [logsFilterEnd, setLogsFilterEnd] = useState('');
+  const [logsPage, setLogsPage] = useState(1);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [dlStart, setDlStart] = useState(() => getMonthBounds().start);
   const [dlEnd, setDlEnd] = useState(() => getMonthBounds().end);
+  const [dlIncludePunches, setDlIncludePunches] = useState(true);
+  const [dlIncludeTotals, setDlIncludeTotals] = useState(true);
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -495,9 +526,10 @@ export function EmployeePortal({
         leaves,
         monthBounds.start,
         monthBounds.end,
-        latePenaltyConfig
+        latePenaltyConfig,
+        company
       ),
-    [employee, myLogs, leaves, monthBounds, latePenaltyConfig]
+    [employee, myLogs, leaves, monthBounds, latePenaltyConfig, company]
   );
 
   const myLeaves = useMemo(
@@ -507,6 +539,28 @@ export function EmployeePortal({
         .sort((a, b) => b.startDate.localeCompare(a.startDate)),
     [leaves, employee.id]
   );
+
+  const autoRolByDate = useMemo(
+    () =>
+      computeAutoRolByDateForEmployee(
+        employee,
+        sessions,
+        myLeaves.filter((l) => l.status === 'approved'),
+        todayIso,
+        company
+      ),
+    [employee, sessions, myLeaves, todayIso, company]
+  );
+
+  const firstSessionIdByDate = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sessions) {
+      if (!map.has(s.date)) {
+        map.set(s.date, s.id);
+      }
+    }
+    return map;
+  }, [sessions]);
 
   const weekDays = useMemo(() => {
     const base = new Date();
@@ -565,17 +619,23 @@ export function EmployeePortal({
     return getCompanyClosureForWeekday(company, parsed.getDay());
   }, [company, selectedDayIso]);
 
-  const filteredSessions = useMemo(() => {
-    if (historyFilter === 'month') {
-      return sessions.filter(
-        (s) => s.date >= monthBounds.start && s.date <= monthBounds.end
-      );
+  const selectedDayAutoRolHours = autoRolByDate.get(selectedDayIso) ?? 0;
+
+  const sessionByLogId = useMemo(() => {
+    const map = new Map<
+      string,
+      { status: ValidationStatus; reasons: string[] }
+    >();
+    for (const s of sessions) {
+      if (s.inLogId) {
+        map.set(s.inLogId, { status: s.validationStatus, reasons: s.anomalyReasons });
+      }
+      if (s.outLogId) {
+        map.set(s.outLogId, { status: s.validationStatus, reasons: s.anomalyReasons });
+      }
     }
-    if (historyFilter === 'overtime') {
-      return sessions.filter((s) => s.overtimeMinutes > 0);
-    }
-    return sessions;
-  }, [sessions, historyFilter, monthBounds]);
+    return map;
+  }, [sessions]);
 
   const dailyStandardHours = useMemo(
     () => employee.weeklyHours / Math.max(1, employee.workDaysPerWeek),
@@ -1726,6 +1786,22 @@ export function EmployeePortal({
                         </div>
                       ))}
 
+                      {selectedDayAutoRolHours > 0 && (
+                        <div className="px-4 sm:px-5 py-3 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                              Permesso / ROL ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {formatHours(selectedDayAutoRolHours)} h
+                              </span>
+                            </div>
+                          </div>
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                            Automatico
+                          </span>
+                        </div>
+                      )}
+
                       {selectedDayLeaves.map((lv) => (
                           <div
                             key={lv.id}
@@ -1867,54 +1943,53 @@ export function EmployeePortal({
           </div>
         )}
 
-        {/* TAB 2: TIMBRATURE */}
-        {activeTab === 'history' && (
-          <section className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden min-w-0">
-            <div className="px-4 sm:px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h1 className="text-base font-bold text-[#2D251F] dark:text-[#F5F3EE]">
-                  Le Mie Timbrature QR
-                </h1>
-                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums mt-0.5">
-                  {filteredSessions.length} sessioni visualizzate
-                </p>
-              </div>
+        {/* TAB 2: TIMBRATURE (Clone di Storico Timbrature Entrata / Uscita Aziendale) */}
+        {activeTab === 'history' && (() => {
+          const filteredLogsList = myLogs
+            .filter(
+              (log) =>
+                (!logsFilterStart || log.date >= logsFilterStart) &&
+                (!logsFilterEnd || log.date <= logsFilterEnd)
+            )
+            .sort((a, b) => b.timestampMs - a.timestampMs);
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
-                <div className="flex w-full sm:w-auto items-center gap-1 p-1 bg-[#ECECE9] dark:bg-[#26221E] rounded-xl overflow-x-auto max-w-full">
-                  <button
-                    type="button"
-                    onClick={() => setHistoryFilter('all')}
-                    className={`flex-1 sm:flex-none text-center px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      historyFilter === 'all'
-                        ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
-                        : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                    }`}
-                  >
-                    Tutte
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHistoryFilter('month')}
-                    className={`flex-1 sm:flex-none text-center px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      historyFilter === 'month'
-                        ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
-                        : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                    }`}
-                  >
-                    Questo mese
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHistoryFilter('overtime')}
-                    className={`flex-1 sm:flex-none text-center px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      historyFilter === 'overtime'
-                        ? 'bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] shadow-xs'
-                        : 'text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]'
-                    }`}
-                  >
-                    Straordinari
-                  </button>
+          const logsPageSize = 20;
+          const totalLogPages = Math.ceil(filteredLogsList.length / logsPageSize) || 1;
+          const safeLogsPage = Math.min(logsPage, totalLogPages);
+          const paginatedLogsList = filteredLogsList.slice(
+            (safeLogsPage - 1) * logsPageSize,
+            safeLogsPage * logsPageSize
+          );
+          const hasAdminModifiedLogs = paginatedLogsList.some(isAdminModifiedLog);
+
+          const applyLogsFilter = () => {
+            let nextStart = logsDraftStart;
+            let nextEnd = logsDraftEnd;
+            if (nextStart && nextEnd && nextStart > nextEnd) {
+              [nextStart, nextEnd] = [nextEnd, nextStart];
+              setLogsDraftStart(nextStart);
+              setLogsDraftEnd(nextEnd);
+            }
+            setLogsFilterStart(nextStart);
+            setLogsFilterEnd(nextEnd);
+            setLogsPage(1);
+          };
+
+          const hasPendingLogsFilterChanges =
+            logsDraftStart !== logsFilterStart ||
+            logsDraftEnd !== logsFilterEnd;
+
+          return (
+          <section className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl overflow-hidden min-w-0">
+            <div className="px-4 sm:px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-base font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                    Storico Timbrature Entrata / Uscita
+                  </h1>
+                  <span className="text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums">
+                    {filteredLogsList.length} / {myLogs.length} eventi attivi
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -1941,6 +2016,95 @@ export function EmployeePortal({
                   </button>
                 </div>
               </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  applyLogsFilter();
+                }}
+                className="flex flex-wrap items-end gap-3 bg-[#F7F7F5] dark:bg-[#26221E]/70 border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3.5 sm:p-4"
+              >
+                <div className="w-full sm:w-[175px] shrink-0">
+                  <label className="block text-xs font-medium text-[#2D251F] dark:text-[#B8B0A6] mb-1.5">
+                    Periodo Dal
+                  </label>
+                  <input
+                    type="date"
+                    value={logsDraftStart}
+                    onClick={openNativeDatePicker}
+                    onChange={(e) => setLogsDraftStart(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+                  />
+                </div>
+                <div className="w-full sm:w-[175px] shrink-0">
+                  <label className="block text-xs font-medium text-[#2D251F] dark:text-[#B8B0A6] mb-1.5">
+                    Periodo Al
+                  </label>
+                  <input
+                    type="date"
+                    value={logsDraftEnd}
+                    onClick={openNativeDatePicker}
+                    onChange={(e) => setLogsDraftEnd(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+                  />
+                </div>
+                <div className="relative z-10 flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={applyLogsFilter}
+                    className={`min-h-[38px] px-5 py-2 text-xs font-semibold text-white rounded-lg active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
+                      hasPendingLogsFilterChanges
+                        ? 'bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-500/30'
+                        : 'bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90'
+                    }`}
+                  >
+                    OK
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = getMonthBounds();
+                      setLogsDraftStart(cur.start);
+                      setLogsDraftEnd(cur.end);
+                      setLogsFilterStart(cur.start);
+                      setLogsFilterEnd(cur.end);
+                      setLogsPage(1);
+                    }}
+                    className="min-h-[38px] px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
+                  >
+                    Mese corrente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prev = getPreviousMonthBounds();
+                      setLogsDraftStart(prev.start);
+                      setLogsDraftEnd(prev.end);
+                      setLogsFilterStart(prev.start);
+                      setLogsFilterEnd(prev.end);
+                      setLogsPage(1);
+                    }}
+                    className="min-h-[38px] px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] cursor-pointer whitespace-nowrap"
+                  >
+                    Mese scorso
+                  </button>
+                  {(logsFilterStart || logsFilterEnd || logsDraftStart || logsDraftEnd) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogsDraftStart('');
+                        setLogsDraftEnd('');
+                        setLogsFilterStart('');
+                        setLogsFilterEnd('');
+                        setLogsPage(1);
+                      }}
+                      className="min-h-[38px] px-3 py-2 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100 cursor-pointer whitespace-nowrap"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </form>
             </div>
 
             {(() => {
@@ -1954,10 +2118,12 @@ export function EmployeePortal({
               );
             })()}
 
-            {filteredSessions.length === 0 ? (
+            {filteredLogsList.length === 0 ? (
               <div className="p-8 sm:p-10 text-center space-y-3">
                 <p className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-                  Nessuna timbratura trovata
+                  {myLogs.length === 0
+                    ? 'Nessuna timbratura attiva presente nel registro.'
+                    : 'Nessuna timbratura trovata nel periodo selezionato.'}
                 </p>
                 <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
                   Usa il pulsante “Timbra ora” per registrare la tua entrata o uscita.
@@ -1966,175 +2132,309 @@ export function EmployeePortal({
             ) : (
               <>
                 <ul className="md:hidden divide-y divide-[#EFEFED] dark:divide-[#332D27]">
-                  {filteredSessions.map((sess) => (
-                    <li
-                      key={sess.id}
-                      className="px-4 py-3.5 min-h-[64px] flex items-center justify-between gap-3 min-w-0"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] font-mono tabular-nums">
-                          <span>{formatDateIT(sess.date)}</span>
-                          <span className="text-[#D4CFC7] dark:text-[#4A433C]" aria-hidden="true">
-                            ·
+                  {paginatedLogsList.map((log) => {
+                    const sessMeta = sessionByLogId.get(log.id);
+                    const status = log.validationStatus || sessMeta?.status || 'valid';
+                    const reasons =
+                      log.anomalyReason || sessMeta?.reasons.join(' · ') || '';
+                    const forgotten = isForgottenCloseNote(log.note);
+                    const isManual = log.source === 'admin_manual';
+                    const isOfflinePending = offlineLogIds.has(log.id);
+                    const adminModified = isAdminModifiedLog(log);
+
+                    return (
+                      <li
+                        key={log.id}
+                        className={`px-4 py-3.5 space-y-1.5 min-w-0 ${
+                          forgotten ? 'bg-amber-50/50 dark:bg-amber-950/15' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                            <span className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                              {formatDateIT(log.date)}
+                            </span>
+                            <span className="font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                              {formatTimeIT(log.timestampMs)}
+                            </span>
+                            <span
+                              className={`font-sans font-bold ${
+                                log.type === 'IN'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-[#2D251F] dark:text-[#F5F3EE]'
+                              }`}
+                            >
+                              {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-xs font-medium whitespace-nowrap ${
+                              log.geoStatus === 'verified' ||
+                              (log.geoStatus === 'not_required' &&
+                                typeof log.distanceMeters === 'number' &&
+                                log.distanceMeters > 0)
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : log.geoStatus === 'unavailable'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                            }`}
+                          >
+                            {formatGeoStatusLabel(log.geoStatus, log.distanceMeters)}
                           </span>
+                        </div>
+
+                        <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                            {log.employeeName}
+                          </span>
+                          <span>·</span>
+                          <span>{log.terminalName}</span>
+                          <span>·</span>
                           <span>
-                            {formatTimeIT(sess.inTimeMs)} →{' '}
-                            {sess.outTimeMs ? (
-                              formatTimeIT(sess.outTimeMs)
-                            ) : (
-                              <span className="text-emerald-700 dark:text-emerald-400">In corso</span>
-                            )}
+                            {log.source === 'admin_manual'
+                              ? 'Manuale Admin'
+                              : log.source === 'qr_camera'
+                                ? 'Camera QR'
+                                : log.source === 'qr_file'
+                                  ? 'Immagine QR'
+                                  : 'Codice Terminale'}
                           </span>
+                          {log.offlineSynced && (
+                            <span className="text-amber-700 dark:text-amber-400 font-medium">
+                              Sync offline
+                            </span>
+                          )}
                         </div>
-                        <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate">
-                          {sess.inTerminal} ·{' '}
-                          {sess.geoLabel || 'Posizione non richiesta'}
-                        </div>
+
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {sess.isOfflinePending ? (
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#E6A100]/20 text-[#5C4100] dark:text-[#F8D477]">
+                          {isOfflinePending ? (
+                            <span className="inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] bg-[#E6A100]/20 text-[#5C4100] dark:text-[#F8D477]">
                               In attesa di sincronizzazione
                             </span>
                           ) : (
                             <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                                sess.validationStatus === 'approved'
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                                  : sess.validationStatus === 'anomalous'
-                                    ? 'bg-[#D63F34]/15 text-[#9E261E] dark:text-[#FFB4AC]'
-                                    : 'bg-[#F7F7F5] dark:bg-[#26221E] text-[#6B635B] dark:text-[#B8B0A6]'
+                              className={`inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap ${
+                                isManual
+                                  ? status === 'approved'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                                  : forgotten
+                                    ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300'
+                                    : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
                               }`}
                             >
-                              {validationStatusLabel(sess.validationStatus)}
+                              {isManual
+                                ? status === 'approved'
+                                  ? 'Approvato'
+                                  : 'Timbratura modificata'
+                                : forgotten
+                                  ? 'Chiusura dimenticata'
+                                  : 'OK'}
                             </span>
                           )}
-                          {sess.note?.toLowerCase().includes('chiusura dimenticata') && (
-                            <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60">
-                              Chiusura dimenticata
-                            </span>
-                          )}
-                          {sess.anomalyReasons.length > 0 && (
-                            <span className="text-[11px] text-[#9E261E] dark:text-[#FFB4AC] truncate">
-                              {sess.anomalyReasons[0]}
+                          {adminModified && (
+                            <span className="inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60">
+                              Modificato da Admin
                             </span>
                           )}
                         </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="text-sm font-bold font-mono text-[#2D251F] dark:text-[#F5F3EE] tabular-nums">
-                          {formatMinutesAsHHMM(sess.workedMinutes)}
-                        </div>
-                        {sess.overtimeMinutes > 0 && (
-                          <div className="text-xs font-mono text-[#D63F34] tabular-nums">
-                            +{formatMinutesAsHHMM(sess.overtimeMinutes)}
+
+                        {(log.note || reasons) && (
+                          <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] break-words">
+                            {log.note || reasons}
                           </div>
                         )}
-                        {company.latePenaltyEnabled &&
-                          (sess.latePenaltyMinutes ?? 0) > 0 && (
-                            <div className="text-[11px] font-mono text-[#B57B00] dark:text-[#E6A100] tabular-nums">
-                              -{sess.latePenaltyMinutes}m ritardo
-                            </div>
-                          )}
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-xs font-semibold text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E]">
-                        <th className="py-3 px-5">Data</th>
-                        <th className="py-3 px-5">Entrata</th>
-                        <th className="py-3 px-5">Uscita</th>
-                        <th className="py-3 px-5">Terminale</th>
-                        <th className="py-3 px-5">Posizione</th>
-                        <th className="py-3 px-5">Stato Validazione</th>
-                        <th className="py-3 px-5 text-right">Durata</th>
+                      <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E]">
+                        <th className="py-2.5 px-4">Data</th>
+                        <th className="py-2.5 px-4">Ora</th>
+                        <th className="py-2.5 px-4">Dipendente</th>
+                        <th className="py-2.5 px-4">Tipo</th>
+                        <th className="py-2.5 px-4">Terminale</th>
+                        <th className="py-2.5 px-4">Origine / Sync</th>
+                        <th className="py-2.5 px-4">Posizione GPS</th>
+                        <th className="py-2.5 px-4">Stato</th>
+                        {hasAdminModifiedLogs && (
+                          <th className="py-2.5 px-4">Modifica Admin</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EFEFED] dark:divide-[#332D27] text-sm">
-                      {filteredSessions.map((sess) => (
-                        <tr key={sess.id} className="hover:bg-[#F7F7F5] dark:hover:bg-[#26221E]/60">
-                          <td className="py-3 px-5 font-mono text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
-                            {formatDateIT(sess.date)}
-                          </td>
-                          <td className="py-3 px-5 font-mono text-xs text-[#2D251F] dark:text-[#F5F3EE] tabular-nums">
-                            {formatTimeIT(sess.inTimeMs)}
-                          </td>
-                          <td className="py-3 px-5 font-mono text-xs tabular-nums">
-                            {sess.outTimeMs ? (
-                              <span className="text-[#2D251F] dark:text-[#F5F3EE]">
-                                {formatTimeIT(sess.outTimeMs)}
+                      {paginatedLogsList.map((log) => {
+                        const sessMeta = sessionByLogId.get(log.id);
+                        const status = log.validationStatus || sessMeta?.status || 'valid';
+                        const reasons =
+                          log.anomalyReason || sessMeta?.reasons.join(' · ') || '';
+                        const forgotten = isForgottenCloseNote(log.note);
+                        const isManual = log.source === 'admin_manual';
+                        const isOfflinePending = offlineLogIds.has(log.id);
+                        const adminModified = isAdminModifiedLog(log);
+
+                        return (
+                          <tr
+                            key={log.id}
+                            className={
+                              forgotten
+                                ? 'bg-amber-50/50 dark:bg-amber-950/15 hover:bg-amber-50 dark:hover:bg-amber-950/25'
+                                : 'hover:bg-[#F7F7F5] dark:hover:bg-[#26221E]/60'
+                            }
+                          >
+                            <td className="py-2.5 px-4 font-mono text-xs text-[#6B635B] dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
+                              {formatDateIT(log.date)}
+                            </td>
+                            <td className="py-2.5 px-4 font-mono text-xs text-[#2D251F] dark:text-[#F5F3EE] tabular-nums">
+                              {formatTimeIT(log.timestampMs)}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs whitespace-nowrap">
+                              <span className="font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                                {log.employeeName}
                               </span>
-                            ) : (
-                              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                                In corso
+                            </td>
+                            <td className="py-2.5 px-4 text-xs font-semibold">
+                              <span
+                                className={
+                                  log.type === 'IN'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-[#2D251F] dark:text-[#F5F3EE]'
+                                }
+                              >
+                                {log.type === 'IN' ? 'ENTRATA' : 'USCITA'}
                               </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-5 text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[180px]">
-                            {sess.inTerminal}
-                          </td>
-                          <td className="py-3 px-5 text-xs text-[#6B635B] dark:text-[#B8B0A6] whitespace-nowrap">
-                            {sess.geoLabel || 'Non richiesta'}
-                          </td>
-                          <td className="py-3 px-5 text-xs">
-                            {sess.isOfflinePending ? (
-                              <span className="inline-block font-semibold px-2 py-0.5 rounded-md bg-[#E6A100]/20 text-[#5C4100] dark:text-[#F8D477] whitespace-nowrap">
-                                In attesa di sincronizzazione
-                              </span>
-                            ) : (
-                              <div className="space-y-0.5">
-                                <span
-                                  className={`inline-block font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                                    sess.validationStatus === 'approved'
-                                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                                      : sess.validationStatus === 'anomalous'
-                                        ? 'bg-[#D63F34]/15 text-[#9E261E] dark:text-[#FFB4AC]'
-                                        : 'bg-[#F7F7F5] dark:bg-[#26221E] text-[#6B635B] dark:text-[#B8B0A6]'
-                                  }`}
-                                >
-                                  {validationStatusLabel(sess.validationStatus)}
-                                </span>
-                                {sess.note?.toLowerCase().includes('chiusura dimenticata') && (
-                                  <div>
-                                    <span className="inline-block font-bold uppercase tracking-wide text-[10px] px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60 whitespace-nowrap">
-                                      Chiusura dimenticata
-                                    </span>
-                                  </div>
-                                )}
-                                {sess.anomalyReasons.length > 0 && (
-                                  <div className="text-[11px] text-[#9E261E] dark:text-[#FFB4AC] max-w-[220px] truncate">
-                                    {sess.anomalyReasons.join(' · ')}
-                                  </div>
-                                )}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs text-[#6B635B] dark:text-[#B8B0A6]">
+                              {log.terminalName}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs text-[#6B635B] dark:text-[#B8B0A6] whitespace-nowrap">
+                              <div>
+                                {log.source === 'admin_manual'
+                                  ? 'Manuale Admin'
+                                  : log.source === 'qr_camera'
+                                    ? 'Camera QR'
+                                    : log.source === 'qr_file'
+                                      ? 'Immagine QR'
+                                      : 'Codice Terminale'}
                               </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-5 text-right font-mono text-xs text-[#2D251F] dark:text-[#F5F3EE] tabular-nums whitespace-nowrap">
-                            {formatMinutesAsHHMM(sess.workedMinutes)}
-                            {sess.overtimeMinutes > 0 && (
-                              <span className="text-[#D63F34] ml-1.5">
-                                (+{formatMinutesAsHHMM(sess.overtimeMinutes)})
-                              </span>
-                            )}
-                            {company.latePenaltyEnabled &&
-                              (sess.latePenaltyMinutes ?? 0) > 0 && (
-                                <div className="text-[11px] text-[#B57B00] dark:text-[#E6A100]">
-                                  -{sess.latePenaltyMinutes}m ritardo
+                              {log.offlineSynced && (
+                                <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                                  Sync offline
                                 </div>
                               )}
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                            <td className="py-2.5 px-4 text-xs whitespace-nowrap">
+                              <span
+                                className={
+                                  log.geoStatus === 'verified' ||
+                                  (log.geoStatus === 'not_required' &&
+                                    typeof log.distanceMeters === 'number' &&
+                                    log.distanceMeters > 0)
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                    : log.geoStatus === 'unavailable'
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : 'text-[#6B635B] dark:text-[#B8B0A6]'
+                                }
+                              >
+                                {formatGeoStatusLabel(
+                                  log.geoStatus,
+                                  log.distanceMeters
+                                )}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-xs">
+                              {isOfflinePending ? (
+                                <span className="inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] bg-[#E6A100]/20 text-[#5C4100] dark:text-[#F8D477] whitespace-nowrap">
+                                  In attesa di sincronizzazione
+                                </span>
+                              ) : (
+                                <div className="flex flex-col gap-0.5">
+                                  <span
+                                    className={`inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] w-fit whitespace-nowrap ${
+                                      isManual
+                                        ? status === 'approved'
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                                          : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                                        : forgotten
+                                          ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-900 dark:text-amber-300'
+                                          : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6]'
+                                    }`}
+                                  >
+                                    {isManual
+                                      ? status === 'approved'
+                                        ? 'Approvato'
+                                        : 'Timbratura modificata'
+                                      : forgotten
+                                        ? 'Chiusura dimenticata'
+                                        : 'OK'}
+                                  </span>
+                                  {(log.note || reasons) && (
+                                    <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[240px]">
+                                      {log.note || reasons}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            {hasAdminModifiedLogs && (
+                              <td className="py-2.5 px-4 text-xs">
+                                {adminModified ? (
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="inline-block font-semibold px-2 py-0.5 rounded-md text-[11px] w-fit whitespace-nowrap bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60">
+                                      Modificato da Admin
+                                    </span>
+                                    {log.approvedBy && (
+                                      <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[180px]">
+                                        {log.approvedBy}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[#9E958C] dark:text-[#6B635B]">-</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               </>
             )}
+
+            {totalLogPages > 1 && (
+              <div className="px-4 sm:px-5 py-3 border-t border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3 text-xs text-[#6B635B] dark:text-[#B8B0A6]">
+                <span className="tabular-nums">
+                  Pagina {safeLogsPage} di {totalLogPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeLogsPage <= 1}
+                    onClick={() => setLogsPage(Math.max(1, safeLogsPage - 1))}
+                    className="px-3 py-1.5 border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] disabled:opacity-40 cursor-pointer"
+                  >
+                    Precedente
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeLogsPage >= totalLogPages}
+                    onClick={() => setLogsPage(Math.min(totalLogPages, safeLogsPage + 1))}
+                    className="px-3 py-1.5 border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] disabled:opacity-40 cursor-pointer"
+                  >
+                    Successiva
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
-        )}
+          );
+        })()}
 
         {/* TAB 3: RICHIESTE FERIE / PERMESSI */}
         {activeTab === 'requests' && leaveRequestsEnabled && (
@@ -2601,7 +2901,7 @@ export function EmployeePortal({
         </div>
       </nav>
 
-      {/* EPHEMERAL DOWNLOAD PUNCHES MODAL (EXCEL / PDF / CSV) */}
+      {/* EPHEMERAL DOWNLOAD MODAL (TIMBRATURE / TOTALE ORE — IDENTICAL TO COMPANY FILES) */}
       {downloadModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-[#2D251F]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
@@ -2619,11 +2919,8 @@ export function EmployeePortal({
                   id="emp-download-title"
                   className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]"
                 >
-                  Scarica Le Mie Timbrature
+                  Scarica Report e Timbrature
                 </h2>
-                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
-                  Scegli il periodo e scarica direttamente sul dispositivo (nulla viene salvato in app).
-                </p>
               </div>
               <button
                 type="button"
@@ -2636,6 +2933,44 @@ export function EmployeePortal({
             </div>
 
             <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2.5">
+                <label
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border cursor-pointer transition-colors select-none ${
+                    dlIncludePunches
+                      ? 'bg-[#2D251F]/5 dark:bg-[#D63F34]/15 border-[#2D251F] dark:border-[#D63F34]'
+                      : 'bg-[#F7F7F5] dark:bg-[#26221E] border-[#E4E2DD] dark:border-[#332D27]'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={dlIncludePunches}
+                    onChange={(e) => setDlIncludePunches(e.target.checked)}
+                    className="w-4 h-4 accent-[#D63F34] rounded"
+                  />
+                  <span className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                    Timbrature
+                  </span>
+                </label>
+
+                <label
+                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border cursor-pointer transition-colors select-none ${
+                    dlIncludeTotals
+                      ? 'bg-[#2D251F]/5 dark:bg-[#D63F34]/15 border-[#2D251F] dark:border-[#D63F34]'
+                      : 'bg-[#F7F7F5] dark:bg-[#26221E] border-[#E4E2DD] dark:border-[#332D27]'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={dlIncludeTotals}
+                    onChange={(e) => setDlIncludeTotals(e.target.checked)}
+                    className="w-4 h-4 accent-[#D63F34] rounded"
+                  />
+                  <span className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                    Totale Ore
+                  </span>
+                </label>
+              </div>
+
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -2655,11 +2990,9 @@ export function EmployeePortal({
                 <button
                   type="button"
                   onClick={() => {
-                    const now = new Date();
-                    const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0);
-                    const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), 1);
-                    setDlStart(formatIsoDate(prevStart));
-                    setDlEnd(formatIsoDate(prevEnd));
+                    const prev = getPreviousMonthBounds();
+                    setDlStart(prev.start);
+                    setDlEnd(prev.end);
                   }}
                   className="px-3 py-1.5 text-xs font-semibold rounded-lg border bg-[#F7F7F5] dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27]"
                 >
@@ -2689,6 +3022,7 @@ export function EmployeePortal({
                   <input
                     type="date"
                     value={dlStart}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => {
                       const next = e.target.value;
                       setDlStart(next);
@@ -2705,6 +3039,7 @@ export function EmployeePortal({
                     type="date"
                     value={dlEnd}
                     min={dlStart || undefined}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => setDlEnd(e.target.value)}
                     className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
                   />
@@ -2726,69 +3061,185 @@ export function EmployeePortal({
                 );
               })()}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={!dlStart || !dlEnd}
-                  onClick={() => {
-                    const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
-                    exportPunchesExcel(
-                      [employee],
-                      sessions,
-                      dlStart,
-                      safeEnd,
-                      employee.id,
-                      company,
-                      myLeaves
-                    );
-                    setDownloadModalOpen(false);
-                  }}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl transition-colors"
-                >
-                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                  Excel (.xlsx)
-                </button>
-                <button
-                  type="button"
-                  disabled={!dlStart || !dlEnd}
-                  onClick={() => {
-                    const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
-                    exportEmployeePunchesPDF(
-                      company,
-                      employee,
-                      sessions,
-                      dlStart,
-                      safeEnd,
-                      myLeaves
-                    );
-                    setDownloadModalOpen(false);
-                  }}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 disabled:opacity-50 rounded-xl transition-opacity"
-                >
-                  <FileText className="w-4 h-4 shrink-0" />
-                  PDF
-                </button>
-                <button
-                  type="button"
-                  disabled={!dlStart || !dlEnd}
-                  onClick={() => {
-                    const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
-                    exportEmployeePunchesCSV(
-                      employee,
-                      sessions,
-                      dlStart,
-                      safeEnd,
-                      company,
-                      myLeaves
-                    );
-                    setDownloadModalOpen(false);
-                  }}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] disabled:opacity-50 rounded-xl transition-colors"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  CSV
-                </button>
-              </div>
+              {!dlIncludePunches && !dlIncludeTotals && (
+                <p className="text-xs font-medium text-[#D63F34] text-center">
+                  Seleziona almeno una voce (Timbrature o Totale Ore).
+                </p>
+              )}
+
+              {(() => {
+                const canDownload =
+                  Boolean(dlStart && dlEnd) && (dlIncludePunches || dlIncludeTotals);
+                const buildPersonalReportArgs = () => {
+                  const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                  const personalSummary = computeEmployeeSummary(
+                    employee,
+                    myLogs,
+                    leaves,
+                    dlStart,
+                    safeEnd,
+                    latePenaltyConfig,
+                    company
+                  );
+                  const scopedSessions = sessions.filter(
+                    (s) => s.date >= dlStart && s.date <= safeEnd
+                  );
+                  const scopedLeaves = myLeaves.filter(
+                    (l) => l.endDate >= dlStart && l.startDate <= safeEnd
+                  );
+                  const payrollRows = buildDailyTimesheetRows(
+                    [employee],
+                    myLogs,
+                    myLeaves,
+                    dlStart,
+                    safeEnd,
+                    'all',
+                    Date.now(),
+                    latePenaltyConfig,
+                    company
+                  );
+                  return {
+                    safeEnd,
+                    personalSummary,
+                    scopedSessions,
+                    scopedLeaves,
+                    payrollRows,
+                  };
+                };
+
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={!canDownload}
+                      onClick={() => {
+                        const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                        if (dlIncludeTotals) {
+                          const {
+                            personalSummary,
+                            scopedSessions,
+                            scopedLeaves,
+                            payrollRows,
+                          } = buildPersonalReportArgs();
+                          exportReportExcel(
+                            [personalSummary],
+                            scopedSessions,
+                            scopedLeaves,
+                            payrollRows,
+                            dlStart,
+                            safeEnd,
+                            dlIncludePunches
+                              ? {
+                                  includePunchesSheet: true,
+                                  employees: [employee],
+                                  allSessions: sessions,
+                                  selectedEmployeeId: employee.id,
+                                  company,
+                                  allLeaves: myLeaves,
+                                }
+                              : undefined
+                          );
+                        } else {
+                          exportPunchesExcel(
+                            [employee],
+                            sessions,
+                            dlStart,
+                            safeEnd,
+                            employee.id,
+                            company,
+                            myLeaves
+                          );
+                        }
+                        setDownloadModalOpen(false);
+                      }}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl transition-colors"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                      Excel (.xlsx)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canDownload}
+                      onClick={() => {
+                        const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                        if (dlIncludeTotals) {
+                          const { personalSummary, scopedSessions, scopedLeaves } =
+                            buildPersonalReportArgs();
+                          exportReportPDF(
+                            company,
+                            [personalSummary],
+                            scopedSessions,
+                            scopedLeaves,
+                            dlStart,
+                            safeEnd
+                          );
+                        } else {
+                          exportEmployeePunchesPDF(
+                            company,
+                            employee,
+                            sessions,
+                            dlStart,
+                            safeEnd,
+                            myLeaves
+                          );
+                        }
+                        setDownloadModalOpen(false);
+                      }}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] hover:opacity-90 disabled:opacity-50 rounded-xl transition-opacity"
+                    >
+                      <FileText className="w-4 h-4 shrink-0" />
+                      PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canDownload}
+                      onClick={() => {
+                        const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
+                        if (dlIncludeTotals) {
+                          const {
+                            personalSummary,
+                            scopedSessions,
+                            scopedLeaves,
+                            payrollRows,
+                          } = buildPersonalReportArgs();
+                          exportReportCSV(
+                            [personalSummary],
+                            scopedSessions,
+                            payrollRows,
+                            dlStart,
+                            safeEnd,
+                            scopedLeaves,
+                            dlIncludePunches
+                              ? {
+                                  includePunchesForEmployee: {
+                                    employee,
+                                    allSessions: sessions,
+                                    company,
+                                    allLeaves: myLeaves,
+                                  },
+                                }
+                              : undefined
+                          );
+                        } else {
+                          exportEmployeePunchesCSV(
+                            employee,
+                            sessions,
+                            dlStart,
+                            safeEnd,
+                            company,
+                            myLeaves
+                          );
+                        }
+                        setDownloadModalOpen(false);
+                      }}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] disabled:opacity-50 rounded-xl transition-colors"
+                    >
+                      <Download className="w-4 h-4 shrink-0" />
+                      CSV
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>

@@ -199,7 +199,15 @@ export function exportReportCSV(
   payrollRows: DailyPayrollRow[],
   startDate: string,
   endDate: string,
-  leaves: LeaveRequest[] = []
+  leaves: LeaveRequest[] = [],
+  options?: {
+    includePunchesForEmployee?: {
+      employee: Employee;
+      allSessions: WorkSession[];
+      company?: CompanySettings;
+      allLeaves?: LeaveRequest[];
+    };
+  }
 ): void {
   const groups = buildEmployeeGroups(summaries, sessions, payrollRows, leaves);
   const lines: string[] = [];
@@ -260,6 +268,12 @@ export function exportReportCSV(
     );
   }
 
+  if (options?.includePunchesForEmployee) {
+    const { employee, allSessions, company, allLeaves = [] } = options.includePunchesForEmployee;
+    lines.push('');
+    lines.push(...buildEmployeePunchesCsvLines(employee, allSessions, startDate, endDate, company, allLeaves));
+  }
+
   const csvContent = '\uFEFF' + lines.join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   triggerDownload(blob, `report_buste_paga_${startDate}_${endDate}.csv`);
@@ -271,7 +285,15 @@ export function exportReportExcel(
   leaves: LeaveRequest[],
   payrollRows: DailyPayrollRow[],
   startDate: string,
-  endDate: string
+  endDate: string,
+  options?: {
+    includePunchesSheet?: boolean;
+    employees?: Employee[];
+    allSessions?: WorkSession[];
+    selectedEmployeeId?: string;
+    company?: CompanySettings;
+    allLeaves?: LeaveRequest[];
+  }
 ): void {
   const wb = XLSX.utils.book_new();
   const groups = buildEmployeeGroups(summaries, sessions, payrollRows, leaves);
@@ -396,6 +418,19 @@ export function exportReportExcel(
   applyJsonColumnWidths(wsLeaves, leaveRows, 13, 42);
   XLSX.utils.book_append_sheet(wb, wsLeaves, 'Giustificativi Approvati');
 
+  if (options?.includePunchesSheet && options.employees && options.employees.length > 0) {
+    const wsPunches = buildPunchesWorksheet(
+      options.employees,
+      options.allSessions ?? sessions,
+      startDate,
+      endDate,
+      options.selectedEmployeeId ?? 'all',
+      options.company,
+      options.allLeaves ?? leaves
+    );
+    XLSX.utils.book_append_sheet(wb, wsPunches, 'Timbrature');
+  }
+
   const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -442,12 +477,7 @@ function getDayRestMarker(
   return { marker: '', note: '' };
 }
 
-/**
- * Dedicated Excel export containing ONLY employee punch records,
- * formatted cleanly with employee header, days 1..31 on the left,
- * and double entry/exit columns (Entrata 1 / Uscita 1 / Entrata 2 / Uscita 2) across the top.
- */
-export function exportPunchesExcel(
+function buildPunchesWorksheet(
   employees: Employee[],
   sessions: WorkSession[],
   startDate: string,
@@ -455,8 +485,7 @@ export function exportPunchesExcel(
   selectedEmployeeId: string = 'all',
   company?: CompanySettings,
   leaves: LeaveRequest[] = []
-): void {
-  const wb = XLSX.utils.book_new();
+): XLSX.WorkSheet {
   const safeEnd = endDate >= startDate ? endDate : startDate;
   const scopedEmployees = (
     selectedEmployeeId === 'all'
@@ -478,8 +507,6 @@ export function exportPunchesExcel(
   if (scopedEmployees.length === 0) {
     aoa.push(['Nessun dipendente trovato per il filtro selezionato']);
   } else {
-    // Detect max shifts per day across scoped employees so we default cleanly to 2 shifts (double)
-    // and only add a 3rd pair if someone genuinely worked 3+ shifts in the same day.
     let maxDailyShifts = 2;
     const empIds = new Set(scopedEmployees.map((e) => e.id));
     const dayShiftCount = new Map<string, number>();
@@ -590,6 +617,44 @@ export function exportPunchesExcel(
     maxWidth: 46,
     headerRowIndices: headerRows,
   });
+  return ws;
+}
+
+/**
+ * Dedicated Excel export containing ONLY employee punch records,
+ * formatted cleanly with employee header, days 1..31 on the left,
+ * and double entry/exit columns (Entrata 1 / Uscita 1 / Entrata 2 / Uscita 2) across the top.
+ */
+export function exportPunchesExcel(
+  employees: Employee[],
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string,
+  selectedEmployeeId: string = 'all',
+  company?: CompanySettings,
+  leaves: LeaveRequest[] = []
+): void {
+  const wb = XLSX.utils.book_new();
+  const safeEnd = endDate >= startDate ? endDate : startDate;
+  const scopedEmployees = (
+    selectedEmployeeId === 'all'
+      ? employees
+      : employees.filter((e) => e.id === selectedEmployeeId)
+  )
+    .slice()
+    .sort((a, b) =>
+      `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'it')
+    );
+
+  const ws = buildPunchesWorksheet(
+    employees,
+    sessions,
+    startDate,
+    safeEnd,
+    selectedEmployeeId,
+    company,
+    leaves
+  );
   XLSX.utils.book_append_sheet(wb, ws, 'Timbrature');
 
   const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -800,17 +865,14 @@ export function exportReportPDF(
   doc.save(`report_presenze_${startDate}_${endDate}.pdf`);
 }
 
-/**
- * Ephemeral CSV download of an employee's punches for a selected date range (nothing persisted).
- */
-export function exportEmployeePunchesCSV(
+function buildEmployeePunchesCsvLines(
   employee: Employee,
   sessions: WorkSession[],
   startDate: string,
   endDate: string,
   company?: CompanySettings,
   leaves: LeaveRequest[] = []
-): void {
+): string[] {
   const safeEnd = endDate >= startDate ? endDate : startDate;
   const days = listDatesInRange(startDate, safeEnd, 366);
   const empSessions = sessions
@@ -906,6 +968,30 @@ export function exportEmployeePunchesCSV(
       .join(';')
   );
 
+  return lines;
+}
+
+/**
+ * Ephemeral CSV download of an employee's punches for a selected date range (nothing persisted).
+ */
+export function exportEmployeePunchesCSV(
+  employee: Employee,
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string,
+  company?: CompanySettings,
+  leaves: LeaveRequest[] = []
+): void {
+  const safeEnd = endDate >= startDate ? endDate : startDate;
+  const empName = `${employee.lastName} ${employee.firstName}`.trim();
+  const lines = buildEmployeePunchesCsvLines(
+    employee,
+    sessions,
+    startDate,
+    safeEnd,
+    company,
+    leaves
+  );
   const csvContent = '\uFEFF' + lines.join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const slug = empName.toLowerCase().replace(/[^a-z0-9]+/g, '_');

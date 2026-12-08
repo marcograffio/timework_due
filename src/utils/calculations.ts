@@ -559,8 +559,116 @@ export function buildWorkSessions(
 }
 
 /**
+ * Calcola automaticamente le ore di Permesso / ROL per ogni giornata passata già conclusa (< todayIso)
+ * in cui il dipendente ha lavorato con timbrature chiuse e validate ma per meno delle ore giornaliere
+ * da contratto (al netto di eventuali chiusure parziali e giustificativi già approvati).
+ */
+export function computeAutoRolByDateForEmployee(
+  employee: Employee,
+  empSessions: WorkSession[],
+  approvedLeaves: LeaveRequest[],
+  todayIso: string,
+  companyClosures?: CompanyClosuresConfig
+): Map<string, number> {
+  const result = new Map<string, number>();
+  const dailyStdMinutes = Math.round(
+    (employee.weeklyHours / Math.max(1, employee.workDaysPerWeek)) * 60
+  );
+  if (dailyStdMinutes <= 0) return result;
+
+  const sessionsByDate = new Map<string, WorkSession[]>();
+  for (const s of empSessions) {
+    if (s.employeeId !== employee.id) continue;
+    if (s.date >= todayIso) continue;
+    if (s.date < employee.hireDate) continue;
+    if (employee.contractEndDate && s.date > employee.contractEndDate) continue;
+    const arr = sessionsByDate.get(s.date) ?? [];
+    arr.push(s);
+    sessionsByDate.set(s.date, arr);
+  }
+  if (sessionsByDate.size === 0) return result;
+
+  const approvedLeaveByDate = new Map<
+    string,
+    { paidHours: number; hasRiposo: boolean }
+  >();
+  for (const lv of approvedLeaves) {
+    if (lv.employeeId !== employee.id || lv.status !== 'approved') continue;
+    const alloc = allocateLeaveHoursByDate(
+      lv,
+      employee,
+      lv.startDate,
+      lv.endDate,
+      companyClosures
+    );
+    for (const [iso, hrs] of alloc) {
+      const cur = approvedLeaveByDate.get(iso) ?? { paidHours: 0, hasRiposo: false };
+      if (lv.type === 'riposo') {
+        cur.hasRiposo = true;
+      } else {
+        cur.paidHours += hrs;
+      }
+      approvedLeaveByDate.set(iso, cur);
+    }
+  }
+
+  const hasCompanyClosures =
+    Boolean(companyClosures?.closureFullDays?.length) ||
+    Boolean(companyClosures?.closureHalfDays?.length);
+
+  const restSet = new Set(
+    employee.variableRestDays
+      ? []
+      : Array.isArray(employee.restDays) && employee.restDays.length > 0
+        ? employee.restDays
+        : getDefaultRestDays(employee.workDaysPerWeek)
+  );
+
+  for (const [dateIso, daySessions] of sessionsByDate) {
+    // Richiede tutte le timbrature del giorno chiuse e validate/approvate
+    if (daySessions.some((s) => s.isOpen || s.validationStatus === 'anomalous')) {
+      continue;
+    }
+
+    const dayWorkedMin = daySessions.reduce((acc, s) => acc + s.workedMinutes, 0);
+    if (dayWorkedMin <= 0) continue;
+
+    const dObj = new Date(`${dateIso}T00:00:00`);
+    if (Number.isNaN(dObj.getTime())) continue;
+    const weekday = dObj.getDay();
+
+    const closure = getCompanyClosureForWeekday(companyClosures, weekday);
+    const leaveInfo = approvedLeaveByDate.get(dateIso);
+
+    if (closure === 'full' || leaveInfo?.hasRiposo) continue;
+    if (!hasCompanyClosures && !employee.variableRestDays && restSet.has(weekday)) {
+      continue;
+    }
+
+    const targetMinutes =
+      closure === 'half' ? Math.round(dailyStdMinutes * 0.5) : dailyStdMinutes;
+    const coveredMinutes = Math.round((leaveInfo?.paidHours ?? 0) * 60);
+    const shortfallMin = targetMinutes - dayWorkedMin - coveredMinutes;
+    if (shortfallMin <= 0) continue;
+
+    const targetHours = Number((targetMinutes / 60).toFixed(2));
+    const workedHours = Number((dayWorkedMin / 60).toFixed(2));
+    const coveredHours = Number((coveredMinutes / 60).toFixed(2));
+    const autoRolHours = Number(
+      Math.max(0, targetHours - workedHours - coveredHours).toFixed(2)
+    );
+    if (autoRolHours > 0) {
+      result.set(dateIso, autoRolHours);
+    }
+  }
+
+  return result;
+}
+
+/**
  * Computes comprehensive contractual accruals & balances for an employee:
  * Only validated/approved closed sessions feed contractual worked hours & accruals.
+ * Automatically accounts for ROL shortfall hours on completed past days worked below daily target.
  */
 export function computeEmployeeSummary(
   employee: Employee,
@@ -568,11 +676,13 @@ export function computeEmployeeSummary(
   allLeaves: LeaveRequest[],
   startDate: string,
   endDate: string,
-  latePenaltyConfig?: LatePenaltyConfig
+  latePenaltyConfig?: LatePenaltyConfig,
+  companyClosures?: CompanyClosuresConfig
 ): EmployeePeriodSummary {
   const empMap = new Map<string, Employee>([[employee.id, employee]]);
   const empAllLogs = allLogs.filter((l) => l.employeeId === employee.id);
   const allSessions = buildWorkSessions(empAllLogs, empMap, Date.now(), latePenaltyConfig);
+  const todayIso = formatIsoDate(new Date());
 
   const isValidatedSession = (s: WorkSession) =>
     !s.isOpen && (s.validationStatus === 'valid' || s.validationStatus === 'approved');
@@ -619,21 +729,42 @@ export function computeEmployeeSummary(
     (r) => r.endDate >= startDate && r.startDate <= endDate
   );
 
+  const autoRolByDate = computeAutoRolByDateForEmployee(
+    employee,
+    allSessions,
+    approvedLeavesAll,
+    todayIso,
+    companyClosures
+  );
+  let autoRolAllHours = 0;
+  let autoRolPeriodHours = 0;
+  for (const [iso, hrs] of autoRolByDate) {
+    autoRolAllHours += hrs;
+    if (iso >= startDate && iso <= endDate) {
+      autoRolPeriodHours += hrs;
+    }
+  }
+  autoRolAllHours = Number(autoRolAllHours.toFixed(2));
+  autoRolPeriodHours = Number(autoRolPeriodHours.toFixed(2));
+
   const sumHours = (items: LeaveRequest[], type: LeaveType) =>
     items.filter((i) => i.type === type).reduce((acc, i) => acc + i.hours, 0);
 
   const vacationTakenAll = sumHours(approvedLeavesAll, 'ferie');
-  const permitTakenAll = sumHours(approvedLeavesAll, 'permesso');
+  const permitTakenAll = Number((sumHours(approvedLeavesAll, 'permesso') + autoRolAllHours).toFixed(2));
+  const permitTakenPeriod = Number((sumHours(approvedLeavesPeriod, 'permesso') + autoRolPeriodHours).toFixed(2));
   const sickPeriod = sumHours(approvedLeavesPeriod, 'malattia');
   const injuryPeriod = sumHours(approvedLeavesPeriod, 'infortunio');
   const congedoPeriod = sumHours(approvedLeavesPeriod, 'congedo');
 
-  const paidLeaveAll = approvedLeavesAll
-    .filter((r) => r.type !== 'riposo')
-    .reduce((acc, r) => acc + r.hours, 0);
-  const paidLeavePeriod = approvedLeavesPeriod
-    .filter((r) => r.type !== 'riposo')
-    .reduce((acc, r) => acc + r.hours, 0);
+  const paidLeaveAll =
+    approvedLeavesAll
+      .filter((r) => r.type !== 'riposo')
+      .reduce((acc, r) => acc + r.hours, 0) + autoRolAllHours;
+  const paidLeavePeriod =
+    approvedLeavesPeriod
+      .filter((r) => r.type !== 'riposo')
+      .reduce((acc, r) => acc + r.hours, 0) + autoRolPeriodHours;
 
   // Contractual accrual rates per hour developed (standard Italian CCNL proportional logic)
   const annualContractHours = Math.max(1, employee.weeklyHours * 52);
@@ -666,7 +797,7 @@ export function computeEmployeeSummary(
     vacationAccruedTotalHours,
     permitAccruedTotalHours,
     vacationTakenHours: sumHours(approvedLeavesPeriod, 'ferie'),
-    permitTakenHours: sumHours(approvedLeavesPeriod, 'permesso'),
+    permitTakenHours: permitTakenPeriod,
     vacationBalanceHours,
     vacationBalanceDays: dailyStandardHours > 0 ? vacationBalanceHours / dailyStandardHours : 0,
     permitBalanceHours,
@@ -701,7 +832,7 @@ function allocateLeaveHoursByDate(
   const effEnd = leave.endDate < rangeEnd ? leave.endDate : rangeEnd;
   if (effEnd < effStart) return result;
 
-  const allLeaveDays = listDatesInRange(leave.startDate, leave.endDate, 120);
+  const allLeaveDays = listDatesInRange(leave.startDate, leave.endDate, 366);
   if (allLeaveDays.length === 0) return result;
 
   if (leave.type === 'riposo') {
@@ -779,9 +910,9 @@ export function buildDailyTimesheetRows(
   for (const emp of employees) {
     if (emp.status === 'suspended') continue;
 
-    const empSessions = sessions.filter(
+    const allEmpSessions = sessions.filter((s) => s.employeeId === emp.id);
+    const empSessions = allEmpSessions.filter(
       (s) =>
-        s.employeeId === emp.id &&
         s.date >= startDate &&
         s.date <= endDate &&
         (terminalFilterId === 'all' ||
@@ -789,12 +920,18 @@ export function buildDailyTimesheetRows(
           s.outTerminalId === terminalFilterId)
     );
 
-    const empApprovedLeaves = leaves.filter(
-      (l) =>
-        l.employeeId === emp.id &&
-        l.status === 'approved' &&
-        l.endDate >= startDate &&
-        l.startDate <= endDate
+    const allEmpApprovedLeaves = leaves.filter(
+      (l) => l.employeeId === emp.id && l.status === 'approved'
+    );
+    const empApprovedLeaves = allEmpApprovedLeaves.filter(
+      (l) => l.endDate >= startDate && l.startDate <= endDate
+    );
+    const autoRolByDate = computeAutoRolByDateForEmployee(
+      emp,
+      allEmpSessions,
+      allEmpApprovedLeaves,
+      todayIso,
+      companyClosures
     );
     const empPendingLeaves = leaves.filter(
       (l) =>
@@ -1032,6 +1169,12 @@ export function buildDailyTimesheetRows(
         finalStatus = 'approved';
       }
 
+      const autoRolHours =
+        daySessions.length > 0 ? (autoRolByDate.get(d.iso) ?? 0) : 0;
+      if (autoRolHours > 0) {
+        notesList.push(`ROL automatico (${autoRolHours.toFixed(2).replace('.', ',')}h)`);
+      }
+
       rows.push({
         id: `${emp.id}_${d.iso}`,
         employeeId: emp.id,
@@ -1044,7 +1187,7 @@ export function buildDailyTimesheetRows(
         ordinaryHours: Number((ordinaryMin / 60).toFixed(2)),
         overtimeHours: Number((overtimeMin / 60).toFixed(2)),
         vacationHours: Number((dayLeaves?.ferie ?? 0).toFixed(2)),
-        permitHours: Number((dayLeaves?.permesso ?? 0).toFixed(2)),
+        permitHours: Number(((dayLeaves?.permesso ?? 0) + autoRolHours).toFixed(2)),
         sickHours: Number(((dayLeaves?.malattia ?? 0) + (dayLeaves?.infortunio ?? 0)).toFixed(2)),
         injuryHours: Number((dayLeaves?.infortunio ?? 0).toFixed(2)),
         congedoHours: Number((dayLeaves?.congedo ?? 0).toFixed(2)),
@@ -1061,3 +1204,17 @@ export function buildDailyTimesheetRows(
 
   return rows.sort((a, b) => b.date.localeCompare(a.date) || a.employeeName.localeCompare(b.employeeName));
 }
+
+export function isForgottenCloseNote(text?: string): boolean {
+  return Boolean(text && text.toLowerCase().includes('chiusura dimenticata'));
+}
+
+export function isAdminModifiedLog(log: AttendanceLog): boolean {
+  if (log.source === 'admin_manual') return true;
+  if (log.updatedAt) return true;
+  if (log.approvedBy && log.approvedBy.trim().length > 0) return true;
+  const note = (log.note || '').toLowerCase();
+  if (note.includes('corretto da') || note.includes('[approvato da')) return true;
+  return false;
+}
+
