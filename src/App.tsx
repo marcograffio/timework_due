@@ -1470,10 +1470,39 @@ function AppContent() {
     return () => unsub();
   }, [authReady, user, isEmailVerified, biometricLocked, myEmployee?.companyId]);
 
-  const effectiveEmployeeCompany = useMemo<CompanySettings>(
-    () => (employeeCompanyDoc ? { ...company, ...employeeCompanyDoc } : company),
-    [company, employeeCompanyDoc]
-  );
+  const effectiveEmployeeCompany = useMemo<CompanySettings>(() => {
+    const matchingTenant = myEmployee?.companyId
+      ? companies.find((c) => c.id === myEmployee.companyId)
+      : undefined;
+    return {
+      ...company,
+      ...(matchingTenant
+        ? {
+            companyName: matchingTenant.companyName || company.companyName,
+            ragioneSociale: matchingTenant.ragioneSociale || company.ragioneSociale,
+            closureFullDays: matchingTenant.closureFullDays ?? company.closureFullDays,
+            closureHalfDays: matchingTenant.closureHalfDays ?? company.closureHalfDays,
+            leaveRequestsEnabled:
+              matchingTenant.leaveRequestsEnabled ?? company.leaveRequestsEnabled,
+            leavePermitMode: matchingTenant.leavePermitMode ?? company.leavePermitMode,
+            leaveVacationMode:
+              matchingTenant.leaveVacationMode ?? company.leaveVacationMode,
+            leavePermitStepHours:
+              matchingTenant.leavePermitStepHours ?? company.leavePermitStepHours,
+            leaveAutoExcludeRestDays:
+              matchingTenant.leaveAutoExcludeRestDays ??
+              company.leaveAutoExcludeRestDays,
+            gpsRandomCodeEnabled:
+              matchingTenant.gpsRandomCodeEnabled ?? company.gpsRandomCodeEnabled,
+            totpCheckEnabled:
+              matchingTenant.totpCheckEnabled ?? company.totpCheckEnabled,
+            dynamicQrReaderEnabled:
+              matchingTenant.dynamicQrReaderEnabled ?? company.dynamicQrReaderEnabled,
+          }
+        : {}),
+      ...(employeeCompanyDoc || {}),
+    };
+  }, [company, companies, myEmployee?.companyId, employeeCompanyDoc]);
 
   const currentSelectedCompany = useMemo<CompanyTenant | null>(() => {
     if (!selectedCompany) return null;

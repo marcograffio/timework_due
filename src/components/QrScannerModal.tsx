@@ -4,8 +4,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Camera,
-  ImageUp,
-  KeyRound,
   Loader2,
   Lock,
   MapPin,
@@ -94,7 +92,6 @@ export function QrScannerModal({
   const rawId = useId().replace(/:/g, '');
   const readerId = `qr_reader_${rawId}`;
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gpsCheckSeqRef = useRef(0);
 
   const [step, setStep] = useState<'scan' | 'totp'>('scan');
@@ -103,7 +100,6 @@ export function QrScannerModal({
 
   const [cameraError, setCameraError] = useState<string>('');
   const [cameraActive, setCameraActive] = useState(false);
-  const [manualCode, setManualCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -372,7 +368,7 @@ export function QrScannerModal({
     } catch (err) {
       setCameraActive(false);
       setCameraError(
-        'Fotocamera non disponibile o permesso negato. Puoi caricare un’immagine QR o inserire il codice terminale qui sotto.'
+        'Fotocamera non disponibile o permesso negato. Verifica i permessi della fotocamera nel browser e riprova.'
       );
       console.warn('Camera start warning:', err);
     }
@@ -408,7 +404,6 @@ export function QrScannerModal({
       setStep('scan');
       setSelectedTerminal(null);
       setTotpCode('');
-      setManualCode('');
       setNote('');
       setValidationError('');
       setCameraError('');
@@ -478,34 +473,7 @@ export function QrScannerModal({
     return () => clearInterval(interval);
   }, [open, step, requireGpsRandomCode, generatedRandomCode, gpsCodeExpiresAtMs]);
 
-  const handleFileUpload = async (e: React.FormEvent<HTMLInputElement>) => {
-    const target = e.currentTarget;
-    const file = target.files?.[0];
-    if (!file) return;
-    setValidationError('');
-    try {
-      await stopCamera();
-      const tempId = `${readerId}_file`;
-      const tempEl = document.getElementById(tempId);
-      if (!tempEl) return;
-      const fileScanner = new Html5Qrcode(tempId);
-      const result = await fileScanner.scanFile(file, false);
-      fileScanner.clear();
-      await handleQrResolved(result, 'qr_file');
-    } catch {
-      setValidationError(
-        'Impossibile leggere un QR Code valido dall’immagine selezionata.'
-      );
-    } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
 
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualCode.trim()) return;
-    await handleQrResolved(manualCode.trim(), 'qr_code_manual');
-  };
 
   /**
    * Step 2 submission:
@@ -699,7 +667,6 @@ export function QrScannerModal({
         isMockGps: false,
       });
 
-      setManualCode('');
       setTotpCode('');
       setNote('');
       setSelectedTerminal(null);
@@ -740,18 +707,14 @@ export function QrScannerModal({
               {nextPunchType === 'IN'
                 ? requireDisplayTotp
                   ? 'Timbratura Entrata · QR + Display Sede'
-                  : requireGpsRandomCode
-                    ? 'Timbratura Entrata · QR + GPS + Codice'
-                    : 'Timbratura Entrata · Scansione QR'
+                  : 'Timbratura Entrata · Scansione QR'
                 : requireDisplayTotp
                   ? 'Timbratura Uscita · QR + Display Sede'
-                  : requireGpsRandomCode
-                    ? 'Timbratura Uscita · QR + GPS + Codice'
-                    : 'Timbratura Uscita · Scansione QR'}
+                  : 'Timbratura Uscita · Scansione QR'}
             </h3>
             <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
               {step === 'scan'
-                ? 'Passaggio 1 di 2: inquadra il QR Code fisso della sede'
+                ? 'Inquadra il QR Code fisso della sede con la fotocamera'
                 : requireDisplayTotp
                   ? 'Passaggio 2 di 2: inserisci il codice TOTP a 6 cifre e conferma'
                   : requireGpsRandomCode
@@ -803,7 +766,6 @@ export function QrScannerModal({
             <>
               <div className="relative rounded-2xl border border-[#E4E2DD] dark:border-[#332D27] bg-[#2D251F] overflow-hidden min-h-[220px] flex items-center justify-center">
                 <div id={readerId} className="w-full" />
-                <div id={`${readerId}_file`} className="hidden" />
                 {!cameraActive && !cameraError && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[#E5E5E4] text-xs">
                     <Camera className="w-6 h-6" />
@@ -830,45 +792,6 @@ export function QrScannerModal({
                   {validationError}
                 </div>
               )}
-
-              <div className="pt-3 border-t border-[#E4E2DD] dark:border-[#332D27] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">
-                    Alternative al lettore camera
-                  </span>
-                  <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl cursor-pointer transition-colors whitespace-nowrap shrink-0">
-                    <ImageUp className="w-3.5 h-3.5" />
-                    Carica immagine QR
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                <form onSubmit={handleManualSubmit} className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <KeyRound className="w-4 h-4 text-[#6B635B] dark:text-[#B8B0A6] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={manualCode}
-                      onChange={(e) => setManualCode(e.target.value)}
-                      placeholder="Codice terminale (es. QR-INGRESSO-01)"
-                      className="w-full min-h-[44px] pl-9 pr-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={!manualCode.trim()}
-                    className="min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap shrink-0"
-                  >
-                    Avanti
-                  </button>
-                </form>
-              </div>
             </>
           ) : (
             <form onSubmit={handleConfirmTotpAndPunch} className="space-y-4">

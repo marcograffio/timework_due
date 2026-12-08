@@ -68,8 +68,8 @@ import {
 import {
   buildWorkSessions,
   computeEmployeeSummary,
+  computeLeavePeriodBreakdown,
   contractTypeLabel,
-  countCalendarDays,
   formatCompanyClosuresSummary,
   formatDateIT,
   formatHours,
@@ -77,7 +77,6 @@ import {
   formatMinutesAsHHMM,
   formatTimeIT,
   getCompanyClosureForWeekday,
-  getDefaultRestDays,
   getMonthBounds,
   leaveTypeLabel,
   listDatesInRange,
@@ -307,26 +306,20 @@ export function EmployeePortal({
   const [leaveType, setLeaveType] = useState<LeaveType>('ferie');
   const [startDate, setStartDate] = useState(todayIso);
   const [endDate, setEndDate] = useState(todayIso);
-  const [excludedDates, setExcludedDates] = useState<string[]>(() => {
-    if (!leaveAutoExcludeRest || employee.variableRestDays) return [];
-    const fixed = Array.isArray(employee.restDays) && employee.restDays.length > 0
-      ? employee.restDays
-      : getDefaultRestDays(employee.workDaysPerWeek);
-    return listDatesInRange(todayIso, todayIso)
-      .filter((d) => fixed.includes(d.weekday))
-      .map((d) => d.iso);
-  });
-  const [extraRestCount, setExtraRestCount] = useState(0);
-  const [customRestHours, setCustomRestHours] = useState('0');
   const [permitTimeFrom, setPermitTimeFrom] = useState('');
   const [permitTimeTo, setPermitTimeTo] = useState('');
-  const [hours, setHours] = useState(() =>
-    String(
-      Number(
-        (employee.weeklyHours / Math.max(1, employee.workDaysPerWeek)).toFixed(2)
-      )
-    )
-  );
+  const [hours, setHours] = useState(() => {
+    const dailyH = employee.weeklyHours / Math.max(1, employee.workDaysPerWeek);
+    return String(
+      computeLeavePeriodBreakdown(
+        todayIso,
+        todayIso,
+        dailyH,
+        company,
+        leaveAutoExcludeRest
+      ).computedHours
+    );
+  });
   const [protocolCode, setProtocolCode] = useState('');
   const [notes, setNotes] = useState('');
   const [submittingLeave, setSubmittingLeave] = useState(false);
@@ -597,24 +590,23 @@ export function EmployeePortal({
 
   const effectiveEndDateForCalc = isHourlyPermitMode ? startDate : endDate;
 
-  const calendarDaysInRange = useMemo(
-    () => countCalendarDays(startDate, effectiveEndDateForCalc),
-    [startDate, effectiveEndDateForCalc]
+  const leaveBreakdown = useMemo(
+    () =>
+      computeLeavePeriodBreakdown(
+        startDate,
+        effectiveEndDateForCalc,
+        dailyStandardHours,
+        company,
+        leaveAutoExcludeRest
+      ),
+    [
+      startDate,
+      effectiveEndDateForCalc,
+      dailyStandardHours,
+      company,
+      leaveAutoExcludeRest,
+    ]
   );
-
-  const rangeDates = useMemo(
-    () => listDatesInRange(startDate, effectiveEndDateForCalc, 45),
-    [startDate, effectiveEndDateForCalc]
-  );
-
-  const effectiveRestCount =
-    rangeDates.length > 0
-      ? excludedDates.filter(
-          (iso) => iso >= startDate && iso <= effectiveEndDateForCalc
-        ).length
-      : Math.min(calendarDaysInRange, extraRestCount);
-
-  const workingDaysInRange = Math.max(0, calendarDaysInRange - effectiveRestCount);
 
   const snapPermitHours = (val: number): number => {
     if (!Number.isFinite(val) || val <= 0) return 0;
@@ -639,61 +631,35 @@ export function EmployeePortal({
     return snapPermitHours(diffMin / 60);
   };
 
-  const syncHoursFromCounts = (calDays: number, restCnt: number, subHours = 0) => {
-    const workDays = Math.max(0, calDays - restCnt);
-    const baseH = workDays * dailyStandardHours;
-    const finalH = Math.max(0, baseH - subHours);
-    setHours(finalH > 0 ? String(Number(finalH.toFixed(2))) : '0');
-  };
-
   const handleLeaveTypeChange = (nextType: LeaveType) => {
     setLeaveType(nextType);
     setLeaveFormError(null);
     setPermitTimeFrom('');
     setPermitTimeTo('');
-    setCustomRestHours('0');
 
     if (nextType === 'riposo') {
       const normalizedEnd = endDate < startDate ? startDate : endDate;
       setEndDate(normalizedEnd);
-      setExcludedDates([]);
-      setExtraRestCount(0);
       setHours('0');
       return;
     }
 
     if (nextType === 'permesso' && leavePermitMode === 'hours_only') {
       setEndDate(startDate);
-      setExcludedDates([]);
-      setExtraRestCount(0);
       setHours(String(snapPermitHours(Math.min(4, dailyStandardHours))));
       return;
     }
 
     const normalizedEnd = endDate < startDate ? startDate : endDate;
     setEndDate(normalizedEnd);
-    const calDays = countCalendarDays(startDate, normalizedEnd);
-    const nextRange = listDatesInRange(startDate, normalizedEnd, 45);
-    if (nextRange.length > 0) {
-      let nextExcluded: string[] = [];
-      if (leaveAutoExcludeRest && !employee.variableRestDays) {
-        const fixed = Array.isArray(employee.restDays) && employee.restDays.length > 0
-          ? employee.restDays
-          : getDefaultRestDays(employee.workDaysPerWeek);
-        nextExcluded = nextRange
-          .filter((d) => fixed.includes(d.weekday))
-          .map((d) => d.iso);
-      }
-      setExcludedDates(nextExcluded);
-      syncHoursFromCounts(calDays, nextExcluded.length, 0);
-    } else {
-      setExcludedDates([]);
-      const approxRests = leaveAutoExcludeRest
-        ? Math.round((calDays / 7) * Math.max(0, 7 - employee.workDaysPerWeek))
-        : 0;
-      setExtraRestCount(approxRests);
-      syncHoursFromCounts(calDays, approxRests, 0);
-    }
+    const nextBreakdown = computeLeavePeriodBreakdown(
+      startDate,
+      normalizedEnd,
+      dailyStandardHours,
+      company,
+      leaveAutoExcludeRest
+    );
+    setHours(String(nextBreakdown.computedHours));
   };
 
   const handleDateChange = (nextStart: string, nextEnd: string) => {
@@ -707,64 +673,17 @@ export function EmployeePortal({
     setStartDate(nextStart);
     setEndDate(normalizedEnd);
     if (isRiposoType) {
-      setExcludedDates([]);
-      setExtraRestCount(0);
       setHours('0');
       return;
     }
-    const calDays = countCalendarDays(nextStart, normalizedEnd);
-    const nextRange = listDatesInRange(nextStart, normalizedEnd, 45);
-    const subHours = isVacationLocked ? 0 : Number(customRestHours) || 0;
-    if (isVacationLocked) setCustomRestHours('0');
-
-    if (nextRange.length > 0) {
-      let nextExcluded: string[] = [];
-      if (leaveAutoExcludeRest && !employee.variableRestDays) {
-        const fixed = Array.isArray(employee.restDays) && employee.restDays.length > 0
-          ? employee.restDays
-          : getDefaultRestDays(employee.workDaysPerWeek);
-        nextExcluded = nextRange
-          .filter((d) => fixed.includes(d.weekday))
-          .map((d) => d.iso);
-      }
-      setExcludedDates(nextExcluded);
-      syncHoursFromCounts(calDays, nextExcluded.length, subHours);
-    } else {
-      setExcludedDates([]);
-      const approxRests = leaveAutoExcludeRest
-        ? Math.round((calDays / 7) * Math.max(0, 7 - employee.workDaysPerWeek))
-        : 0;
-      setExtraRestCount(approxRests);
-      syncHoursFromCounts(calDays, approxRests, subHours);
-    }
-  };
-
-  const handleToggleExcludedDate = (iso: string) => {
-    const nextExcluded = excludedDates.includes(iso)
-      ? excludedDates.filter((d) => d !== iso)
-      : [...excludedDates, iso];
-    setExcludedDates(nextExcluded);
-    syncHoursFromCounts(
-      calendarDaysInRange,
-      nextExcluded.length,
-      isVacationLocked ? 0 : Number(customRestHours) || 0
+    const nextBreakdown = computeLeavePeriodBreakdown(
+      nextStart,
+      normalizedEnd,
+      dailyStandardHours,
+      company,
+      leaveAutoExcludeRest
     );
-  };
-
-  const handleClearExcludedDates = () => {
-    setExcludedDates([]);
-    setCustomRestHours('0');
-    syncHoursFromCounts(calendarDaysInRange, 0, 0);
-  };
-
-  const handleExtraRestDelta = (delta: number) => {
-    const next = Math.max(0, Math.min(calendarDaysInRange, extraRestCount + delta));
-    setExtraRestCount(next);
-    syncHoursFromCounts(
-      calendarDaysInRange,
-      next,
-      isVacationLocked ? 0 : Number(customRestHours) || 0
-    );
+    setHours(String(nextBreakdown.computedHours));
   };
 
   const handleManualSyncQueue = async () => {
@@ -1098,23 +1017,13 @@ export function EmployeePortal({
     setSubmittingLeave(true);
     setFeedback(null);
     try {
-      const activeExcluded =
-        isHourlyPermitMode || isRiposoType
-          ? []
-          : excludedDates
-              .filter((iso) => iso >= startDate && iso <= submitEndDate)
-              .sort();
-      const restNoteSuffix =
-        activeExcluded.length > 0
-          ? `Riposi esclusi: ${activeExcluded.map((d) => formatDateIT(d).slice(0, 5)).join(', ')}`
-          : '';
       const timeRangeSuffix =
         isHourlyPermitMode &&
         /^([01]\d|2[0-3]):[0-5]\d$/.test(permitTimeFrom) &&
         /^([01]\d|2[0-3]):[0-5]\d$/.test(permitTimeTo)
           ? `Fascia ${permitTimeFrom}-${permitTimeTo}`
           : '';
-      const combinedNotes = [notes.trim(), timeRangeSuffix, restNoteSuffix]
+      const combinedNotes = [notes.trim(), timeRangeSuffix]
         .filter(Boolean)
         .join(' · ')
         .slice(0, 300);
@@ -1166,7 +1075,6 @@ export function EmployeePortal({
 
       setProtocolCode('');
       setNotes('');
-      setCustomRestHours('0');
       setPermitTimeFrom('');
       setPermitTimeTo('');
       setLeaveFormError(null);
@@ -2455,117 +2363,35 @@ export function EmployeePortal({
                       </div>
                     ) : (
                       <>
-                        {calendarDaysInRange > 0 && (
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE]">
-                                Tocca i tuoi giorni di riposo nel periodo
+                        {leaveBreakdown.calendarDays > 0 && (
+                          <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-3 text-xs text-[#2D251F] dark:text-[#F5F3EE] space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
+                              <span>
+                                Periodo:{' '}
+                                <strong className="text-[#2D251F] dark:text-[#F5F3EE] font-mono">
+                                  {formatDateIT(startDate)} → {formatDateIT(effectiveEndDateForCalc)}
+                                </strong>{' '}
+                                ({leaveBreakdown.calendarDays} gg)
                               </span>
-                              {rangeDates.length > 0 && excludedDates.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={handleClearExcludedDates}
-                                  className="text-[11px] font-semibold text-[#D63F34] hover:underline"
-                                >
-                                  Azzera riposi
-                                </button>
-                              )}
-                            </div>
-
-                            {rangeDates.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {rangeDates.map((d) => {
-                                  const isRest = excludedDates.includes(d.iso);
-                                  return (
-                                    <button
-                                      key={d.iso}
-                                      type="button"
-                                      onClick={() => handleToggleExcludedDate(d.iso)}
-                                      className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors tabular-nums ${
-                                        isRest
-                                          ? 'bg-[#E6A100]/25 text-[#2D251F] dark:text-[#F8D477] border-[#E6A100]'
-                                          : 'bg-white dark:bg-[#26221E] text-[#2D251F] dark:text-[#F5F3EE] border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#F7F7F5] dark:hover:bg-[#332D27]'
-                                      }`}
-                                    >
-                                      {d.shortDay} {d.dayNum}/{d.monthNum}
-                                      {isRest ? ' (Riposo)' : ''}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <div className="flex items-center justify-between gap-3 bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl px-3 py-2 text-xs">
-                                <span className="text-[#6B635B] dark:text-[#B8B0A6]">
-                                  Giorni di riposo nel periodo:
+                              {leaveBreakdown.excludedClosureDaysEquiv > 0 ? (
+                                <span className="font-medium text-[#B57B00] dark:text-[#F8D477]">
+                                  Chiusure locale escluse ({leaveBreakdown.closureLabels.join(', ')}):{' '}
+                                  {formatHours(leaveBreakdown.excludedClosureDaysEquiv)} gg
                                 </span>
-                                <div className="inline-flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleExtraRestDelta(-1)}
-                                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
-                                  >
-                                    −
-                                  </button>
-                                  <span className="font-mono font-bold tabular-nums w-6 text-center text-[#2D251F] dark:text-[#F5F3EE]">
-                                    {extraRestCount}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleExtraRestDelta(1)}
-                                    className="w-7 h-7 rounded-lg bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] font-bold text-[#2D251F] dark:text-[#F5F3EE]"
-                                  >
-                                    +
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-
-                            <div className="rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] px-3.5 py-2.5 text-xs text-[#2D251F] dark:text-[#F5F3EE] space-y-2">
-                              {!isVacationLocked && (
-                                <div className="flex items-center justify-between gap-3">
-                                  <span className="text-[#6B635B] dark:text-[#B8B0A6]">
-                                    Ore di riposo extra da sottrarre (es. mezza giornata):
-                                  </span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="100"
-                                    step={leavePermitStep}
-                                    value={customRestHours}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setCustomRestHours(val);
-                                      syncHoursFromCounts(
-                                        calendarDaysInRange,
-                                        effectiveRestCount,
-                                        Number(val) || 0
-                                      );
-                                    }}
-                                    className="w-20 px-2 py-1 text-xs font-mono border border-[#E4E2DD] dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE]"
-                                  />
-                                </div>
-                              )}
-                              <div className="font-semibold tabular-nums">
-                                {calendarDaysInRange} gg nel periodo − {effectiveRestCount} riposi ={' '}
-                                {workingDaysInRange} gg lavorativi × {Number(dailyStandardHours.toFixed(2))} h/gg
-                                {!isVacationLocked && Number(customRestHours) > 0
-                                  ? ` − ${Number(customRestHours)}h`
-                                  : ''}{' '}
-                                ={' '}
-                                <span className="text-[#D63F34]">
-                                  {hours} ore totali
-                                </span>
-                              </div>
-                              {isVacationLocked ? (
-                                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                                  Le ferie si richiedono per data e vengono conteggiate automaticamente in ore in base alle {Number(dailyStandardHours.toFixed(2))} h/giorno del tuo contratto.
-                                </p>
                               ) : (
-                                <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
-                                  Se fai riposi spezzati o a mezza giornata, seleziona i giorni o inserisci le ore extra da sottrarre.
-                                </p>
+                                <span>Nessuna chiusura locale nel periodo</span>
                               )}
                             </div>
+                            <div className="font-semibold tabular-nums">
+                              {leaveBreakdown.effectiveWorkDays} gg ×{' '}
+                              {formatHours(dailyStandardHours)} h/gg ={' '}
+                              <span className="text-[#D63F34]">
+                                {hours} ore totali
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                              Il conteggio è calcolato in ore sul periodo indicato escludendo automaticamente solo gli eventuali giorni di chiusura del locale.
+                            </p>
                           </div>
                         )}
 

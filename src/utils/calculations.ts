@@ -202,6 +202,89 @@ export function listDatesInRange(
   return out;
 }
 
+export interface LeavePeriodBreakdown {
+  calendarDays: number;
+  fullClosureDays: number;
+  halfClosureDays: number;
+  excludedClosureDaysEquiv: number;
+  effectiveWorkDays: number;
+  computedHours: number;
+  closureLabels: string[];
+}
+
+/**
+ * Calcola il conteggio ferie/assenze in ore escludendo esclusivamente i giorni di chiusura aziendale del locale.
+ */
+export function computeLeavePeriodBreakdown(
+  startIso: string,
+  endIso: string,
+  dailyStandardHours: number,
+  company?: CompanyClosuresConfig | null,
+  excludeClosures = true
+): LeavePeriodBreakdown {
+  const start = new Date(`${startIso}T00:00:00`);
+  const end = new Date(`${endIso}T00:00:00`);
+  if (
+    Number.isNaN(start.getTime()) ||
+    Number.isNaN(end.getTime()) ||
+    end < start
+  ) {
+    return {
+      calendarDays: 0,
+      fullClosureDays: 0,
+      halfClosureDays: 0,
+      excludedClosureDaysEquiv: 0,
+      effectiveWorkDays: 0,
+      computedHours: 0,
+      closureLabels: [],
+    };
+  }
+
+  let calendarDays = 0;
+  let fullClosureDays = 0;
+  let halfClosureDays = 0;
+  const matchedLabelSet = new Set<string>();
+
+  const cursor = new Date(start);
+  while (cursor <= end) {
+    calendarDays++;
+    if (excludeClosures && company) {
+      const weekday = cursor.getDay();
+      const kind = getCompanyClosureForWeekday(company, weekday);
+      if (kind === 'full') {
+        fullClosureDays++;
+        const lbl = CLOSURE_DAY_LABELS_MON_SUN.find((x) => x.day === weekday)?.label;
+        if (lbl) matchedLabelSet.add(lbl);
+      } else if (kind === 'half') {
+        halfClosureDays++;
+        const lbl = CLOSURE_DAY_LABELS_MON_SUN.find((x) => x.day === weekday)?.label;
+        if (lbl) matchedLabelSet.add(`${lbl} (mezza giornata)`);
+      }
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  const excludedClosureDaysEquiv = Number(
+    (fullClosureDays + halfClosureDays * 0.5).toFixed(2)
+  );
+  const effectiveWorkDays = Number(
+    Math.max(0, calendarDays - excludedClosureDaysEquiv).toFixed(2)
+  );
+  const computedHours = Number(
+    Math.max(0, effectiveWorkDays * dailyStandardHours).toFixed(2)
+  );
+
+  return {
+    calendarDays,
+    fullClosureDays,
+    halfClosureDays,
+    excludedClosureDaysEquiv,
+    effectiveWorkDays,
+    computedHours,
+    closureLabels: Array.from(matchedLabelSet),
+  };
+}
+
 export function countBusinessDays(
   startIso: string,
   endIso: string,
@@ -610,7 +693,8 @@ function allocateLeaveHoursByDate(
   leave: LeaveRequest,
   employee: Employee,
   rangeStart: string,
-  rangeEnd: string
+  rangeEnd: string,
+  companyClosures?: CompanyClosuresConfig
 ): Map<string, number> {
   const result = new Map<string, number>();
   const effStart = leave.startDate > rangeStart ? leave.startDate : rangeStart;
@@ -620,6 +704,37 @@ function allocateLeaveHoursByDate(
   const allLeaveDays = listDatesInRange(leave.startDate, leave.endDate, 120);
   if (allLeaveDays.length === 0) return result;
 
+  if (leave.type === 'riposo') {
+    for (const d of allLeaveDays) {
+      if (d.iso >= effStart && d.iso <= effEnd) {
+        result.set(d.iso, 0);
+      }
+    }
+    return result;
+  }
+
+  const hasCompanyClosures =
+    Boolean(companyClosures?.closureFullDays?.length) ||
+    Boolean(companyClosures?.closureHalfDays?.length);
+
+  if (hasCompanyClosures) {
+    const weightedDays = allLeaveDays.map((d) => {
+      const kind = getCompanyClosureForWeekday(companyClosures, d.weekday);
+      const weight = kind === 'full' ? 0 : kind === 'half' ? 0.5 : 1;
+      return { iso: d.iso, weight };
+    });
+    const totalWeight = weightedDays.reduce((acc, item) => acc + item.weight, 0);
+    if (totalWeight > 0) {
+      const hoursPerWeight = leave.hours / totalWeight;
+      for (const item of weightedDays) {
+        if (item.weight > 0 && item.iso >= effStart && item.iso <= effEnd) {
+          result.set(item.iso, hoursPerWeight * item.weight);
+        }
+      }
+      return result;
+    }
+  }
+
   const restSet = new Set(
     employee.variableRestDays
       ? []
@@ -628,12 +743,7 @@ function allocateLeaveHoursByDate(
         : getDefaultRestDays(employee.workDaysPerWeek)
   );
   const workingDays = allLeaveDays.filter((d) => !restSet.has(d.weekday));
-  const targetDays =
-    leave.type === 'riposo'
-      ? allLeaveDays
-      : workingDays.length > 0
-        ? workingDays
-        : allLeaveDays;
+  const targetDays = workingDays.length > 0 ? workingDays : allLeaveDays;
   const hoursPerDay = leave.hours / Math.max(1, targetDays.length);
 
   for (const d of targetDays) {
@@ -729,7 +839,7 @@ export function buildDailyTimesheetRows(
     };
 
     for (const lv of empApprovedLeaves) {
-      const alloc = allocateLeaveHoursByDate(lv, emp, startDate, endDate);
+      const alloc = allocateLeaveHoursByDate(lv, emp, startDate, endDate, companyClosures);
       for (const [iso, hrs] of alloc) {
         const b = ensureLeaveBucket(iso);
         b[lv.type] += hrs;
@@ -745,7 +855,7 @@ export function buildDailyTimesheetRows(
     }
 
     for (const lv of empPendingLeaves) {
-      const alloc = allocateLeaveHoursByDate(lv, emp, startDate, endDate);
+      const alloc = allocateLeaveHoursByDate(lv, emp, startDate, endDate, companyClosures);
       for (const [iso] of alloc) {
         const b = ensureLeaveBucket(iso);
         b.hasPending = true;
