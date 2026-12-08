@@ -1635,11 +1635,8 @@ export function EmployeePortal({
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-emerald-950 dark:text-emerald-200 truncate">
                             {selectedDayCompanyClosure === 'full'
-                              ? 'Chiusura Aziendale · Riposo (R)'
-                              : 'Chiusura Aziendale Mezza Giornata (R ½)'}
-                          </div>
-                          <div className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
-                            Nessuna ora scalata da Ferie o Permessi/ROL
+                              ? 'Giorno di chiusura'
+                              : 'Mezza giornata di chiusura'}
                           </div>
                         </div>
                       </div>
@@ -1949,14 +1946,10 @@ export function EmployeePortal({
             {(() => {
               const closuresSummary = formatCompanyClosuresSummary(company);
               if (!closuresSummary) return null;
+              const isMultiple = closuresSummary.includes(',');
               return (
-                <div className="px-4 sm:px-5 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/20 border-b border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 text-xs font-extrabold font-mono rounded bg-emerald-600 text-white shrink-0">
-                    R
-                  </span>
-                  <span>
-                    Chiusura aziendale settimanale: <strong>{closuresSummary}</strong> (segnata automaticamente con <strong>R</strong> nelle timbrature ed export).
-                  </span>
+                <div className="px-4 sm:px-5 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/20 border-b border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-900 dark:text-emerald-200">
+                  <strong>{closuresSummary}</strong> {isMultiple ? 'giorni di chiusura' : 'giorno di chiusura'}
                 </div>
               );
             })()}
@@ -2350,16 +2343,8 @@ export function EmployeePortal({
                     </div>
 
                     {isRiposoType ? (
-                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
-                        <div className="font-semibold flex items-center gap-2">
-                          <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white">
-                            R
-                          </span>
-                          <span>Riposo · 0 ore scalate da Ferie / ROL</span>
-                        </div>
-                        <p className="text-[11px] opacity-90 leading-relaxed">
-                          La richiesta di Riposo non scala nessuna ora dalle tue Ferie o Permessi/ROL. Una volta approvata verrà segnata automaticamente con la lettera <strong>R</strong> nelle timbrature.
-                        </p>
+                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
+                        Riposo · 0 ore scalate
                       </div>
                     ) : (
                       <>

@@ -348,21 +348,16 @@ export function CompanyWeeklyClosuresSelector<T extends CompanyClosuresFieldsSta
   )
     .map((d) =>
       fullSet.has(d.day)
-        ? `${d.label} (Tutto il giorno · R)`
-        : `${d.label} (Mezza giornata · R ½)`
+        ? d.label
+        : `${d.label} (Mezza giornata)`
     )
     .join(' · ');
 
   return (
     <div className="pt-4 border-t border-[#EFEFED] dark:border-[#332D27] space-y-3">
-      <div>
-        <h4 className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
-          Giorni di Chiusura Aziendale Settimanali (Riposo Automatico &ldquo;R&rdquo;)
-        </h4>
-        <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-0.5 leading-relaxed">
-          Seleziona dal Lunedì alla Domenica eventuali chiusure aziendali (tutto il giorno o mezza giornata, es. 1 giornata e mezza). I giorni spuntati verranno segnati automaticamente con la lettera <strong>R</strong> nelle timbrature dei dipendenti, senza scalare ore di Ferie o ROL.
-        </p>
-      </div>
+      <h4 className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+        Giorni di Chiusura Aziendale Settimanali
+      </h4>
 
       <div className="divide-y divide-[#EFEFED] dark:divide-[#332D27] rounded-xl border border-[#E4E2DD] dark:border-[#332D27] bg-[#F7F7F5]/70 dark:bg-[#26221E]/60 overflow-hidden">
         {WEEKDAYS_MON_TO_SUN.map((d) => {
@@ -377,16 +372,6 @@ export function CompanyWeeklyClosuresSelector<T extends CompanyClosuresFieldsSta
                 <span className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
                   {d.label}
                 </span>
-                {isFull && (
-                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                    R
-                  </span>
-                )}
-                {isHalf && (
-                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                    R ½
-                  </span>
-                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -403,7 +388,7 @@ export function CompanyWeeklyClosuresSelector<T extends CompanyClosuresFieldsSta
                     onChange={() => setDayClosure(d.day, isFull ? 'open' : 'full')}
                     className="w-3.5 h-3.5 rounded accent-[#D63F34]"
                   />
-                  <span>Tutto il giorno (R)</span>
+                  <span>Tutto il giorno</span>
                 </label>
 
                 <label
@@ -419,7 +404,7 @@ export function CompanyWeeklyClosuresSelector<T extends CompanyClosuresFieldsSta
                     onChange={() => setDayClosure(d.day, isHalf ? 'open' : 'half')}
                     className="w-3.5 h-3.5 rounded accent-amber-600"
                   />
-                  <span>Mezza giornata (R ½)</span>
+                  <span>Mezza giornata</span>
                 </label>
               </div>
             </div>

@@ -142,9 +142,9 @@ export function formatCompanyClosuresSummary(
   for (const d of CLOSURE_DAY_LABELS_MON_SUN) {
     const kind = getCompanyClosureForWeekday(company, d.day);
     if (kind === 'full') {
-      parts.push(`${d.short} (Tutto il giorno · R)`);
+      parts.push(d.label);
     } else if (kind === 'half') {
-      parts.push(`${d.short} (Mezza giornata · R ½)`);
+      parts.push(`${d.label} (Mezza giornata)`);
     }
   }
   return parts.join(', ');
@@ -846,7 +846,7 @@ export function buildDailyTimesheetRows(
         b.leaveIds.push(lv.id);
         const tag =
           lv.type === 'riposo'
-            ? 'R · Riposo (nessuna ora scalata da Ferie / ROL)'
+            ? 'Riposo'
             : `${leaveTypeLabel(lv.type)} (${hrs.toFixed(1).replace('.', ',')}h${
                 lv.protocolCode ? ` · Prot. ${lv.protocolCode}` : ''
               })`;

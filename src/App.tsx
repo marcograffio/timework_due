@@ -3424,7 +3424,7 @@ function AppContent() {
         </div>
       </header>
 
-      {/* Sotto: Navigazione (Superadmin, Torna alla Console, App), Pulsanti ed Esci */}
+      {/* Sotto: Navigazione (Superadmin / Console Superadmin a sinistra; App, Aggiorna, Tema, Esci, Menu a destra) */}
       <div className="px-3 sm:px-6 px-safe min-h-[44px] py-1.5 flex flex-wrap items-center justify-between gap-2 bg-[#FAF9F7] dark:bg-[#191613]">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <span className="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold bg-[#D63F34]/15 text-[#D63F34] whitespace-nowrap">
@@ -3453,7 +3453,9 @@ function AppContent() {
               <span>Console Superadmin</span>
             </button>
           )}
+        </div>
 
+        <div className="ml-auto flex items-center justify-end gap-1.5 sm:gap-2 flex-wrap shrink-0">
           {((isBootstrapSuperadmin && portalRoute !== 'employee') || (!isBootstrapSuperadmin && portalRoute === 'company_admin' && companyAdminAllowed)) && (
             <button
               type="button"
@@ -3463,16 +3465,13 @@ function AppContent() {
                 setPortalRoute('employee');
                 window.history.pushState(null, '', '/');
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] transition-colors shrink-0"
+              className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#332D27] transition-colors shrink-0"
               title="Apri App Utenti"
             >
               <Smartphone className="w-3.5 h-3.5 text-[#D63F34]" />
               <span>App</span>
             </button>
           )}
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <RefreshButton compact />
           <ThemeToggle theme={theme} onToggle={toggleTheme} compact />
           <PWAInstallButton />
@@ -3507,7 +3506,7 @@ function AppContent() {
                     onClick={() => setEmployeeMenuOpen(false)}
                     aria-hidden="true"
                   />
-                  <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl shadow-xl py-1.5 z-50">
+                  <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl shadow-xl py-1.5 z-50">
                     <div className="px-3.5 py-2 border-b border-[#E4E2DD] dark:border-[#332D27]">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B635B] dark:text-[#B8B0A6]">
                         Profilo &amp; Sicurezza

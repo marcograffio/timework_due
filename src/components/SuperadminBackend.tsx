@@ -30,7 +30,6 @@ import {
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
-  Link2,
   Lock,
   Mail,
   MapPin,
@@ -401,7 +400,6 @@ export function SuperadminBackend({
     alreadyExisted: boolean;
   } | null>(null);
   const [copiedProvisionedCreds, setCopiedProvisionedCreds] = useState(false);
-  const [copiedAppLink, setCopiedAppLink] = useState(false);
   const [savingEmp, setSavingEmp] = useState(false);
   const [empToDelete, setEmpToDelete] = useState<Employee | null>(null);
   const [deletingEmp, setDeletingEmp] = useState(false);
@@ -1119,17 +1117,6 @@ export function SuperadminBackend({
       await navigator.clipboard.writeText(text);
       setCopiedProvisionedCreds(true);
       window.setTimeout(() => setCopiedProvisionedCreds(false), 2500);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-
-  const handleCopyUniversalAppLink = async () => {
-    if (typeof window === 'undefined') return;
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      setCopiedAppLink(true);
-      window.setTimeout(() => setCopiedAppLink(false), 2500);
     } catch {
       // ignore clipboard errors
     }
@@ -2789,7 +2776,7 @@ export function SuperadminBackend({
       setBanner({
         kind: 'success',
         text: isRiposo
-          ? `Riposo registrato e approvato per ${emp.firstName} ${emp.lastName} (0 h scalate · segnato con R nelle timbrature).`
+          ? `Riposo registrato e approvato per ${emp.firstName} ${emp.lastName}.`
           : `${leaveTypeLabel(adminLeaveForm.type)} registrata e approvata per ${emp.firstName} ${emp.lastName} (${Number(hrs.toFixed(2))} h).`,
       });
     } catch (error) {
@@ -3098,38 +3085,32 @@ export function SuperadminBackend({
     <div className="min-h-[calc(100vh-57px)] flex flex-col bg-[#F7F7F5] dark:bg-[#141210] transition-colors">
       {/* Superadmin Assist Mode Banner - Sticky, high-visibility red alert */}
       {isSuperadminAssistMode && (
-        <div className="sticky top-below-header z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 px-safe py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-red-600 flex items-center justify-center shrink-0 shadow-md ring-2 ring-red-400/50">
-              <AlertTriangle className="w-5 h-5 text-white animate-pulse" />
+        <div className="sticky top-below-header z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 px-safe py-2.5 sm:py-3 grid grid-cols-1 sm:grid-cols-3 items-center gap-2 sm:gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
+          <div className="flex items-center justify-center sm:justify-start gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-red-600 flex items-center justify-center shrink-0 shadow-md ring-2 ring-red-400/50">
+              <AlertTriangle className="w-4 h-4 text-white animate-pulse" />
             </div>
-            <div className="leading-snug min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-black tracking-wider uppercase bg-red-600 text-white shadow-xs">
-                  ATTENZIONE
-                </span>
-                <span className="font-extrabold text-red-200 text-xs sm:text-sm tracking-wide uppercase">
-                  MODALITÀ ASSISTENZA
-                </span>
-              </div>
-              <div className="text-xs sm:text-sm text-slate-100 font-medium truncate">
-                Backend di{' '}
-                <strong className="text-yellow-300 font-bold text-sm sm:text-base underline decoration-red-400 decoration-2 underline-offset-2">
-                  {companyTenant?.companyName || company.companyName}
-                </strong>
-              </div>
-            </div>
+            <span className="font-extrabold text-red-200 text-xs sm:text-sm tracking-wide uppercase">
+              MODALITÀ ASSISTENZA
+            </span>
           </div>
-          {onExitAssistMode && (
-            <button
-              type="button"
-              onClick={onExitAssistMode}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 border border-red-400/80 rounded-lg transition-all shadow-md active:scale-95 shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Torna alla Console Master</span>
-            </button>
-          )}
+          <div className="text-center min-w-0">
+            <strong className="text-yellow-300 font-bold text-base sm:text-lg tracking-tight truncate block">
+              {companyTenant?.companyName || company.companyName}
+            </strong>
+          </div>
+          <div className="flex justify-center sm:justify-end">
+            {onExitAssistMode && (
+              <button
+                type="button"
+                onClick={onExitAssistMode}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 border border-red-400/80 rounded-lg transition-all shadow-md active:scale-95 shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Torna alla Console Master</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -3313,43 +3294,21 @@ export function SuperadminBackend({
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <div>
-                <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                  {isSuperadminAssistMode ? 'Modalità Assistenza' : 'Pannello Aziendale'} / {activeTabLabel}
-                </div>
-                <h1 className="text-xl font-bold text-slate-900 dark:text-[#F5F3EE] tracking-tight">
-                  {activeTabLabel}
-                </h1>
-              </div>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-[#F5F3EE] tracking-tight">
+                {activeTabLabel}
+              </h1>
             </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {activeTab === 'employees' && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyUniversalAppLink()}
-                  title="Copia il link unico dell'app (funziona automaticamente su Safari, Chrome, Brave, Edge, Opera, Comet, Android e iPhone/iPad)"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-50 dark:hover:bg-[#332D27] transition-colors whitespace-nowrap shrink-0"
-                >
-                  {copiedAppLink ? (
-                    <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  ) : (
-                    <Link2 className="w-4 h-4 text-slate-500 dark:text-[#B8B0A6]" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {copiedAppLink ? 'Link unico copiato!' : 'Copia Link Unico App'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openCreateEmployee}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                  Nuovo Dipendente
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={openCreateEmployee}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Nuovo Dipendente
+              </button>
             )}
             {activeTab === 'terminals' && (
               <button
@@ -8538,7 +8497,7 @@ export function SuperadminBackend({
                         <option value="ferie">Ferie (Giorni → Ore da contratto)</option>
                         <option value="permesso">Permesso / ROL (A ore)</option>
                         <option value="congedo">Congedo</option>
-                        <option value="riposo">Riposo (non scala ore · segna R)</option>
+                        <option value="riposo">Riposo (0 ore scalate)</option>
                       </select>
                     </div>
 
@@ -8720,16 +8679,8 @@ export function SuperadminBackend({
                         </div>
 
                         {isRiposo ? (
-                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
-                            <div className="font-semibold flex items-center gap-2">
-                              <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white">
-                                R
-                              </span>
-                              <span>Riposo · 0 ore scalate</span>
-                            </div>
-                            <p className="text-[11px] opacity-90 leading-relaxed">
-                              Non toglie nessuna ora da Ferie o Permessi/ROL e segna automaticamente i giorni selezionati con la lettera <strong>R</strong> nelle timbrature.
-                            </p>
+                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
+                            Riposo · 0 ore scalate
                           </div>
                         ) : (
                           <>
