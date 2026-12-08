@@ -360,6 +360,74 @@ function writeCachedSessionProfile(
   }
 }
 
+interface SavedAdminWorkspace {
+  portalRoute: PortalRoute;
+  selectedCompany: CompanyTenant | null;
+  updatedAt: number;
+}
+
+const ADMIN_WORKSPACE_PREFIX = 'presenzaqr_admin_workspace_';
+const BIO_SESSION_UID_KEY = 'presenzaqr_bio_session_uid';
+
+function readSavedAdminWorkspace(uid: string): SavedAdminWorkspace | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = window.localStorage.getItem(`${ADMIN_WORKSPACE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedAdminWorkspace>;
+    if (
+      parsed.portalRoute !== 'employee' &&
+      parsed.portalRoute !== 'company_admin' &&
+      parsed.portalRoute !== 'superadmin'
+    ) {
+      return null;
+    }
+    return {
+      portalRoute: parsed.portalRoute,
+      selectedCompany: parsed.selectedCompany ?? null,
+      updatedAt: parsed.updatedAt || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedAdminWorkspace(
+  uid: string,
+  workspace: Omit<SavedAdminWorkspace, 'updatedAt'>
+): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.setItem(
+      `${ADMIN_WORKSPACE_PREFIX}${uid}`,
+      JSON.stringify({
+        ...workspace,
+        updatedAt: Date.now(),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearSavedAdminWorkspace(uid?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      window.localStorage.removeItem(`${ADMIN_WORKSPACE_PREFIX}${uid}`);
+      for (let i = window.localStorage.length - 1; i >= 0; i--) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(`presenzaqr_backend_tab_${uid}_`)) {
+          window.localStorage.removeItem(k);
+        }
+      }
+    }
+    window.sessionStorage.removeItem(BIO_SESSION_UID_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function pickPreferredEmployee(list: Employee[]): Employee | null {
   if (list.length === 0) return null;
   if (list.length === 1) return list[0];
@@ -526,6 +594,7 @@ function AppContent() {
   const [biometricError, setBiometricError] = useState('');
   const [biometricBusy, setBiometricBusy] = useState(false);
   const justSignedInRef = useRef(false);
+  const workspaceRestoredUidRef = useRef('');
   const pendingSignOutRef = useRef<Promise<void> | null>(null);
 
   const isBootstrapSuperadmin =
@@ -573,10 +642,26 @@ function AppContent() {
       setCompanies([]);
     } else {
       setTwoFactorVerifiedLocal(getLocalUserTwoFactorStatus(nextUser.uid));
+      let unlockedInSession = false;
+      try {
+        unlockedInSession =
+          typeof window !== 'undefined' &&
+          window.sessionStorage.getItem(BIO_SESSION_UID_KEY) === nextUser.uid;
+      } catch {
+        unlockedInSession = false;
+      }
+      if (justSignedInRef.current) {
+        try {
+          window.sessionStorage.setItem(BIO_SESSION_UID_KEY, nextUser.uid);
+        } catch {
+          // ignore storage errors
+        }
+      }
       if (
         enrollment &&
         enrollment.uid === nextUser.uid &&
-        !justSignedInRef.current
+        !justSignedInRef.current &&
+        !unlockedInSession
       ) {
         setBiometricLocked(true);
       }
@@ -1178,6 +1263,85 @@ function AppContent() {
     (portalRoute === 'superadmin' && isBootstrapSuperadmin) ||
     (portalRoute === 'company_admin' && (isBootstrapSuperadmin || companyAdminAllowed));
 
+  // Ripristina automaticamente la sessione di lavoro Admin/Superadmin (portale e azienda aperta) al ricaricamento
+  useEffect(() => {
+    if (!authReady || !user || !isEmailVerified || biometricLocked) return;
+    if (!isBootstrapSuperadmin && !companyAdminResolved) return;
+    if (workspaceRestoredUidRef.current === user.uid) return;
+    workspaceRestoredUidRef.current = user.uid;
+
+    const saved = readSavedAdminWorkspace(user.uid);
+    if (!saved) return;
+
+    const isRootReload =
+      typeof window !== 'undefined' &&
+      window.location.pathname === '/' &&
+      !window.location.search;
+
+    if (saved.portalRoute === 'superadmin' && isBootstrapSuperadmin) {
+      if (isRootReload || portalRoute === 'superadmin') {
+        if (portalRoute !== 'superadmin') {
+          setPortalRoute('superadmin');
+          if (typeof window !== 'undefined') {
+            window.history.replaceState(null, '', '/superadmin');
+          }
+        }
+        if (saved.selectedCompany && !selectedCompany) {
+          setSelectedCompany(saved.selectedCompany);
+        }
+      }
+    } else if (
+      saved.portalRoute === 'company_admin' &&
+      (isBootstrapSuperadmin || companyAdminAllowed) &&
+      isRootReload
+    ) {
+      setPortalRoute(isBootstrapSuperadmin ? 'superadmin' : 'company_admin');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(
+          null,
+          '',
+          isBootstrapSuperadmin ? '/superadmin' : '/azienda'
+        );
+      }
+    }
+  }, [
+    authReady,
+    user,
+    isEmailVerified,
+    biometricLocked,
+    isBootstrapSuperadmin,
+    companyAdminResolved,
+    companyAdminAllowed,
+    portalRoute,
+    selectedCompany,
+  ]);
+
+  // Salva in modo sicuro il contesto di lavoro corrente per questo utente autorizzato
+  useEffect(() => {
+    if (!authReady || !user || !isEmailVerified) return;
+    if (workspaceRestoredUidRef.current !== user.uid) return;
+    if (portalRoute === 'superadmin' && !isBootstrapSuperadmin) return;
+    if (
+      portalRoute === 'company_admin' &&
+      !isBootstrapSuperadmin &&
+      !companyAdminAllowed
+    ) {
+      return;
+    }
+    writeSavedAdminWorkspace(user.uid, {
+      portalRoute,
+      selectedCompany: portalRoute === 'superadmin' ? selectedCompany : null,
+    });
+  }, [
+    authReady,
+    user,
+    isEmailVerified,
+    portalRoute,
+    selectedCompany,
+    isBootstrapSuperadmin,
+    companyAdminAllowed,
+  ]);
+
   // Un Superadmin Bootstrap entra sempre nella Console Superadmin (/superadmin) prima di scegliere il backend aziendale
   useEffect(() => {
     if (
@@ -1750,6 +1914,8 @@ function AppContent() {
     setPersonalPassCurrent('');
     setPersonalPassError('');
     setPersonalPassNeedsReauth(false);
+    clearSavedAdminWorkspace(user?.uid);
+    workspaceRestoredUidRef.current = '';
     justSignedInRef.current = false;
 
     // Optimistically clear local React state so all Firestore listeners detach immediately
@@ -2103,6 +2269,13 @@ function AppContent() {
       const ok = await verifyBiometricUnlock(bioEnrollment);
       if (ok) {
         justSignedInRef.current = true;
+        if (user?.uid) {
+          try {
+            window.sessionStorage.setItem(BIO_SESSION_UID_KEY, user.uid);
+          } catch {
+            // ignore storage errors
+          }
+        }
         setBiometricLocked(false);
       }
     } catch (err) {

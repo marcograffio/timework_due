@@ -265,6 +265,34 @@ function openNativeDatePicker(e: React.MouseEvent<HTMLInputElement>): void {
   }
 }
 
+const VALID_ADMIN_TABS: readonly AdminTab[] = [
+  'settings',
+  'overview',
+  'employees',
+  'terminals',
+  'logs',
+  'leaves',
+  'reports',
+  'modules',
+  'audit',
+  'trash',
+];
+
+function readSavedBackendTab(uid: string, companyId: string): AdminTab {
+  if (typeof window === 'undefined' || !uid || !companyId) return 'overview';
+  try {
+    const raw = window.localStorage.getItem(
+      `presenzaqr_backend_tab_${uid}_${companyId}`
+    ) as AdminTab | null;
+    if (raw && (VALID_ADMIN_TABS as readonly string[]).includes(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'overview';
+}
+
 export function SuperadminBackend({
   currentUserEmail,
   currentUserUid,
@@ -282,7 +310,26 @@ export function SuperadminBackend({
   onOpenLegalModal,
 }: SuperadminBackendProps) {
   const activeCompanyId = companyTenant?.id || company.companyId || 'main';
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>(() =>
+    readSavedBackendTab(currentUserUid, activeCompanyId)
+  );
+
+  useEffect(() => {
+    setActiveTab(readSavedBackendTab(currentUserUid, activeCompanyId));
+  }, [currentUserUid, activeCompanyId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUserUid || !activeCompanyId) return;
+    try {
+      window.localStorage.setItem(
+        `presenzaqr_backend_tab_${currentUserUid}_${activeCompanyId}`,
+        activeTab
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentUserUid, activeCompanyId, activeTab]);
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [banner, setBanner] = useState<{
     kind: 'success' | 'error';
