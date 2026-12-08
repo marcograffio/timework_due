@@ -265,6 +265,13 @@ function openNativeDatePicker(e: React.MouseEvent<HTMLInputElement>): void {
   }
 }
 
+function formatShortWeekdayIT(dateIso: string): string {
+  const d = new Date(`${dateIso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  const names = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
+  return names[d.getDay()] || '';
+}
+
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'settings',
   'overview',
@@ -341,6 +348,16 @@ export function SuperadminBackend({
   const monthBounds = useMemo(() => getMonthBounds(), []);
   const weekBounds = useMemo(() => getCurrentWeekBounds(), []);
   const todayIso = formatIsoDate(new Date());
+  const last7DaysStartIso = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 6);
+    return formatIsoDate(d);
+  }, []);
+  const lastYearSameDateIso = useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 1);
+    return formatIsoDate(d);
+  }, []);
 
   const [terminalCardFeedback, setTerminalCardFeedback] = useState<{
     id: string;
@@ -381,6 +398,13 @@ export function SuperadminBackend({
   const [reportTerminalId, setReportTerminalId] = useState<string>('all');
   const [exportPunchesOnly, setExportPunchesOnly] = useState<boolean>(false);
   const [punchExportEmployeeId, setPunchExportEmployeeId] = useState<string>('all');
+  const [historyFilterStart, setHistoryFilterStart] = useState<string>(last7DaysStartIso);
+  const [historyFilterEnd, setHistoryFilterEnd] = useState<string>(todayIso);
+  const [historyFilterDept, setHistoryFilterDept] = useState<string>('all');
+  const [historyDraftStart, setHistoryDraftStart] = useState<string>(last7DaysStartIso);
+  const [historyDraftEnd, setHistoryDraftEnd] = useState<string>(todayIso);
+  const [historyDraftDept, setHistoryDraftDept] = useState<string>('all');
+  const [historyShowAll, setHistoryShowAll] = useState<boolean>(false);
 
   // Live TOTP display state per terminal
   const [totpByTerminal, setTotpByTerminal] = useState<
@@ -791,6 +815,132 @@ export function SuperadminBackend({
     () => allSessions.filter((s) => s.isOpen && s.date < todayIso),
     [allSessions, todayIso]
   );
+
+  const groupSessionsByDateAndEmployee = (
+    sessionsList: typeof allSessions
+  ) => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        date: string;
+        employeeId: string;
+        employeeName: string;
+        department: string;
+        shifts: Array<{
+          id: string;
+          inTimeMs: number;
+          outTimeMs: number | null;
+          isOpen: boolean;
+          inTerminal: string;
+          inTerminalId?: string;
+          inLogId?: string;
+          workedMinutes: number;
+          label: string;
+        }>;
+        totalMinutes: number;
+        openShift: (typeof allSessions)[number] | null;
+        terminalsLabel: string;
+      }
+    >();
+
+    const sorted = [...sessionsList].sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        a.employeeName.localeCompare(b.employeeName, 'it') ||
+        a.inTimeMs - b.inTimeMs
+    );
+
+    for (const s of sorted) {
+      const key = `${s.date}::${s.employeeId}`;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          date: s.date,
+          employeeId: s.employeeId,
+          employeeName: s.employeeName,
+          department: s.department,
+          shifts: [],
+          totalMinutes: 0,
+          openShift: null,
+          terminalsLabel: '',
+        };
+        map.set(key, entry);
+      }
+      const inLabel = formatTimeIT(s.inTimeMs);
+      const outLabel = s.isOpen
+        ? 'In corso'
+        : s.outTimeMs
+          ? `${formatTimeIT(s.outTimeMs)}${
+              formatIsoDate(new Date(s.outTimeMs)) !== s.date ? ' (+1g)' : ''
+            }`
+          : '-';
+      entry.shifts.push({
+        id: s.id,
+        inTimeMs: s.inTimeMs,
+        outTimeMs: s.outTimeMs ?? null,
+        isOpen: s.isOpen,
+        inTerminal: s.inTerminal,
+        inTerminalId: s.inTerminalId,
+        inLogId: s.inLogId,
+        workedMinutes: s.workedMinutes,
+        label: `${inLabel} – ${outLabel}`,
+      });
+      entry.totalMinutes += s.workedMinutes;
+      if (s.isOpen && !entry.openShift) {
+        entry.openShift = s;
+      }
+    }
+
+    const result = Array.from(map.values());
+    for (const item of result) {
+      item.terminalsLabel = Array.from(
+        new Set(item.shifts.map((sh) => sh.inTerminal).filter(Boolean))
+      ).join(', ');
+    }
+    return result;
+  };
+
+  const todayWorkRecords = useMemo(() => {
+    const todaySessions = allSessions.filter((s) => s.date === todayIso);
+    return groupSessionsByDateAndEmployee(todaySessions).sort((a, b) =>
+      a.employeeName.localeCompare(b.employeeName, 'it')
+    );
+  }, [allSessions, todayIso]);
+
+  const historyRecordsData = useMemo(() => {
+    const start = historyFilterStart || historyFilterEnd || todayIso;
+    const rawEnd = historyFilterEnd || historyFilterStart || todayIso;
+    const end = rawEnd >= start ? rawEnd : start;
+    const filtered = allSessions.filter(
+      (s) =>
+        s.date >= start &&
+        s.date <= end &&
+        (historyFilterDept === 'all' || s.department === historyFilterDept)
+    );
+    const records = groupSessionsByDateAndEmployee(filtered);
+    const peopleCountByDate = new Map<string, number>();
+    const uniqueEmployees = new Set<string>();
+    let totalMinutes = 0;
+    let totalShifts = 0;
+    for (const rec of records) {
+      peopleCountByDate.set(rec.date, (peopleCountByDate.get(rec.date) || 0) + 1);
+      uniqueEmployees.add(rec.employeeId);
+      totalMinutes += rec.totalMinutes;
+      totalShifts += rec.shifts.length;
+    }
+    return {
+      start,
+      end,
+      records,
+      peopleCountByDate,
+      uniqueEmployeesCount: uniqueEmployees.size,
+      uniqueDatesCount: peopleCountByDate.size,
+      totalMinutes,
+      totalShifts,
+    };
+  }, [allSessions, historyFilterStart, historyFilterEnd, historyFilterDept, todayIso]);
 
   const openSessionByEmployeeId = useMemo(() => {
     const map = new Map<string, (typeof allSessions)[number]>();
@@ -3691,12 +3841,18 @@ export function SuperadminBackend({
             )}
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-              {/* Present Today */}
+              {/* Present Today (Full Day Record) */}
               <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                    Presenti in Sede Oggi ({formatDateIT(todayIso)})
-                  </h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                      Presenti in Sede Oggi ({formatDateIT(todayIso)})
+                    </h2>
+                    <span className="text-xs font-mono text-slate-500 dark:text-[#B8B0A6] tabular-nums">
+                      ({todayWorkRecords.length}{' '}
+                      {todayWorkRecords.length === 1 ? 'persona' : 'persone'})
+                    </span>
+                  </div>
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
@@ -3715,9 +3871,9 @@ export function SuperadminBackend({
                     </button>
                   </div>
                 </div>
-                {currentlyClockedIn.length === 0 ? (
+                {todayWorkRecords.length === 0 ? (
                   <p className="p-6 text-xs text-slate-500 dark:text-[#B8B0A6] text-center">
-                    Nessun dipendente attualmente in servizio oggi.
+                    Nessun dipendente presente oggi.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -3726,59 +3882,98 @@ export function SuperadminBackend({
                         <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
                           <th className="py-2.5 px-4">Dipendente</th>
                           <th className="py-2.5 px-4">Reparto</th>
-                          <th className="py-2.5 px-4">Entrata</th>
-                          <th className="py-2.5 px-4">Terminale</th>
+                          <th className="py-2.5 px-4">Turni Oggi</th>
+                          <th className="py-2.5 px-4 text-right">Ore</th>
                           <th className="py-2.5 px-4 text-right">Azione</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
-                        {currentlyClockedIn.map((s) => (
-                          <tr key={s.id}>
-                            <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE]">
-                              {s.employeeName}
-                            </td>
-                            <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
-                              {s.department}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono text-xs text-emerald-700 dark:text-emerald-400 tabular-nums">
-                              {formatTimeIT(s.inTimeMs)}
-                            </td>
-                            <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
-                              {s.inTerminal}
-                            </td>
-                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const inLog = activeLogs.find((l) => l.id === s.inLogId);
-                                    if (inLog) {
-                                      openEditLogModal(inLog);
-                                    }
-                                  }}
-                                  title="Correggi orario di entrata del turno in corso"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200 dark:border-blue-800/50 rounded-md transition-colors"
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                  Modifica entrata
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openCloseForgottenPunch({
-                                      employeeId: s.employeeId,
-                                      date: s.date,
-                                      terminalId: s.inTerminalId,
-                                    })
-                                  }
-                                  className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-md"
-                                >
-                                  Chiudi uscita
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                        {todayWorkRecords.map((rec) => {
+                          const latestShift = rec.shifts[rec.shifts.length - 1];
+                          return (
+                            <tr
+                              key={rec.key}
+                              className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60"
+                            >
+                              <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE] whitespace-nowrap">
+                                {rec.employeeName}
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-slate-600 dark:text-[#B8B0A6]">
+                                {rec.department}
+                              </td>
+                              <td className="py-2.5 px-4 text-xs">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {rec.shifts.map((sh) => (
+                                    <span
+                                      key={sh.id}
+                                      className={`font-mono tabular-nums px-2 py-0.5 rounded-md ${
+                                        sh.isOpen
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                          : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#F5F3EE]'
+                                      }`}
+                                    >
+                                      {sh.label}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono text-xs font-semibold text-slate-900 dark:text-[#F5F3EE] tabular-nums whitespace-nowrap">
+                                {formatMinutesAsHHMM(rec.totalMinutes)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {rec.openShift ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const inLog = activeLogs.find(
+                                            (l) => l.id === rec.openShift!.inLogId
+                                          );
+                                          if (inLog) openEditLogModal(inLog);
+                                        }}
+                                        title="Correggi orario di entrata del turno in corso"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200 dark:border-blue-800/50 rounded-md transition-colors"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                        Modifica entrata
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openCloseForgottenPunch({
+                                            employeeId: rec.employeeId,
+                                            date: rec.date,
+                                            terminalId: rec.openShift!.inTerminalId,
+                                          })
+                                        }
+                                        className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-md"
+                                      >
+                                        Chiudi uscita
+                                      </button>
+                                    </>
+                                  ) : (
+                                    latestShift && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const targetLog = activeLogs.find(
+                                            (l) => l.id === latestShift.inLogId
+                                          );
+                                          if (targetLog) openEditLogModal(targetLog);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200 dark:border-blue-800/50 rounded-md transition-colors"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                        Modifica
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -3873,6 +4068,224 @@ export function SuperadminBackend({
                 )}
               </section>
             </div>
+
+            {/* Storico Lavoro Dipendenti */}
+            <section className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                    Storico Lavoro Dipendenti
+                  </h2>
+                  <span className="text-xs font-mono text-slate-600 dark:text-[#B8B0A6] tabular-nums">
+                    {historyRecordsData.uniqueEmployeesCount} dipendenti ·{' '}
+                    {historyRecordsData.totalShifts} turni ·{' '}
+                    {formatMinutesAsHHMM(historyRecordsData.totalMinutes)} (
+                    {(historyRecordsData.totalMinutes / 60).toFixed(2)} h)
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setHistoryFilterStart(historyDraftStart || historyDraftEnd || todayIso);
+                    setHistoryFilterEnd(historyDraftEnd || historyDraftStart || todayIso);
+                    setHistoryFilterDept(historyDraftDept);
+                    setHistoryShowAll(false);
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
+                >
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                      Dal
+                    </label>
+                    <input
+                      type="date"
+                      value={historyDraftStart}
+                      onClick={openNativeDatePicker}
+                      onChange={(e) => setHistoryDraftStart(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                      Al
+                    </label>
+                    <input
+                      type="date"
+                      value={historyDraftEnd}
+                      onClick={openNativeDatePicker}
+                      onChange={(e) => setHistoryDraftEnd(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                  </div>
+                  <div className="lg:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
+                      Reparto
+                    </label>
+                    <select
+                      value={historyDraftDept}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHistoryDraftDept(val);
+                        setHistoryFilterDept(val);
+                        setHistoryShowAll(false);
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] rounded-lg bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    >
+                      <option value="all">Tutti i reparti</option>
+                      {departments.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+                    >
+                      OK
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHistoryDraftStart(lastYearSameDateIso);
+                        setHistoryDraftEnd(lastYearSameDateIso);
+                        setHistoryFilterStart(lastYearSameDateIso);
+                        setHistoryFilterEnd(lastYearSameDateIso);
+                        setHistoryShowAll(false);
+                      }}
+                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                    >
+                      Anno scorso
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHistoryDraftStart(last7DaysStartIso);
+                        setHistoryDraftEnd(todayIso);
+                        setHistoryFilterStart(last7DaysStartIso);
+                        setHistoryFilterEnd(todayIso);
+                        setHistoryShowAll(false);
+                      }}
+                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                    >
+                      Ultimi 7 gg
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prev = getPreviousMonthBounds();
+                        setHistoryDraftStart(prev.start);
+                        setHistoryDraftEnd(prev.end);
+                        setHistoryFilterStart(prev.start);
+                        setHistoryFilterEnd(prev.end);
+                        setHistoryShowAll(false);
+                      }}
+                      className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#332D27] whitespace-nowrap"
+                    >
+                      Mese scorso
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {historyRecordsData.records.length === 0 ? (
+                <p className="p-6 text-xs text-slate-500 dark:text-[#B8B0A6] text-center">
+                  Nessun turno lavorato registrato per il periodo selezionato (
+                  {historyRecordsData.start === historyRecordsData.end
+                    ? formatDateIT(historyRecordsData.start)
+                    : `${formatDateIT(historyRecordsData.start)} – ${formatDateIT(historyRecordsData.end)}`}
+                  ).
+                </p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                          <th className="py-2.5 px-4">Data</th>
+                          <th className="py-2.5 px-4">Dipendente</th>
+                          <th className="py-2.5 px-4">Reparto</th>
+                          <th className="py-2.5 px-4">Turni Svolti</th>
+                          <th className="py-2.5 px-4">Terminale</th>
+                          <th className="py-2.5 px-4 text-right">Ore Lavorate</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-xs">
+                        {(historyShowAll
+                          ? historyRecordsData.records
+                          : historyRecordsData.records.slice(0, 30)
+                        ).map((rec) => {
+                          const dayCount =
+                            historyRecordsData.peopleCountByDate.get(rec.date) || 0;
+                          return (
+                            <tr
+                              key={rec.key}
+                              className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60"
+                            >
+                              <td className="py-2.5 px-4 whitespace-nowrap">
+                                <span className="font-mono text-slate-800 dark:text-[#F5F3EE] tabular-nums">
+                                  {formatDateIT(rec.date)}
+                                </span>{' '}
+                                <span className="text-slate-500 dark:text-[#B8B0A6]">
+                                  ({formatShortWeekdayIT(rec.date)})
+                                </span>
+                                <span className="ml-2 inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#26221E] text-slate-600 dark:text-[#B8B0A6]">
+                                  {dayCount}{' '}
+                                  {dayCount === 1 ? 'presente' : 'presenti'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-4 font-medium text-slate-900 dark:text-[#F5F3EE] whitespace-nowrap">
+                                {rec.employeeName}
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
+                                {rec.department}
+                              </td>
+                              <td className="py-2.5 px-4">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {rec.shifts.map((sh) => (
+                                    <span
+                                      key={sh.id}
+                                      className={`font-mono tabular-nums px-2 py-0.5 rounded-md ${
+                                        sh.isOpen
+                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                          : 'bg-slate-100 dark:bg-[#26221E] text-slate-700 dark:text-[#F5F3EE]'
+                                      }`}
+                                    >
+                                      {sh.label}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
+                                {rec.terminalsLabel || '-'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-900 dark:text-[#F5F3EE] tabular-nums whitespace-nowrap">
+                                {formatMinutesAsHHMM(rec.totalMinutes)} (
+                                {(rec.totalMinutes / 60).toFixed(2)} h)
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!historyShowAll && historyRecordsData.records.length > 30 && (
+                    <div className="px-5 py-3 border-t border-slate-200 dark:border-[#332D27] text-center">
+                      <button
+                        type="button"
+                        onClick={() => setHistoryShowAll(true)}
+                        className="text-xs font-semibold text-blue-700 dark:text-[#E6A100] hover:underline"
+                      >
+                        Mostra tutte le {historyRecordsData.records.length} righe
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
           </div>
         )}
 
