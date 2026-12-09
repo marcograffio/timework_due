@@ -72,6 +72,8 @@ interface CompanyFormState {
   ragioneSociale: string;
   companyName: string;
   vatNumber: string;
+  pecEmail: string;
+  sdiCode: string;
   referentFirstName: string;
   referentLastName: string;
   adminEmail: string;
@@ -142,6 +144,8 @@ export function SuperadminMasterDashboard({
     ragioneSociale: '',
     companyName: '',
     vatNumber: '',
+    pecEmail: '',
+    sdiCode: '',
     referentFirstName: '',
     referentLastName: '',
     adminEmail: '',
@@ -212,6 +216,8 @@ export function SuperadminMasterDashboard({
       ragioneSociale: comp.ragioneSociale || comp.companyName || '',
       companyName: comp.companyName,
       vatNumber: comp.vatNumber,
+      pecEmail: comp.pecEmail || '',
+      sdiCode: comp.sdiCode || '',
       referentFirstName: comp.referentFirstName || '',
       referentLastName: comp.referentLastName || '',
       adminEmail: comp.adminEmail || '',
@@ -283,6 +289,16 @@ export function SuperadminMasterDashboard({
       form.province
     );
 
+    const newCompanyCoreModules = editingComp
+      ? {}
+      : {
+          leaveRequestsEnabled: false,
+          gpsRandomCodeEnabled: false,
+          totpCheckEnabled: false,
+          dynamicQrReaderEnabled: false,
+          latePenaltyEnabled: false,
+        };
+
     const baseCoreData = {
       ragioneSociale: form.ragioneSociale.trim().slice(0, 120),
       companyName:
@@ -299,11 +315,14 @@ export function SuperadminMasterDashboard({
       endDate: form.endDate,
       priceEur: Number(form.priceEur) || 0,
       status: form.status,
+      ...newCompanyCoreModules,
       updatedAt: serverTimestamp(),
     };
 
     const fullData = {
       ...baseCoreData,
+      pecEmail: form.pecEmail.trim().toLowerCase().slice(0, 150),
+      sdiCode: form.sdiCode.trim().toUpperCase().slice(0, 20),
       referentFirstName: form.referentFirstName.trim().slice(0, 80),
       referentLastName: form.referentLastName.trim().slice(0, 80),
       streetNumber: form.streetNumber.trim().slice(0, 20),
@@ -329,6 +348,7 @@ export function SuperadminMasterDashboard({
         : '',
       closureFullDays: form.closureFullDays,
       closureHalfDays: form.closureHalfDays,
+      ...(editingComp ? {} : { employeePrintEnabled: false }),
     };
 
     const commitPayload = async (payload: Record<string, unknown>) => {
@@ -375,25 +395,41 @@ export function SuperadminMasterDashboard({
           .filter(Boolean)
           .join(' ') || 'Admin Aziendale';
 
-      if (!usedCoreFallback && savedId) {
-        void setDoc(
-          doc(db, 'companySettings', savedId),
-          {
-            companyId: savedId,
-            companyName: fullData.companyName,
-            ragioneSociale: fullData.ragioneSociale,
-            vatNumber: fullData.vatNumber,
-            address: fullData.address,
-            defaultWeeklyHours: editingComp?.defaultWeeklyHours ?? 40,
-            defaultAnnualVacationDays: editingComp?.defaultAnnualVacationDays ?? 26,
-            defaultAnnualPermitHours: editingComp?.defaultAnnualPermitHours ?? 104,
-            leaveRequestsEnabled: editingComp?.leaveRequestsEnabled ?? true,
-            closureFullDays: fullData.closureFullDays,
-            closureHalfDays: fullData.closureHalfDays,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        ).catch(() => {});
+      if (savedId) {
+        const baseSettingsSync = {
+          companyId: savedId,
+          companyName: fullData.companyName,
+          ragioneSociale: fullData.ragioneSociale,
+          vatNumber: fullData.vatNumber,
+          address: fullData.address,
+          defaultWeeklyHours: editingComp?.defaultWeeklyHours ?? 40,
+          defaultAnnualVacationDays: editingComp?.defaultAnnualVacationDays ?? 26,
+          defaultAnnualPermitHours: editingComp?.defaultAnnualPermitHours ?? 104,
+          ...newCompanyCoreModules,
+          updatedAt: serverTimestamp(),
+        };
+        if (usedCoreFallback) {
+          void setDoc(doc(db, 'companySettings', savedId), baseSettingsSync, {
+            merge: true,
+          }).catch(() => {});
+        } else {
+          void setDoc(
+            doc(db, 'companySettings', savedId),
+            {
+              ...baseSettingsSync,
+              pecEmail: fullData.pecEmail,
+              sdiCode: fullData.sdiCode,
+              closureFullDays: fullData.closureFullDays,
+              closureHalfDays: fullData.closureHalfDays,
+              ...(editingComp ? {} : { employeePrintEnabled: false }),
+            },
+            { merge: true }
+          ).catch(() =>
+            setDoc(doc(db, 'companySettings', savedId), baseSettingsSync, {
+              merge: true,
+            }).catch(() => {})
+          );
+        }
       }
 
       void recordAuditLog({
@@ -411,10 +447,10 @@ export function SuperadminMasterDashboard({
       setBanner({
         kind: 'success',
         text: usedCoreFallback
-          ? `Azienda "${fullData.companyName}" salvata con indirizzo principale. Per salvare separatamente anche civico, telefoni, email generica e sede legale distinta, pubblica le nuove regole Firestore in Console.`
+          ? `Azienda "${fullData.companyName}" salvata con indirizzo principale. Per salvare anche Email PEC, Codice SDI, civico, telefoni e sede legale distinta, pubblica le nuove regole Firestore in Console.`
           : editingComp
             ? `Azienda "${fullData.companyName}" aggiornata con successo.`
-            : `Nuova azienda "${fullData.companyName}" registrata nel sistema.`,
+            : `Nuova azienda "${fullData.companyName}" registrata nel sistema con tutti i moduli disattivati.`,
       });
       setModalOpen(false);
     } catch (error) {
@@ -482,6 +518,8 @@ export function SuperadminMasterDashboard({
         comp.referentLastName,
         comp.adminEmail,
         comp.vatNumber,
+        comp.pecEmail,
+        comp.sdiCode,
         comp.city,
       ]
         .filter(Boolean)
@@ -2130,6 +2168,35 @@ export function SuperadminMasterDashboard({
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <div>
+                    <label className={LABEL_CLASS}>Email PEC</label>
+                    <input
+                      type="email"
+                      maxLength={150}
+                      value={form.pecEmail}
+                      onChange={(e) =>
+                        setForm({ ...form, pecEmail: e.target.value })
+                      }
+                      placeholder="es. azienda@pec.it"
+                      className={CONTROL_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label className={LABEL_CLASS}>Codice SDI</label>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={form.sdiCode}
+                      onChange={(e) =>
+                        setForm({ ...form, sdiCode: e.target.value.toUpperCase() })
+                      }
+                      placeholder="Es. M5UXCR1"
+                      className={`${CONTROL_CLASS} uppercase font-mono`}
+                    />
+                  </div>
+                </div>
               </div>
 
               <CompanyAddressAndContactsFields value={form} onChange={setForm} />
@@ -2331,6 +2398,18 @@ export function SuperadminMasterDashboard({
                   <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Credenziale Accesso (Email Login)</div>
                   <div className="font-medium text-[#2D251F] dark:text-[#F5F3EE] mt-0.5 break-all">
                     {viewingComp.adminEmail || '—'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Email PEC</div>
+                  <div className="font-medium text-[#2D251F] dark:text-[#F5F3EE] mt-0.5 break-all">
+                    {viewingComp.pecEmail || '—'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Codice SDI</div>
+                  <div className="font-mono font-medium text-[#2D251F] dark:text-[#F5F3EE] mt-0.5">
+                    {viewingComp.sdiCode || '—'}
                   </div>
                 </div>
               </div>

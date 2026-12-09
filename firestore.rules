@@ -107,7 +107,7 @@ service cloud.firestore {
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'companyName', 'ragioneSociale', 'vatNumber', 'address',
+          'companyName', 'ragioneSociale', 'vatNumber', 'pecEmail', 'sdiCode', 'address',
           'street', 'postalCode', 'city', 'province', 'companyId',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
@@ -120,6 +120,8 @@ service cloud.firestore {
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
         (!('ragioneSociale' in data) || (data.ragioneSociale is string && data.ragioneSociale.size() <= 120)) &&
         data.vatNumber is string && data.vatNumber.size() <= 40 &&
+        (!('pecEmail' in data) || (data.pecEmail is string && data.pecEmail.size() <= 150)) &&
+        (!('sdiCode' in data) || (data.sdiCode is string && data.sdiCode.size() <= 20)) &&
         data.address is string && data.address.size() <= 200 &&
         (!('street' in data) || (data.street is string && data.street.size() <= 120)) &&
         (!('postalCode' in data) || (data.postalCode is string && data.postalCode.size() <= 16)) &&
@@ -161,7 +163,7 @@ service cloud.firestore {
           'subscriptionPlan', 'startDate', 'endDate', 'priceEur', 'status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'companyName', 'ragioneSociale', 'vatNumber', 'address',
+          'companyName', 'ragioneSociale', 'vatNumber', 'pecEmail', 'sdiCode', 'address',
           'street', 'streetNumber', 'postalCode', 'city', 'province',
           'phone', 'mobile', 'contactEmail', 'hasDifferentLegalAddress',
           'legalStreet', 'legalStreetNumber', 'legalPostalCode', 'legalCity', 'legalProvince',
@@ -178,6 +180,8 @@ service cloud.firestore {
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
         (!('ragioneSociale' in data) || (data.ragioneSociale is string && data.ragioneSociale.size() <= 120)) &&
         data.vatNumber is string && data.vatNumber.size() <= 40 &&
+        (!('pecEmail' in data) || (data.pecEmail is string && data.pecEmail.size() <= 150)) &&
+        (!('sdiCode' in data) || (data.sdiCode is string && data.sdiCode.size() <= 20)) &&
         data.address is string && data.address.size() <= 200 &&
         (!('street' in data) || (data.street is string && data.street.size() <= 120)) &&
         (!('streetNumber' in data) || (data.streetNumber is string && data.streetNumber.size() <= 20)) &&

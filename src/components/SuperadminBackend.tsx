@@ -631,6 +631,8 @@ export function SuperadminBackend({
         '',
       companyName: companyTenant?.companyName || company.companyName || '',
       vatNumber: companyTenant?.vatNumber ?? company.vatNumber ?? '',
+      pecEmail: companyTenant?.pecEmail ?? company.pecEmail ?? '',
+      sdiCode: companyTenant?.sdiCode ?? company.sdiCode ?? '',
       street: companyTenant?.street ?? company.street ?? '',
       streetNumber: companyTenant?.streetNumber ?? '',
       postalCode: companyTenant?.postalCode ?? company.postalCode ?? '',
@@ -3166,6 +3168,8 @@ export function SuperadminBackend({
 
     const companySettingsPayload = {
       ...companySettingsModulesPayload,
+      pecEmail: nextForm.pecEmail.trim().toLowerCase().slice(0, 150),
+      sdiCode: nextForm.sdiCode.trim().toUpperCase().slice(0, 20),
       leavePermitMode: nextForm.leavePermitMode,
       leaveVacationMode: nextForm.leaveVacationMode,
       leavePermitStepHours: nextForm.leavePermitStepHours,
@@ -3185,6 +3189,8 @@ export function SuperadminBackend({
 
     const companyTenantFullPayload = {
       ...coreIdentityPayload,
+      pecEmail: nextForm.pecEmail.trim().toLowerCase().slice(0, 150),
+      sdiCode: nextForm.sdiCode.trim().toUpperCase().slice(0, 20),
       street: nextForm.street.trim().slice(0, 120),
       streetNumber: nextForm.streetNumber.trim().slice(0, 20),
       phone: nextForm.phone.trim().slice(0, 40),
@@ -7122,6 +7128,41 @@ export function SuperadminBackend({
                   placeholder="IT12345678901"
                   className={`${COMPANY_CONTROL_CLASS} font-mono`}
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                <div>
+                  <label className={COMPANY_LABEL_CLASS}>Email PEC</label>
+                  <input
+                    type="email"
+                    maxLength={150}
+                    value={settingsForm.pecEmail}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        pecEmail: e.target.value,
+                      })
+                    }
+                    placeholder="es. azienda@pec.it"
+                    className={COMPANY_CONTROL_CLASS}
+                  />
+                </div>
+                <div>
+                  <label className={COMPANY_LABEL_CLASS}>Codice SDI</label>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={settingsForm.sdiCode}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        sdiCode: e.target.value.toUpperCase(),
+                      })
+                    }
+                    placeholder="Es. M5UXCR1"
+                    className={`${COMPANY_CONTROL_CLASS} uppercase font-mono`}
+                  />
+                </div>
               </div>
 
               <CompanyAddressAndContactsFields

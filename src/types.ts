@@ -32,6 +32,8 @@ export interface CompanyTenant {
   companyName: string;
   ragioneSociale?: string;
   vatNumber: string;
+  pecEmail?: string;
+  sdiCode?: string;
   address: string;
   street?: string;
   streetNumber?: string;
@@ -95,6 +97,8 @@ export interface CompanySettings {
   ragioneSociale?: string;
   companyName: string;
   vatNumber: string;
+  pecEmail?: string;
+  sdiCode?: string;
   address: string;
   street?: string;
   postalCode?: string;

@@ -466,6 +466,8 @@ const DEFAULT_COMPANY: CompanySettings = {
   ragioneSociale: 'Azienda S.r.l.',
   companyName: 'Azienda',
   vatNumber: '',
+  pecEmail: '',
+  sdiCode: '',
   address: '',
   street: '',
   postalCode: '',
@@ -1727,6 +1729,8 @@ function AppContent() {
       companyName: activeTenant.companyName || company.companyName,
       ragioneSociale: activeTenant.ragioneSociale || activeTenant.companyName || company.ragioneSociale,
       vatNumber: activeTenant.vatNumber ?? company.vatNumber,
+      pecEmail: activeTenant.pecEmail ?? company.pecEmail,
+      sdiCode: activeTenant.sdiCode ?? company.sdiCode,
       address: activeTenant.address ?? company.address,
       street:
         [activeTenant.street, activeTenant.streetNumber]
