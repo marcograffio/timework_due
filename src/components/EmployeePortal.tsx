@@ -72,6 +72,8 @@ import {
   computeEmployeeSummary,
   computeLeavePeriodBreakdown,
   contractTypeLabel,
+  formatAdminDisplayActor,
+  formatAdminDisplayNote,
   formatCompanyClosuresSummary,
   formatDateIT,
   formatHours,
@@ -122,6 +124,7 @@ export type EmployeeMenuModal =
 interface EmployeePortalProps {
   employee: Employee;
   company: CompanySettings;
+  companyAdminName?: string;
   terminals: Terminal[];
   allTerminals?: Terminal[];
   logs: AttendanceLog[];
@@ -252,6 +255,7 @@ function LiveClock() {
 export function EmployeePortal({
   employee,
   company,
+  companyAdminName,
   terminals,
   allTerminals = terminals,
   logs,
@@ -1816,7 +1820,7 @@ export function EmployeePortal({
                                       R
                                     </span>{' '}
                                     <span className="text-xs font-normal text-[#6B635B] dark:text-[#B8B0A6]">
-                                      · 0 h scalate
+                                      · Non retribuito
                                     </span>
                                   </>
                                 ) : (
@@ -1903,7 +1907,7 @@ export function EmployeePortal({
                           <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
                             {req.type === 'riposo' ? (
                               <>
-                                {leaveTypeLabel(req.type)} (R · 0 h scalate)
+                                {leaveTypeLabel(req.type)} (R · Non retribuito)
                               </>
                             ) : (
                               <>
@@ -2241,7 +2245,7 @@ export function EmployeePortal({
 
                         {(log.note || reasons) && (
                           <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] break-words">
-                            {log.note || reasons}
+                            {formatAdminDisplayNote(log.note, companyAdminName) || reasons}
                           </div>
                         )}
                       </li>
@@ -2374,7 +2378,7 @@ export function EmployeePortal({
                                   </span>
                                   {(log.note || reasons) && (
                                     <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[240px]">
-                                      {log.note || reasons}
+                                      {formatAdminDisplayNote(log.note, companyAdminName) || reasons}
                                     </span>
                                   )}
                                 </div>
@@ -2389,7 +2393,7 @@ export function EmployeePortal({
                                     </span>
                                     {log.approvedBy && (
                                       <span className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] truncate max-w-[180px]">
-                                        {log.approvedBy}
+                                        {formatAdminDisplayActor(log.approvedBy, companyAdminName)}
                                       </span>
                                     )}
                                   </div>
@@ -2643,8 +2647,13 @@ export function EmployeePortal({
                     </div>
 
                     {isRiposoType ? (
-                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
-                        Riposo · 0 ore scalate
+                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 space-y-0.5">
+                        <div className="font-semibold">
+                          Riposo (R) · Giornata non lavorata e non retribuita
+                        </div>
+                        <p className="text-[11px] font-normal text-emerald-800 dark:text-emerald-300/90 leading-relaxed">
+                          0 ore retribuite, nessuna maturazione di Ferie / ROL e giorno escluso dai conteggi assenze (ideale anche per contratti a chiamata o collaboratori).
+                        </p>
                       </div>
                     ) : (
                       <>
@@ -2801,7 +2810,7 @@ export function EmployeePortal({
                         <span className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
                           {req.type === 'riposo' ? (
                             <>
-                              {leaveTypeLabel(req.type)} (R · 0 h scalate)
+                              {leaveTypeLabel(req.type)} (R · Non retribuito)
                             </>
                           ) : (
                             <>
@@ -3163,15 +3172,31 @@ export function EmployeePortal({
                       onClick={() => {
                         const safeEnd = dlEnd >= dlStart ? dlEnd : dlStart;
                         if (dlIncludeTotals) {
-                          const { personalSummary, scopedSessions, scopedLeaves } =
-                            buildPersonalReportArgs();
+                          const {
+                            personalSummary,
+                            scopedSessions,
+                            scopedLeaves,
+                            payrollRows,
+                          } = buildPersonalReportArgs();
                           exportReportPDF(
                             company,
                             [personalSummary],
                             scopedSessions,
                             scopedLeaves,
                             dlStart,
-                            safeEnd
+                            safeEnd,
+                            {
+                              includeTotals: true,
+                              includePunches: dlIncludePunches,
+                              payrollRows,
+                              ...(dlIncludePunches
+                                ? {
+                                    punchEmployee: employee,
+                                    punchSessions: sessions,
+                                    punchLeaves: myLeaves,
+                                  }
+                                : {}),
+                            }
                           );
                         } else {
                           exportEmployeePunchesPDF(

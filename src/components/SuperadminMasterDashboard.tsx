@@ -41,7 +41,7 @@ import {
 } from './CompanyProfileFormFields';
 
 interface SuperadminMasterDashboardProps {
-  currentUserEmail: string;
+  currentUserDisplayName?: string;
   companies: CompanyTenant[];
   onSelectCompany: (company: CompanyTenant) => void;
 }
@@ -99,10 +99,14 @@ function addMonthsToDate(dateStr: string, months: number): string {
 }
 
 export function SuperadminMasterDashboard({
-  currentUserEmail,
+  currentUserDisplayName,
   companies,
   onSelectCompany,
 }: SuperadminMasterDashboardProps) {
+  const resolvedCurrentUserName =
+    currentUserDisplayName && !currentUserDisplayName.includes('@')
+      ? currentUserDisplayName.trim()
+      : 'Superadmin Master';
   const [banner, setBanner] = useState<{
     kind: 'success' | 'error';
     text: string;
@@ -239,6 +243,7 @@ export function SuperadminMasterDashboard({
         resource: `companies/${comp.id}`,
         details: `Stato azienda "${comp.companyName}" modificato da ${comp.status} a ${nextStatus}`,
         actorRole: 'SUPERADMIN',
+        actorDisplayName: resolvedCurrentUserName,
         companyId: comp.id,
       });
       setBanner({
@@ -338,6 +343,8 @@ export function SuperadminMasterDashboard({
         if (code === 'permission-denied') {
           const fallbackCore = {
             ...baseCoreData,
+            referentFirstName: form.referentFirstName.trim().slice(0, 80),
+            referentLastName: form.referentLastName.trim().slice(0, 80),
             street: [form.street.trim(), form.streetNumber.trim()]
               .filter(Boolean)
               .join(' ')
@@ -349,6 +356,11 @@ export function SuperadminMasterDashboard({
           throw primaryError;
         }
       }
+
+      const companyAdminName =
+        [form.referentFirstName.trim(), form.referentLastName.trim()]
+          .filter(Boolean)
+          .join(' ') || 'Admin Aziendale';
 
       if (!usedCoreFallback && savedId) {
         void setDoc(
@@ -376,9 +388,10 @@ export function SuperadminMasterDashboard({
         severity: 'INFO',
         resource: `companies/${savedId}`,
         details: editingComp
-          ? `Aggiornati dati/abbonamento azienda "${fullData.companyName}" (admin: ${fullData.adminEmail}, stato: ${fullData.status})`
-          : `Registrata nuova azienda "${fullData.companyName}" (admin: ${fullData.adminEmail}, piano: ${fullData.subscriptionPlan})`,
+          ? `Aggiornati dati/abbonamento azienda "${fullData.companyName}" (Admin Aziendale: ${companyAdminName}, stato: ${fullData.status})`
+          : `Registrata nuova azienda "${fullData.companyName}" (Admin Aziendale: ${companyAdminName}, piano: ${fullData.subscriptionPlan})`,
         actorRole: 'SUPERADMIN',
+        actorDisplayName: resolvedCurrentUserName,
         companyId: savedId,
       });
 
@@ -405,12 +418,18 @@ export function SuperadminMasterDashboard({
   const handleDelete = async (comp: CompanyTenant) => {
     try {
       await deleteDoc(doc(db, 'companies', comp.id));
+      const compAdminName =
+        [comp.referentFirstName, comp.referentLastName]
+          .map((s) => (s || '').trim())
+          .filter(Boolean)
+          .join(' ') || 'Admin Aziendale';
       void recordAuditLog({
         action: 'COMPANY_DELETED',
         severity: 'WARNING',
         resource: `companies/${comp.id}`,
-        details: `Eliminata azienda "${comp.companyName}" (${comp.adminEmail}) dal sistema SaaS`,
+        details: `Eliminata azienda "${comp.companyName}" (Admin Aziendale: ${compAdminName}) dal sistema SaaS`,
         actorRole: 'SUPERADMIN',
+        actorDisplayName: resolvedCurrentUserName,
         companyId: comp.id,
       });
       setBanner({
@@ -544,7 +563,7 @@ export function SuperadminMasterDashboard({
         <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-5 space-y-1">
           <div className="text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">Superadmin</div>
           <div className="text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] truncate">
-            {currentUserEmail}
+            {resolvedCurrentUserName}
           </div>
           <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Controllo globale attivo</div>
         </div>
@@ -999,7 +1018,9 @@ export function SuperadminMasterDashboard({
       {/* Global Auto-Audit & Security Panel */}
       <AuditLogViewer
         title="Auto-Audit Globale & Sicurezza (Superadmin)"
-        subtitle="Registro immutabile delle operazioni critiche su aziende, ruoli, consensi GDPR e blocchi di sicurezza (con PII mascherata)."
+        subtitle="Registro immutabile delle operazioni critiche su aziende, ruoli, consensi GDPR e blocchi di sicurezza."
+        currentUserDisplayName={resolvedCurrentUserName}
+        companies={companies}
       />
 
       {/* CREATE / EDIT COMPANY MODAL */}
@@ -1071,9 +1092,10 @@ export function SuperadminMasterDashboard({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                   <div>
-                    <label className={LABEL_CLASS}>Nome Referente (Admin Azienda)</label>
+                    <label className={LABEL_CLASS}>Nome Admin Aziendale *</label>
                     <input
                       type="text"
+                      required
                       maxLength={80}
                       value={form.referentFirstName}
                       onChange={(e) =>
@@ -1084,9 +1106,10 @@ export function SuperadminMasterDashboard({
                     />
                   </div>
                   <div>
-                    <label className={LABEL_CLASS}>Cognome Referente (Admin Azienda)</label>
+                    <label className={LABEL_CLASS}>Cognome Admin Aziendale *</label>
                     <input
                       type="text"
+                      required
                       maxLength={80}
                       value={form.referentLastName}
                       onChange={(e) =>
@@ -1113,7 +1136,7 @@ export function SuperadminMasterDashboard({
                     />
                   </div>
                   <div>
-                    <label className={LABEL_CLASS}>Email Amministratore Azienda</label>
+                    <label className={LABEL_CLASS}>Credenziale Login Admin (Email Accesso)</label>
                     <input
                       type="email"
                       required
@@ -1307,13 +1330,13 @@ export function SuperadminMasterDashboard({
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
-                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Nome Referente (Admin Azienda)</div>
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Nome Admin Aziendale</div>
                   <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] mt-0.5">
                     {viewingComp.referentFirstName || '—'}
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
-                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Cognome Referente (Admin Azienda)</div>
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Cognome Admin Aziendale</div>
                   <div className="font-semibold text-[#2D251F] dark:text-[#F5F3EE] mt-0.5">
                     {viewingComp.referentLastName || '—'}
                   </div>
@@ -1325,7 +1348,7 @@ export function SuperadminMasterDashboard({
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
-                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Admin Azienda (Email Accesso)</div>
+                  <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">Credenziale Accesso (Email Login)</div>
                   <div className="font-medium text-[#2D251F] dark:text-[#F5F3EE] mt-0.5 break-all">
                     {viewingComp.adminEmail || '—'}
                   </div>

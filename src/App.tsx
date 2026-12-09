@@ -101,12 +101,12 @@ import {
   verifyBiometricUnlock,
   type BiometricEnrollment,
 } from './utils/biometrics';
-import { formatIsoDate } from './utils/calculations';
+import { formatIsoDate, resolveCompanyAdminFullName } from './utils/calculations';
 import { DEFAULT_GEOFENCE_METERS } from './utils/geo';
 import { syncOfflineQueue, syncServerTime } from './utils/offlineQueue';
 import { evaluatePasswordPolicy, PASSWORD_POLICY_ERROR } from './utils/passwordPolicy';
 import { readCachedSavedReports, writeCachedSavedReports } from './utils/reportStorage';
-import { maskEmail, recordAuditLog } from './utils/audit';
+import { recordAuditLog } from './utils/audit';
 import { useTheme } from './utils/theme';
 import { generateTotpSeed } from './utils/totp';
 
@@ -1371,14 +1371,21 @@ function AppContent() {
     if (loggedDeniedPortalRef.current === key) return;
     loggedDeniedPortalRef.current = key;
 
+    const deniedActorName = myEmployee
+      ? `${myEmployee.firstName} ${myEmployee.lastName}`.trim()
+      : user.displayName && !user.displayName.includes('@')
+        ? user.displayName.trim()
+        : 'Utente';
+
     void recordAuditLog({
       action: 'PORTAL_ACCESS_DENIED',
       severity: 'BLOCKED',
       resource: `route/${portalRoute}`,
-      details: `Tentativo di accesso bloccato al portale ${portalRoute} da utente privo di privilegi (${user.email || user.uid})`,
+      details: `Tentativo di accesso bloccato al portale ${portalRoute} da utente privo di privilegi (${deniedActorName})`,
       actorRole: 'USER',
+      actorDisplayName: deniedActorName,
     });
-  }, [authReady, user, isEmailVerified, employeeChecked, portalRoute, isBootstrapSuperadmin, companyAdminAllowed]);
+  }, [authReady, user, isEmailVerified, employeeChecked, portalRoute, isBootstrapSuperadmin, companyAdminAllowed, myEmployee]);
 
   // Real-time Firestore listeners scoped by active portal & privileges
   useEffect(() => {
@@ -1820,6 +1827,44 @@ function AppContent() {
     }
     return filtered;
   }, [terminals, myEmployee, companies]);
+
+  const currentUserDisplayName = useMemo(() => {
+    const cleanDisplayName =
+      user?.displayName && !user.displayName.includes('@') ? user.displayName.trim() : '';
+    const empName = myEmployee
+      ? `${myEmployee.firstName} ${myEmployee.lastName}`.trim()
+      : '';
+
+    if (isBootstrapSuperadmin) {
+      return empName || cleanDisplayName || 'Superadmin Master';
+    }
+
+    const fromTenant = resolveCompanyAdminFullName(
+      activeTenant,
+      scopedEmployees,
+      user?.email || undefined
+    );
+    if (fromTenant && fromTenant !== 'Admin Aziendale') {
+      return fromTenant;
+    }
+    return empName || cleanDisplayName || 'Admin Aziendale';
+  }, [
+    user?.displayName,
+    user?.email,
+    myEmployee,
+    isBootstrapSuperadmin,
+    activeTenant,
+    scopedEmployees,
+  ]);
+
+  const employeeCompanyAdminName = useMemo(() => {
+    if (!myEmployee) return 'Admin Aziendale';
+    const matchingTenant =
+      companies.find((c) => c.id === myEmployee.companyId) ||
+      (!myEmployee.companyId || myEmployee.companyId === 'main' ? companies[0] : undefined) ||
+      null;
+    return resolveCompanyAdminFullName(matchingTenant, employees);
+  }, [myEmployee, companies, employees]);
 
   // Helper to update local savedReports immediately + sync local cache
   const handleUpsertSavedReportLocal = (report: SavedReport) => {
@@ -2434,6 +2479,7 @@ function AppContent() {
           : companyAdminAllowed
             ? 'ADMIN'
             : 'USER',
+        actorDisplayName: currentUserDisplayName,
       });
     }
   };
@@ -3845,6 +3891,7 @@ function AppContent() {
           {topBar}
           <SuperadminBackend
             currentUserEmail={user.email || BOOTSTRAP_SUPERADMIN_EMAIL}
+            currentUserDisplayName={currentUserDisplayName}
             currentUserUid={user.uid}
             company={effectiveCompanySettings}
             companyTenant={currentSelectedCompany}
@@ -3868,7 +3915,7 @@ function AppContent() {
       <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <SuperadminMasterDashboard
-          currentUserEmail={user.email || BOOTSTRAP_SUPERADMIN_EMAIL}
+          currentUserDisplayName={currentUserDisplayName}
           companies={companies}
           onSelectCompany={(comp) => setSelectedCompany(comp)}
         />
@@ -3929,6 +3976,7 @@ function AppContent() {
         {topBar}
         <SuperadminBackend
           currentUserEmail={user.email || BOOTSTRAP_SUPERADMIN_EMAIL}
+          currentUserDisplayName={currentUserDisplayName}
           currentUserUid={user.uid}
           company={effectiveCompanySettings}
           companyTenant={activeTenant}
@@ -4212,6 +4260,7 @@ function AppContent() {
       <EmployeePortal
         employee={myEmployee}
         company={effectiveEmployeeCompany}
+        companyAdminName={employeeCompanyAdminName}
         terminals={employeeScopedTerminals}
         allTerminals={terminals}
         logs={logs}

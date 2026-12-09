@@ -53,6 +53,7 @@ export interface RecordAuditParams {
   readonly details: string;
   readonly actorRole: AuditActorRole;
   readonly companyId?: string;
+  readonly actorDisplayName?: string;
 }
 
 function makeAuditId(): string {
@@ -109,11 +110,16 @@ export async function recordAuditLog(params: RecordAuditParams): Promise<void> {
     params.companyId && /^[a-zA-Z0-9_-]+$/.test(params.companyId)
       ? params.companyId.slice(0, 128)
       : undefined;
+  const cleanActorName = (params.actorDisplayName || '').trim();
+  const safeActorDisplay =
+    cleanActorName && !cleanActorName.includes('@')
+      ? cleanActorName.slice(0, 150)
+      : maskEmail(user?.email);
 
   const entry: AuditLogEntry = {
     id: auditId,
     actorId: user?.uid ? user.uid.slice(0, 128) : 'anonymous',
-    actorEmailMasked: maskEmail(user?.email),
+    actorEmailMasked: safeActorDisplay,
     actorRole: params.actorRole,
     action: params.action.trim().slice(0, 80) || 'UNKNOWN_ACTION',
     severity: params.severity,

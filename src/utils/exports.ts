@@ -401,10 +401,10 @@ export function exportReportExcel(
       leaveRows.push({
         Dipendente: `${s.employee.lastName} ${s.employee.firstName}`,
         Reparto: l.department,
-        Tipologia: leaveTypeLabel(l.type),
+        Tipologia: l.type === 'riposo' ? 'Riposo (Non retribuito)' : leaveTypeLabel(l.type),
         Dal: formatDateIT(l.startDate),
         Al: formatDateIT(l.endDate),
-        Ore: l.hours,
+        Ore: l.type === 'riposo' ? 0 : l.hours,
         Stato: 'Approvato',
         'Protocollo INPS/INAIL': l.protocolCode || '-',
         Note: l.notes || '-',
@@ -676,10 +676,21 @@ export function exportReportPDF(
   sessions: WorkSession[],
   leaves: LeaveRequest[],
   startDate: string,
-  endDate: string
+  endDate: string,
+  options?: {
+    includeTotals?: boolean;
+    includePunches?: boolean;
+    payrollRows?: DailyPayrollRow[];
+    punchEmployee?: Employee;
+    punchSessions?: WorkSession[];
+    punchLeaves?: LeaveRequest[];
+  }
 ): void {
+  const includeTotals = options?.includeTotals !== false;
+  const includePunches = options?.includePunches !== false;
+  const payrollRows = options?.payrollRows ?? [];
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const groups = buildEmployeeGroups(summaries, sessions, [], leaves);
+  const groups = buildEmployeeGroups(summaries, sessions, payrollRows, leaves);
 
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
@@ -695,56 +706,59 @@ export function exportReportPDF(
     doc.text(subParts.join(' · '), 14, 21);
   }
 
+  const reportHeading =
+    includeTotals && !includePunches
+      ? `Report Totale Ore e Maturazioni (${formatDateIT(startDate)} - ${formatDateIT(endDate)})`
+      : `Report Presenze, Ore Sviluppate e Maturazioni — Unico File Diviso per Dipendente (${formatDateIT(startDate)} - ${formatDateIT(endDate)})`;
+
   doc.setFontSize(11);
   doc.setTextColor(29, 78, 216);
-  doc.text(
-    `Report Presenze, Ore Sviluppate e Maturazioni — Unico File Diviso per Dipendente (${formatDateIT(startDate)} - ${formatDateIT(endDate)})`,
-    14,
-    28
-  );
+  doc.text(reportHeading, 14, 28);
 
-  autoTable(doc, {
-    startY: 32,
-    head: [
-      [
-        'Dipendente',
-        'Matricola',
-        'Reparto',
-        'Contratto (h/s)',
-        'Ore Lav.',
-        'Straord.',
-        'Ferie Mat. (h)',
-        'Ferie Res. (h)',
-        'Perm./ROL Mat. (h)',
-        'Perm./ROL Res. (h)',
-        'Malattia (h)',
-        'Infortunio (h)',
+  if (includeTotals) {
+    autoTable(doc, {
+      startY: 32,
+      head: [
+        [
+          'Dipendente',
+          'Matricola',
+          'Reparto',
+          'Contratto (h/s)',
+          'Ore Lav.',
+          'Straord.',
+          'Ferie Mat. (h)',
+          'Ferie Res. (h)',
+          'Perm./ROL Mat. (h)',
+          'Perm./ROL Res. (h)',
+          'Malattia (h)',
+          'Infortunio (h)',
+        ],
       ],
-    ],
-    body: groups.map(({ summary: s }) => [
-      `${s.employee.lastName} ${s.employee.firstName}`,
-      s.employee.badgeCode,
-      s.employee.department,
-      `${s.employee.weeklyHours}h`,
-      s.workedHours.toFixed(2),
-      s.overtimeHours.toFixed(2),
-      s.vacationAccruedPeriodHours.toFixed(2),
-      s.vacationBalanceHours.toFixed(2),
-      s.permitAccruedPeriodHours.toFixed(2),
-      s.permitBalanceHours.toFixed(2),
-      s.sickHours.toFixed(2),
-      s.injuryHours.toFixed(2),
-    ]),
-    styles: { fontSize: 8, cellPadding: 2.2 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-  });
+      body: groups.map(({ summary: s }) => [
+        `${s.employee.lastName} ${s.employee.firstName}`,
+        s.employee.badgeCode,
+        s.employee.department,
+        `${s.employee.weeklyHours}h`,
+        s.workedHours.toFixed(2),
+        s.overtimeHours.toFixed(2),
+        s.vacationAccruedPeriodHours.toFixed(2),
+        s.vacationBalanceHours.toFixed(2),
+        s.permitAccruedPeriodHours.toFixed(2),
+        s.permitBalanceHours.toFixed(2),
+        s.sickHours.toFixed(2),
+        s.injuryHours.toFixed(2),
+      ]),
+      styles: { fontSize: 8, cellPadding: 2.2 },
+      headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+    });
+  }
 
-  for (const { summary: s, sessions: empSessions, leaves: empLeaves } of groups) {
+  for (const { summary: s, sessions: empSessions, payroll: empPayroll, leaves: empLeaves } of groups) {
     const prevY =
-      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 180;
-    let cursorY = prevY + 12;
-    if (cursorY > 150) {
+      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 30;
+    let cursorY = prevY + 10;
+    if (cursorY > 155) {
       doc.addPage();
       cursorY = 16;
     }
@@ -762,107 +776,174 @@ export function exportReportPDF(
 
     cursorY += 10;
 
-    // Compact KPI row for this employee
-    autoTable(doc, {
-      startY: cursorY,
-      head: [
-        [
-          'Ore Lavorate',
-          'Ore Ordinarie',
-          'Straordinario',
-          'Ferie God./Res.',
-          'Permessi/ROL God./Res.',
-          'Malattia (h)',
-          'Infortunio (h)',
-        ],
-      ],
-      body: [
-        [
-          `${s.workedHours.toFixed(2)} h`,
-          `${s.ordinaryHours.toFixed(2)} h`,
-          `${s.overtimeHours.toFixed(2)} h`,
-          `${s.vacationTakenHours.toFixed(2)} / ${s.vacationBalanceHours.toFixed(2)} h`,
-          `${s.permitTakenHours.toFixed(2)} / ${s.permitBalanceHours.toFixed(2)} h`,
-          `${s.sickHours.toFixed(2)} h`,
-          `${s.injuryHours.toFixed(2)} h`,
-        ],
-      ],
-      styles: { fontSize: 8, cellPadding: 2 },
-      headStyles: { fillColor: [71, 85, 105], textColor: 255 },
-    });
-
-    const afterKpiY =
-      (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
-      cursorY + 16;
-
-    const totalMin = empSessions.reduce((acc, x) => acc + x.workedMinutes, 0);
-    const totalOtMin = empSessions.reduce((acc, x) => acc + x.overtimeMinutes, 0);
-
-    autoTable(doc, {
-      startY: afterKpiY + 3,
-      head: [
-        ['Data', 'Entrata', 'Uscita', 'Terminale Entrata', 'Terminale Uscita', 'Durata', 'Straord.', 'Stato', 'Note'],
-      ],
-      body:
-        empSessions.length > 0
-          ? empSessions.map((sess) => [
-              formatDateIT(sess.date),
-              formatTimeIT(sess.inTimeMs),
-              sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
-              sess.inTerminal,
-              sess.outTerminal,
-              formatMinutesAsHHMM(sess.workedMinutes),
-              (sess.overtimeMinutes / 60).toFixed(2) + ' h',
-              validationStatusLabel(sess.validationStatus),
-              sess.note || '-',
-            ])
-          : [['-', '-', '-', '-', '-', '00:00', '0.00 h', '-', 'Nessuna timbratura validata nel periodo']],
-      ...(empSessions.length > 0
-        ? {
-            foot: [
-              [
-                `Totale (${empSessions.length} turni)`,
-                '',
-                '',
-                '',
-                '',
-                formatMinutesAsHHMM(totalMin),
-                (totalOtMin / 60).toFixed(2) + ' h',
-                '',
-                '',
-              ],
-            ],
-            footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
-          }
-        : {}),
-      styles: { fontSize: 8, cellPadding: 2 },
-      headStyles: { fillColor: [29, 78, 216], textColor: 255 },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-    });
-
-    if (empLeaves.length > 0) {
-      const afterSessY =
-        (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
-        afterKpiY + 25;
+    if (includeTotals) {
       autoTable(doc, {
-        startY: afterSessY + 3,
-        head: [['Giustificativo', 'Dal', 'Al', 'Ore', 'Stato', 'Protocollo INPS/INAIL', 'Note']],
-        body: empLeaves.map((l) => [
-          leaveTypeLabel(l.type),
-          formatDateIT(l.startDate),
-          formatDateIT(l.endDate),
-          l.hours.toFixed(1),
-          'Approvato',
-          l.protocolCode || '-',
-          l.notes || '-',
-        ]),
+        startY: cursorY,
+        head: [
+          [
+            'Ore Lavorate',
+            'Ore Ordinarie',
+            'Straordinario',
+            'Ferie God./Res.',
+            'Permessi/ROL God./Res.',
+            'Malattia (h)',
+            'Infortunio (h)',
+          ],
+        ],
+        body: [
+          [
+            `${s.workedHours.toFixed(2)} h`,
+            `${s.ordinaryHours.toFixed(2)} h`,
+            `${s.overtimeHours.toFixed(2)} h`,
+            `${s.vacationTakenHours.toFixed(2)} / ${s.vacationBalanceHours.toFixed(2)} h`,
+            `${s.permitTakenHours.toFixed(2)} / ${s.permitBalanceHours.toFixed(2)} h`,
+            `${s.sickHours.toFixed(2)} h`,
+            `${s.injuryHours.toFixed(2)} h`,
+          ],
+        ],
         styles: { fontSize: 8, cellPadding: 2 },
-        headStyles: { fillColor: [51, 65, 85], textColor: 255 },
+        headStyles: { fillColor: [71, 85, 105], textColor: 255 },
+      });
+
+      if (empPayroll.length > 0) {
+        const afterKpiY =
+          (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
+          cursorY + 16;
+        let sumOrd = 0;
+        let sumOt = 0;
+        let sumVac = 0;
+        let sumPerm = 0;
+        let sumSick = 0;
+        for (const row of empPayroll) {
+          sumOrd += row.ordinaryHours;
+          sumOt += row.overtimeHours;
+          sumVac += row.vacationHours;
+          sumPerm += row.permitHours;
+          sumSick += row.sickHours;
+        }
+        autoTable(doc, {
+          startY: afterKpiY + 3,
+          head: [
+            ['Data', 'Ore Ordinarie', 'Straordinario', 'Ferie', 'Permessi / ROL', 'Malattia', 'Note / ROL Auto'],
+          ],
+          body: empPayroll.map((row) => [
+            formatDateIT(row.date),
+            row.ordinaryHours.toFixed(2),
+            row.overtimeHours.toFixed(2),
+            row.vacationHours.toFixed(2),
+            row.permitHours.toFixed(2),
+            row.sickHours.toFixed(2),
+            row.notesAndAnomalies || '-',
+          ]),
+          foot: [
+            [
+              `TOTALE (${empPayroll.length} gg)`,
+              sumOrd.toFixed(2),
+              sumOt.toFixed(2),
+              sumVac.toFixed(2),
+              sumPerm.toFixed(2),
+              sumSick.toFixed(2),
+              '',
+            ],
+          ],
+          styles: { fontSize: 8, cellPadding: 1.8 },
+          headStyles: { fillColor: [29, 78, 216], textColor: 255 },
+          footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+          alternateRowStyles: { fillColor: [248, 250, 252] },
+        });
+      }
+
+      if (empLeaves.length > 0) {
+        const afterPrevY =
+          (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
+          cursorY + 25;
+        autoTable(doc, {
+          startY: afterPrevY + 3,
+          head: [['Giustificativo', 'Dal', 'Al', 'Ore', 'Stato', 'Protocollo INPS/INAIL', 'Note']],
+          body: empLeaves.map((l) => [
+            l.type === 'riposo' ? 'Riposo (R · Non retribuito)' : leaveTypeLabel(l.type),
+            formatDateIT(l.startDate),
+            formatDateIT(l.endDate),
+            l.type === 'riposo' ? '0.0' : l.hours.toFixed(1),
+            'Approvato',
+            l.protocolCode || '-',
+            l.notes || '-',
+          ]),
+          styles: { fontSize: 8, cellPadding: 2 },
+          headStyles: { fillColor: [51, 65, 85], textColor: 255 },
+        });
+      }
+    }
+
+    if (includePunches && !options?.punchEmployee) {
+      const afterPreviousY =
+        (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ??
+        cursorY + 2;
+      const totalMin = empSessions.reduce((acc, x) => acc + x.workedMinutes, 0);
+      const totalOtMin = empSessions.reduce((acc, x) => acc + x.overtimeMinutes, 0);
+
+      autoTable(doc, {
+        startY: afterPreviousY + 3,
+        head: [
+          ['Data', 'Entrata', 'Uscita', 'Terminale Entrata', 'Terminale Uscita', 'Durata', 'Straord.', 'Stato', 'Note'],
+        ],
+        body:
+          empSessions.length > 0
+            ? empSessions.map((sess) => [
+                formatDateIT(sess.date),
+                formatTimeIT(sess.inTimeMs),
+                sess.outTimeMs ? formatTimeIT(sess.outTimeMs) : 'In corso',
+                sess.inTerminal,
+                sess.outTerminal,
+                formatMinutesAsHHMM(sess.workedMinutes),
+                (sess.overtimeMinutes / 60).toFixed(2) + ' h',
+                validationStatusLabel(sess.validationStatus),
+                sess.note || '-',
+              ])
+            : [['-', '-', '-', '-', '-', '00:00', '0.00 h', '-', 'Nessuna timbratura validata nel periodo']],
+        ...(empSessions.length > 0
+          ? {
+              foot: [
+                [
+                  `Totale (${empSessions.length} turni)`,
+                  '',
+                  '',
+                  '',
+                  '',
+                  formatMinutesAsHHMM(totalMin),
+                  (totalOtMin / 60).toFixed(2) + ' h',
+                  '',
+                  '',
+                ],
+              ],
+              footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+            }
+          : {}),
+        styles: { fontSize: 8, cellPadding: 2 },
+        headStyles: { fillColor: [29, 78, 216], textColor: 255 },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
       });
     }
   }
 
-  doc.save(`report_presenze_${startDate}_${endDate}.pdf`);
+  if (includePunches && options?.punchEmployee && options?.punchSessions) {
+    doc.addPage();
+    appendEmployeePunchesPdfContent(
+      doc,
+      company,
+      options.punchEmployee,
+      options.punchSessions,
+      startDate,
+      endDate,
+      options.punchLeaves ?? leaves
+    );
+  }
+
+  doc.save(
+    includeTotals && !includePunches
+      ? `totale_ore_${startDate}_${endDate}.pdf`
+      : `report_presenze_${startDate}_${endDate}.pdf`
+  );
 }
 
 function buildEmployeePunchesCsvLines(
@@ -998,10 +1079,8 @@ export function exportEmployeePunchesCSV(
   triggerDownload(blob, `timbrature_${slug}_${startDate}_${safeEnd}.csv`);
 }
 
-/**
- * Ephemeral PDF download of an employee's punches for a selected date range (nothing persisted).
- */
-export function exportEmployeePunchesPDF(
+function appendEmployeePunchesPdfContent(
+  doc: jsPDF,
   company: CompanySettings,
   employee: Employee,
   sessions: WorkSession[],
@@ -1010,7 +1089,6 @@ export function exportEmployeePunchesPDF(
   leaves: LeaveRequest[] = []
 ): void {
   const safeEnd = endDate >= startDate ? endDate : startDate;
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const days = listDatesInRange(startDate, safeEnd, 366);
   const empSessions = sessions
     .filter((s) => s.employeeId === employee.id && s.date >= startDate && s.date <= safeEnd)
@@ -1116,7 +1194,31 @@ export function exportEmployeePunchesPDF(
     footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
   });
+}
 
+/**
+ * Ephemeral PDF download of an employee's punches for a selected date range (nothing persisted).
+ */
+export function exportEmployeePunchesPDF(
+  company: CompanySettings,
+  employee: Employee,
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string,
+  leaves: LeaveRequest[] = []
+): void {
+  const safeEnd = endDate >= startDate ? endDate : startDate;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  appendEmployeePunchesPdfContent(
+    doc,
+    company,
+    employee,
+    sessions,
+    startDate,
+    safeEnd,
+    leaves
+  );
+  const empName = `${employee.lastName} ${employee.firstName}`.trim();
   const slug = empName.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   doc.save(`timbrature_${slug}_${startDate}_${safeEnd}.pdf`);
 }

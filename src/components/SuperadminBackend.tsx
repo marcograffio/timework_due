@@ -8,6 +8,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -98,6 +99,8 @@ import {
   contractTypeLabel,
   countCalendarDays,
   formatCompanyClosuresSummary,
+  formatAdminDisplayActor,
+  formatAdminDisplayNote,
   formatDateIT,
   formatHours,
   formatIsoDate,
@@ -112,6 +115,7 @@ import {
   getMonthBounds,
   leaveTypeLabel,
   listDatesInRange,
+  resolveCompanyAdminFullName,
 } from '../utils/calculations';
 import {
   exportPunchesExcel,
@@ -168,6 +172,7 @@ type AdminTab =
 
 interface SuperadminBackendProps {
   currentUserEmail: string;
+  currentUserDisplayName?: string;
   currentUserUid: string;
   company: CompanySettings;
   companyTenant?: CompanyTenant | null;
@@ -304,6 +309,7 @@ function readSavedBackendTab(uid: string, companyId: string): AdminTab {
 
 export function SuperadminBackend({
   currentUserEmail,
+  currentUserDisplayName,
   currentUserUid,
   company,
   companyTenant = null,
@@ -322,8 +328,57 @@ export function SuperadminBackend({
   const [activeTab, setActiveTab] = useState<AdminTab>(() =>
     readSavedBackendTab(currentUserUid, activeCompanyId)
   );
+  const [tabHistory, setTabHistory] = useState<AdminTab[]>([]);
+
+  const companyAdminName = useMemo(
+    () => resolveCompanyAdminFullName(companyTenant, employees, currentUserEmail),
+    [companyTenant, employees, currentUserEmail]
+  );
+
+  const actorAdminName = useMemo(() => {
+    if (isSuperadminAssistMode) {
+      const cleanPropName = (currentUserDisplayName || '').trim();
+      if (cleanPropName && !cleanPropName.includes('@')) return cleanPropName;
+      const matchedEmp = employees.find(
+        (e) => e.email.trim().toLowerCase() === currentUserEmail.trim().toLowerCase()
+      );
+      if (matchedEmp) {
+        const empName = `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim();
+        if (empName) return empName;
+      }
+      return 'Superadmin Master';
+    }
+    return companyAdminName;
+  }, [
+    isSuperadminAssistMode,
+    currentUserDisplayName,
+    employees,
+    currentUserEmail,
+    companyAdminName,
+  ]);
+
+  const navigateToTab = (nextTab: AdminTab) => {
+    if (nextTab === activeTab) return;
+    setTabHistory((prev) => [...prev.slice(-19), activeTab]);
+    setActiveTab(nextTab);
+  };
+
+  const handleGoBackTab = () => {
+    setTabHistory((prev) => {
+      if (prev.length === 0) {
+        if (activeTab !== 'overview') {
+          setActiveTab('overview');
+        }
+        return prev;
+      }
+      const previousTab = prev[prev.length - 1];
+      setActiveTab(previousTab);
+      return prev.slice(0, -1);
+    });
+  };
 
   useEffect(() => {
+    setTabHistory([]);
     setActiveTab(readSavedBackendTab(currentUserUid, activeCompanyId));
   }, [currentUserUid, activeCompanyId]);
 
@@ -407,6 +462,14 @@ export function SuperadminBackend({
   const [historyDraftEnd, setHistoryDraftEnd] = useState<string>(todayIso);
   const [historyDraftDept, setHistoryDraftDept] = useState<string>('all');
   const [historyShowAll, setHistoryShowAll] = useState<boolean>(false);
+  const [leaveFilterEmpId, setLeaveFilterEmpId] = useState<string>('all');
+  const [selectedLeaveIds, setSelectedLeaveIds] = useState<string[]>([]);
+  const [confirmLeaveDelete, setConfirmLeaveDelete] = useState<
+    | { kind: 'single'; req: LeaveRequest }
+    | { kind: 'selected'; ids: string[] }
+    | null
+  >(null);
+  const [deletingLeaves, setDeletingLeaves] = useState(false);
 
   // Live TOTP display state per terminal
   const [totpByTerminal, setTotpByTerminal] = useState<
@@ -1292,6 +1355,7 @@ export function SuperadminBackend({
         details: `Inviata email reset password al dipendente (${cleanEmail})`,
         actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
         companyId: activeCompanyId,
+        actorDisplayName: actorAdminName,
       });
       if (res.unauthorizedContinueDomain) {
         setResetUnauthorizedDomain(true);
@@ -1475,6 +1539,7 @@ export function SuperadminBackend({
           details: `Aggiornato contratto/profilo dipendente ${baseData.firstName} ${baseData.lastName} (ruolo: ${baseData.role}, stato: ${baseData.status})`,
           actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
           companyId: activeCompanyId,
+          actorDisplayName: actorAdminName,
         });
         setBanner({
           kind: 'success',
@@ -1525,6 +1590,7 @@ export function SuperadminBackend({
           details: `Registrato nuovo dipendente ${baseData.firstName} ${baseData.lastName} (badge: ${baseData.badgeCode}, ruolo: ${baseData.role})`,
           actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
           companyId: activeCompanyId,
+          actorDisplayName: actorAdminName,
         });
         setBanner({
           kind: 'success',
@@ -1575,6 +1641,7 @@ export function SuperadminBackend({
         details: `Dipendente ${emp.firstName} ${emp.lastName} impostato su stato: ${newStatus}`,
         actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
         companyId: activeCompanyId,
+        actorDisplayName: actorAdminName,
       });
       setBanner({
         kind: 'success',
@@ -1605,6 +1672,7 @@ export function SuperadminBackend({
         details: `Eliminato definitivamente profilo dipendente ${empToDelete.firstName} ${empToDelete.lastName} (${empToDelete.email})`,
         actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
         companyId: activeCompanyId,
+        actorDisplayName: actorAdminName,
       });
       setBanner({
         kind: 'success',
@@ -2017,7 +2085,7 @@ export function SuperadminBackend({
         try {
           await updateDoc(doc(db, 'attendanceLogs', id), {
             validationStatus: 'approved',
-            approvedBy: currentUserEmail,
+            approvedBy: actorAdminName,
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -2025,7 +2093,7 @@ export function SuperadminBackend({
             const target = logs.find((l) => l.id === id);
             const updatedNote = [
               target?.note || '',
-              `[Approvato da ${currentUserEmail}]`,
+              `[Approvato da ${actorAdminName}]`,
             ]
               .filter(Boolean)
               .join(' ')
@@ -2040,7 +2108,7 @@ export function SuperadminBackend({
       }
       setBanner({
         kind: 'success',
-        text: `Timbratura validata e approvata dal responsabile (${currentUserEmail}).`,
+        text: `Timbratura validata e approvata dal responsabile (${actorAdminName}).`,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `attendanceLogs/${cleanIds[0]}`);
@@ -2141,7 +2209,7 @@ export function SuperadminBackend({
         await addDoc(collection(db, 'attendanceLogs'), {
           ...payload,
           validationStatus: 'approved',
-          approvedBy: currentUserEmail,
+          approvedBy: actorAdminName,
           totpVerified: true,
         });
       } catch (err) {
@@ -2354,7 +2422,7 @@ export function SuperadminBackend({
       date: log.date,
       time: timeStr.length === 5 ? timeStr : '09:00',
       terminalId: log.terminalId,
-      note: log.note || '',
+      note: formatAdminDisplayNote(log.note, companyAdminName, employees),
       validationStatus: (log.validationStatus as ValidationStatus) || 'approved',
     });
     setEditLogModalOpen(true);
@@ -2395,8 +2463,8 @@ export function SuperadminBackend({
 
     const previousTimeStr = formatTimeIT(editingLog.timestampMs);
     const trimmedInputNote = editLogForm.note.trim();
-    const originalNote = (editingLog.note || '').trim();
-    const autoChangeTag = `Corretto da ${currentUserEmail} (${previousTimeStr} → ${normalizedTime})`;
+    const originalNote = formatAdminDisplayNote(editingLog.note, companyAdminName, employees).trim();
+    const autoChangeTag = `Corretto da ${actorAdminName} (${previousTimeStr} → ${normalizedTime})`;
     const updatedNote =
       !trimmedInputNote
         ? autoChangeTag
@@ -2421,7 +2489,7 @@ export function SuperadminBackend({
         editLogForm.validationStatus === 'anomalous'
           ? (editingLog.anomalyReason || 'Segnalata anomala da amministratore').slice(0, 300)
           : deleteField(),
-      approvedBy: currentUserEmail,
+      approvedBy: actorAdminName,
       updatedAt: serverTimestamp(),
     };
 
@@ -2445,6 +2513,7 @@ export function SuperadminBackend({
         details: `Correzione timbratura ${editingLog.employeeName} (${editingLog.type} -> ${editLogForm.type}): da ${formatDateIT(editingLog.date)} ${previousTimeStr} a ${formatDateIT(editLogForm.date)} ${editLogForm.time}. Motivo: ${updatedNote}`,
         actorRole: isSuperadminAssistMode ? 'SUPERADMIN' : 'ADMIN',
         companyId: activeCompanyId,
+        actorDisplayName: actorAdminName,
       });
 
       setBanner({
@@ -2465,7 +2534,7 @@ export function SuperadminBackend({
       await updateDoc(doc(db, 'attendanceLogs', log.id), {
         isDeleted: true,
         deletedAtMs: Date.now(),
-        deletedBy: currentUserEmail,
+        deletedBy: actorAdminName,
       });
       setBanner({
         kind: 'success',
@@ -2561,7 +2630,7 @@ export function SuperadminBackend({
       startDate: targetStart,
       endDate: targetEnd,
       format,
-      createdBy: currentUserEmail,
+      createdBy: actorAdminName,
       employeeCount: targetBundle.summaries.length,
       sessionCount: targetBundle.sessions.length,
       cleanPayrollCount: targetBundle.cleanPayrollRows.length,
@@ -2725,7 +2794,7 @@ export function SuperadminBackend({
       ...report,
       isDeleted: true,
       deletedAtMs: Date.now(),
-      deletedBy: currentUserEmail,
+      deletedBy: actorAdminName,
     };
     try {
       if (!report.id.startsWith('local_')) {
@@ -2733,7 +2802,7 @@ export function SuperadminBackend({
           await updateDoc(doc(db, 'savedReports', report.id), {
             isDeleted: true,
             deletedAtMs: updated.deletedAtMs,
-            deletedBy: currentUserEmail,
+            deletedBy: actorAdminName,
             updatedAt: serverTimestamp(),
           });
         } catch (err) {
@@ -2876,7 +2945,7 @@ export function SuperadminBackend({
     try {
       await updateDoc(doc(db, 'leaveRequests', req.id), {
         status: decision,
-        reviewedBy: currentUserEmail,
+        reviewedBy: actorAdminName,
         updatedAt: serverTimestamp(),
       });
       setBanner({
@@ -2888,6 +2957,43 @@ export function SuperadminBackend({
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `leaveRequests/${req.id}`);
+    }
+  };
+
+  const handleConfirmDeleteLeaves = async () => {
+    if (!confirmLeaveDelete) return;
+    const idsToDelete =
+      confirmLeaveDelete.kind === 'single'
+        ? [confirmLeaveDelete.req.id]
+        : confirmLeaveDelete.ids;
+    if (idsToDelete.length === 0) {
+      setConfirmLeaveDelete(null);
+      return;
+    }
+    setDeletingLeaves(true);
+    try {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < idsToDelete.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        const chunk = idsToDelete.slice(i, i + CHUNK_SIZE);
+        for (const id of chunk) {
+          batch.delete(doc(db, 'leaveRequests', id));
+        }
+        await batch.commit();
+      }
+      setSelectedLeaveIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
+      setConfirmLeaveDelete(null);
+      setBanner({
+        kind: 'success',
+        text:
+          idsToDelete.length === 1
+            ? 'Richiesta / assenza eliminata.'
+            : `Eliminate ${idsToDelete.length} richieste / assenze selezionate.`,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'leaveRequests');
+    } finally {
+      setDeletingLeaves(false);
     }
   };
 
@@ -2943,7 +3049,7 @@ export function SuperadminBackend({
       status: 'approved',
       protocolCode: adminLeaveForm.protocolCode.trim().slice(0, 80),
       notes: combinedNotes,
-      reviewedBy: currentUserEmail,
+      reviewedBy: actorAdminName,
       companyId: activeCompanyId,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -3325,7 +3431,7 @@ export function SuperadminBackend({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => navigateToTab(item.id)}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors text-left whitespace-nowrap ${
                     active
                       ? 'bg-[#2D251F] dark:bg-[#D63F34] text-white'
@@ -3358,7 +3464,7 @@ export function SuperadminBackend({
                 {companyTenant?.companyName || company.companyName}
               </div>
               <div className="truncate">
-                {isSuperadminAssistMode ? 'Superadmin Assistenza' : 'Amministratore'}: {currentUserEmail}
+                {isSuperadminAssistMode ? 'Superadmin Assistenza' : 'Admin Aziendale'}: {actorAdminName}
               </div>
             </div>
             {onOpenLegalModal && (
@@ -3421,7 +3527,7 @@ export function SuperadminBackend({
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(item.id);
+                        navigateToTab(item.id);
                         setMobileNavOpen(false);
                       }}
                       className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-medium rounded-lg text-left ${
@@ -3485,7 +3591,7 @@ export function SuperadminBackend({
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6">
           {/* Contextual Header */}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
@@ -3493,6 +3599,22 @@ export function SuperadminBackend({
                 aria-label="Apri menu"
               >
                 <Menu className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleGoBackTab}
+                disabled={tabHistory.length === 0 && activeTab === 'overview'}
+                title={
+                  tabHistory.length > 0
+                    ? `Torna a ${navItems.find((n) => n.id === tabHistory[tabHistory.length - 1])?.label ?? 'pagina precedente'}`
+                    : activeTab !== 'overview'
+                      ? 'Torna a Panoramica'
+                      : 'Nessuna pagina precedente'
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg hover:bg-slate-100 dark:hover:bg-[#26221E] disabled:opacity-40 disabled:pointer-events-none transition-colors shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Torna indietro</span>
               </button>
               <h1 className="text-xl font-bold text-slate-900 dark:text-[#F5F3EE] tracking-tight">
                 {activeTabLabel}
@@ -3864,7 +3986,7 @@ export function SuperadminBackend({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('logs')}
+                      onClick={() => navigateToTab('logs')}
                       className="text-xs font-medium text-blue-700 dark:text-[#E6A100] hover:underline"
                     >
                       Vedi registro completo
@@ -3988,7 +4110,7 @@ export function SuperadminBackend({
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('leaves')}
+                    onClick={() => navigateToTab('leaves')}
                     className="text-xs font-medium text-blue-700 dark:text-[#E6A100] hover:underline"
                   >
                     Gestisci assenze
@@ -4950,7 +5072,7 @@ export function SuperadminBackend({
                     {trashedLogs.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setActiveTab('trash')}
+                        onClick={() => navigateToTab('trash')}
                         className="text-xs font-semibold text-[#D63F34] hover:underline"
                       >
                         Cestino ({trashedLogs.length}) →
@@ -5207,7 +5329,7 @@ export function SuperadminBackend({
                                   </span>
                                   {(log.note || reasons) && (
                                     <span className="text-[11px] text-slate-500 dark:text-[#B8B0A6] truncate max-w-[220px]">
-                                      {log.note || reasons}
+                                      {formatAdminDisplayNote(log.note, companyAdminName, employees) || reasons}
                                     </span>
                                   )}
                                 </div>
@@ -5221,7 +5343,7 @@ export function SuperadminBackend({
                                       </span>
                                       {log.approvedBy && (
                                         <span className="text-[11px] text-slate-500 dark:text-[#B8B0A6] truncate max-w-[180px]">
-                                          {log.approvedBy}
+                                          {formatAdminDisplayActor(log.approvedBy, companyAdminName, employees)}
                                         </span>
                                       )}
                                     </div>
@@ -5304,133 +5426,278 @@ export function SuperadminBackend({
         )}
 
         {/* LEAVES / SICKNESS / INJURY TAB */}
-        {activeTab === 'leaves' && (
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
-                  Gestione Ferie, Permessi, Malattia & Infortuni
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('settings')}
-                  title="Configura nelle Impostazioni Azienda"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
-                    settingsForm.leaveRequestsEnabled
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
-                      : 'bg-slate-100 dark:bg-[#26221E] text-slate-600 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-200'
-                  }`}
-                >
-                  {settingsForm.leaveRequestsEnabled
-                    ? 'Richieste da App: Attivate'
-                    : 'Richieste da App: Disattivate'}
-                </button>
-              </div>
-              <span className="text-xs text-slate-500 dark:text-[#B8B0A6] tabular-nums">
-                {leaves.length} pratiche totali
-              </span>
-            </div>
+        {activeTab === 'leaves' && (() => {
+          const empNameMap = new Map<string, string>();
+          for (const e of employees) {
+            empNameMap.set(e.id, `${e.lastName} ${e.firstName}`.trim());
+          }
+          for (const l of leaves) {
+            if (!empNameMap.has(l.employeeId)) {
+              empNameMap.set(l.employeeId, l.employeeName);
+            }
+          }
+          const leaveEmpOptions = Array.from(empNameMap.entries())
+            .map(([id, label]) => ({ id, label }))
+            .sort((a, b) => a.label.localeCompare(b.label, 'it'));
 
-            {leaves.length === 0 ? (
-              <p className="p-8 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
-                Nessuna richiesta o assenza registrata.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
-                      <th className="py-2.5 px-4">Dipendente</th>
-                      <th className="py-2.5 px-4">Tipologia</th>
-                      <th className="py-2.5 px-4">Periodo</th>
-                      <th className="py-2.5 px-4 text-right">Ore</th>
-                      <th className="py-2.5 px-4">Protocollo INPS/INAIL</th>
-                      <th className="py-2.5 px-4">Stato</th>
-                      <th className="py-2.5 px-4 text-right">Azioni</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
-                    {[...leaves]
-                      .sort((a, b) => b.startDate.localeCompare(a.startDate))
-                      .map((req) => (
-                        <tr key={req.id} className="hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60">
-                          <td className="py-3 px-4">
-                            <div className="font-medium text-slate-900 dark:text-[#F5F3EE] text-xs">
-                              {req.employeeName}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">
-                              {req.department}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-xs font-medium text-slate-800 dark:text-[#F5F3EE]">
-                            <span>{leaveTypeLabel(req.type)}</span>
-                            {req.type === 'riposo' && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white ml-1.5">
-                                R
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-mono text-xs text-slate-700 dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
-                            {formatDateIT(req.startDate)} →{' '}
-                            {formatDateIT(req.endDate)}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono text-xs text-slate-900 dark:text-[#F5F3EE] tabular-nums">
-                            {req.type === 'riposo' ? '0 h (R)' : `${req.hours} h`}
-                          </td>
-                          <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-[#B8B0A6]">
-                            <div>{req.protocolCode || '-'}</div>
-                            {req.linkedLogIds && req.linkedLogIds.length > 0 && (
-                              <div className="text-[11px] font-sans text-blue-700 dark:text-[#E6A100]">
-                                Collegata a {req.linkedLogIds.length} timbrature
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-xs font-medium">
-                            {req.status === 'approved' ? (
-                              <span className="text-emerald-700 dark:text-emerald-400">Approvato</span>
-                            ) : req.status === 'rejected' ? (
-                              <span className="text-red-700 dark:text-red-400">Rifiutato</span>
-                            ) : (
-                              <span className="text-amber-700 dark:text-amber-400">In attesa</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            {req.status === 'pending' ? (
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleLeaveDecision(req, 'approved')
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  Approva
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleLeaveDecision(req, 'rejected')
-                                  }
-                                  className="px-2.5 py-1 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-md hover:bg-red-100"
-                                >
-                                  Rifiuta
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="text-xs text-slate-400">
-                                Gestita
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+          const filteredSortedLeaves = leaves
+            .filter((req) =>
+              leaveFilterEmpId === 'all' ? true : req.employeeId === leaveFilterEmpId
+            )
+            .sort((a, b) => b.startDate.localeCompare(a.startDate));
+
+          const visibleLeaveIdSet = new Set(filteredSortedLeaves.map((r) => r.id));
+          const validSelectedLeaveIds = selectedLeaveIds.filter((id) =>
+            visibleLeaveIdSet.has(id)
+          );
+          const allVisibleLeavesSelected =
+            filteredSortedLeaves.length > 0 &&
+            validSelectedLeaveIds.length === filteredSortedLeaves.length;
+
+          return (
+            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F5F3EE]">
+                    Gestione Ferie, Permessi, Malattia & Infortuni
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => navigateToTab('settings')}
+                    title="Configura nelle Impostazioni Azienda"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                      settingsForm.leaveRequestsEnabled
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                        : 'bg-slate-100 dark:bg-[#26221E] text-slate-600 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27] hover:bg-slate-200'
+                    }`}
+                  >
+                    {settingsForm.leaveRequestsEnabled
+                      ? 'Richieste da App: Attivate'
+                      : 'Richieste da App: Disattivate'}
+                  </button>
+                </div>
+                <span className="text-xs text-slate-500 dark:text-[#B8B0A6] tabular-nums">
+                  {leaveFilterEmpId === 'all'
+                    ? `${leaves.length} pratiche totali`
+                    : `${filteredSortedLeaves.length} di ${leaves.length} pratiche`}
+                </span>
               </div>
-            )}
-          </div>
-        )}
+
+              {/* Filter & Bulk Action Bar */}
+              <div className="px-5 py-3 border-b border-slate-200 dark:border-[#332D27] bg-slate-50/60 dark:bg-[#26221E]/50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label
+                    htmlFor="leaves-filter-employee"
+                    className="text-xs font-medium text-slate-600 dark:text-[#B8B0A6]"
+                  >
+                    Dipendente:
+                  </label>
+                  <select
+                    id="leaves-filter-employee"
+                    value={leaveFilterEmpId}
+                    onChange={(e) => {
+                      setLeaveFilterEmpId(e.target.value);
+                      setSelectedLeaveIds([]);
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                  >
+                    <option value="all">Tutti i dipendenti</option>
+                    {leaveEmpOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {leaveFilterEmpId !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeaveFilterEmpId('all');
+                        setSelectedLeaveIds([]);
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#D63F34] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-lg hover:bg-red-100"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                {validSelectedLeaveIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmLeaveDelete({
+                        kind: 'selected',
+                        ids: validSelectedLeaveIds,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-white bg-[#D63F34] hover:bg-[#BC3329] rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Cancella i selezionati ({validSelectedLeaveIds.length})
+                  </button>
+                )}
+              </div>
+
+              {filteredSortedLeaves.length === 0 ? (
+                <p className="p-8 text-center text-xs text-slate-500 dark:text-[#B8B0A6]">
+                  {leaves.length === 0
+                    ? 'Nessuna richiesta o assenza registrata.'
+                    : 'Nessuna richiesta o assenza trovata per il dipendente selezionato.'}
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                        <th className="py-2.5 px-4 w-10">
+                          <input
+                            type="checkbox"
+                            checked={allVisibleLeavesSelected}
+                            aria-label="Seleziona tutti"
+                            title="Seleziona tutti"
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedLeaveIds(filteredSortedLeaves.map((r) => r.id));
+                              } else {
+                                setSelectedLeaveIds([]);
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4239] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
+                          />
+                        </th>
+                        <th className="py-2.5 px-4">Dipendente</th>
+                        <th className="py-2.5 px-4">Tipologia</th>
+                        <th className="py-2.5 px-4">Periodo</th>
+                        <th className="py-2.5 px-4 text-right">Ore</th>
+                        <th className="py-2.5 px-4">Protocollo INPS/INAIL</th>
+                        <th className="py-2.5 px-4">Stato</th>
+                        <th className="py-2.5 px-4 text-right">Azioni</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-[#332D27] text-sm">
+                      {filteredSortedLeaves.map((req) => {
+                        const isSelected = validSelectedLeaveIds.includes(req.id);
+                        return (
+                          <tr
+                            key={req.id}
+                            className={
+                              isSelected
+                                ? 'bg-red-50/40 dark:bg-red-950/15 hover:bg-red-50/60 dark:hover:bg-red-950/25'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-[#26221E]/60'
+                            }
+                          >
+                            <td className="py-3 px-4 w-10">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                aria-label={`Seleziona pratica di ${req.employeeName}`}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedLeaveIds((prev) =>
+                                      prev.includes(req.id) ? prev : [...prev, req.id]
+                                    );
+                                  } else {
+                                    setSelectedLeaveIds((prev) =>
+                                      prev.filter((id) => id !== req.id)
+                                    );
+                                  }
+                                }}
+                                className="w-4 h-4 rounded border-slate-300 dark:border-[#4A4239] text-[#D63F34] focus:ring-[#D63F34] cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="font-medium text-slate-900 dark:text-[#F5F3EE] text-xs">
+                                {req.employeeName}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-[#B8B0A6]">
+                                {req.department}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-xs font-medium text-slate-800 dark:text-[#F5F3EE]">
+                              <span>{leaveTypeLabel(req.type)}</span>
+                              {req.type === 'riposo' && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold font-mono rounded bg-emerald-600 text-white ml-1.5">
+                                  R
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs text-slate-700 dark:text-[#B8B0A6] tabular-nums whitespace-nowrap">
+                              {formatDateIT(req.startDate)} →{' '}
+                              {formatDateIT(req.endDate)}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-xs text-slate-900 dark:text-[#F5F3EE] tabular-nums">
+                              {req.type === 'riposo' ? 'Non retribuito (R)' : `${req.hours} h`}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-[#B8B0A6]">
+                              <div>{req.protocolCode || '-'}</div>
+                              {req.linkedLogIds && req.linkedLogIds.length > 0 && (
+                                <div className="text-[11px] font-sans text-blue-700 dark:text-[#E6A100]">
+                                  Collegata a {req.linkedLogIds.length} timbrature
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-xs font-medium">
+                              {req.status === 'approved' ? (
+                                <span className="text-emerald-700 dark:text-emerald-400">Approvato</span>
+                              ) : req.status === 'rejected' ? (
+                                <span className="text-red-700 dark:text-red-400">Rifiutato</span>
+                              ) : (
+                                <span className="text-amber-700 dark:text-amber-400">In attesa</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-2">
+                                {req.status === 'pending' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleLeaveDecision(req, 'approved')
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      Approva
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleLeaveDecision(req, 'rejected')
+                                      }
+                                      className="px-2.5 py-1 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-md hover:bg-red-100"
+                                    >
+                                      Rifiuta
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="text-xs text-slate-400">
+                                    Gestita
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmLeaveDelete({ kind: 'single', req })
+                                  }
+                                  title="Elimina riga"
+                                  aria-label={`Elimina pratica di ${req.employeeName}`}
+                                  className="p-1.5 text-slate-400 hover:text-red-700 dark:text-[#B8B0A6] dark:hover:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* REPORTS & EXPORTS TAB */}
         {activeTab === 'reports' && (
@@ -5615,7 +5882,7 @@ export function SuperadminBackend({
                 {unresolvedReportAnomalies.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setActiveTab('logs')}
+                    onClick={() => navigateToTab('logs')}
                     className="px-3 py-1.5 font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-lg shrink-0"
                   >
                     Risolvi anomalie →
@@ -5678,7 +5945,7 @@ export function SuperadminBackend({
                   {trashedReports.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setActiveTab('trash')}
+                      onClick={() => navigateToTab('trash')}
                       className="text-xs font-semibold text-[#D63F34] hover:underline"
                     >
                       Cestino ({trashedReports.length}) →
@@ -5771,7 +6038,7 @@ export function SuperadminBackend({
                             {rep.employeeCount} dip. · {rep.totalWorkedHours.toFixed(1)}h
                           </td>
                           <td className="py-2.5 px-4 text-slate-600 dark:text-[#B8B0A6]">
-                            {rep.createdBy}
+                            {formatAdminDisplayActor(rep.createdBy, companyAdminName, employees) || companyAdminName}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
@@ -6573,7 +6840,7 @@ export function SuperadminBackend({
                               {log.terminalName}
                             </td>
                             <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
-                              {log.deletedBy || 'Admin'}
+                              {formatAdminDisplayActor(log.deletedBy, companyAdminName, employees) || companyAdminName}
                               {log.deletedAtMs ? ` · ${formatTimeIT(log.deletedAtMs)}` : ''}
                             </td>
                             <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -6693,7 +6960,7 @@ export function SuperadminBackend({
                               {rep.format}
                             </td>
                             <td className="py-2.5 px-4 text-slate-500 dark:text-[#B8B0A6]">
-                              {rep.deletedBy || 'Admin'}
+                              {formatAdminDisplayActor(rep.deletedBy, companyAdminName, employees) || companyAdminName}
                             </td>
                             <td className="py-2.5 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">
@@ -6743,7 +7010,7 @@ export function SuperadminBackend({
               </div>
               {companyTenant && (
                 <div className="text-right text-[11px] text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg px-3 py-1.5">
-                  <div>Admin: <strong className="text-[#2D251F] dark:text-[#F5F3EE]">{companyTenant.adminEmail}</strong></div>
+                  <div>Admin Aziendale: <strong className="text-[#2D251F] dark:text-[#F5F3EE]">{companyAdminName}</strong></div>
                   <div>Scadenza: <span className="font-mono">{formatDateIT(companyTenant.endDate)}</span></div>
                 </div>
               )}
@@ -6839,7 +7106,7 @@ export function SuperadminBackend({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('modules')}
+                    onClick={() => navigateToTab('modules')}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 transition-colors"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -6862,8 +7129,11 @@ export function SuperadminBackend({
         {activeTab === 'audit' && (
           <AuditLogViewer
             companyId={activeCompanyId}
+            companyAdminName={companyAdminName}
+            currentUserDisplayName={actorAdminName}
+            employees={employees}
             title={`Auto-Audit & Sicurezza — ${companyTenant?.companyName || company.companyName}`}
-            subtitle="Registro immutabile delle azioni critiche aziendali, modifiche ai contratti e blocchi sicurezza con oscuramento PII."
+            subtitle="Registro immutabile delle azioni critiche aziendali, modifiche ai contratti e blocchi sicurezza."
           />
         )}
       </main>
@@ -9003,7 +9273,7 @@ export function SuperadminBackend({
                         <option value="ferie">Ferie (Giorni → Ore da contratto)</option>
                         <option value="permesso">Permesso / ROL (A ore)</option>
                         <option value="congedo">Congedo</option>
-                        <option value="riposo">Riposo (0 ore scalate)</option>
+                        <option value="riposo">Riposo (Non retribuito · No ferie/ROL)</option>
                       </select>
                     </div>
 
@@ -9185,8 +9455,13 @@ export function SuperadminBackend({
                         </div>
 
                         {isRiposo ? (
-                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
-                            Riposo · 0 ore scalate
+                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-0.5">
+                            <div className="font-semibold">
+                              Riposo (R) · Giornata non lavorata e non retribuita
+                            </div>
+                            <p className="text-[11px] font-normal text-emerald-800 dark:text-emerald-300/90 leading-relaxed">
+                              0 ore retribuite, nessuna maturazione di Ferie / ROL e giorno escluso dai conteggi e dalle assenze ingiustificate (ideale anche per contratti a chiamata o collaboratori).
+                            </p>
                           </div>
                         ) : (
                           <>
@@ -9587,6 +9862,69 @@ export function SuperadminBackend({
                     : confirmTrashAction.kind === 'delete_selected'
                       ? `Elimina selezionati (${selectedTrashCount})`
                       : 'Elimina per sempre'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRM DELETE LEAVES MODAL */}
+      {confirmLeaveDelete && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="p-6 space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    {confirmLeaveDelete.kind === 'single'
+                      ? 'Eliminare questa pratica?'
+                      : `Eliminare ${confirmLeaveDelete.ids.length} pratiche selezionate?`}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] leading-relaxed">
+                    {confirmLeaveDelete.kind === 'single' ? (
+                      <>
+                        La voce <strong>{leaveTypeLabel(confirmLeaveDelete.req.type)}</strong> di{' '}
+                        <strong>{confirmLeaveDelete.req.employeeName}</strong> (
+                        {formatDateIT(confirmLeaveDelete.req.startDate)} →{' '}
+                        {formatDateIT(confirmLeaveDelete.req.endDate)}) verrà eliminata definitivamente.
+                      </>
+                    ) : (
+                      <>
+                        Le <strong>{confirmLeaveDelete.ids.length} pratiche</strong> selezionate verranno eliminate definitivamente dallo storico Ferie, Permessi, Malattia & Riposi.
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-4 bg-slate-50 dark:bg-[#26221E] border-t border-slate-200 dark:border-[#332D27] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingLeaves}
+                onClick={() => setConfirmLeaveDelete(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-lg"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                disabled={deletingLeaves}
+                onClick={() => void handleConfirmDeleteLeaves()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deletingLeaves
+                  ? 'Eliminazione...'
+                  : confirmLeaveDelete.kind === 'single'
+                    ? 'Elimina'
+                    : `Cancella (${confirmLeaveDelete.ids.length})`}
               </button>
             </div>
           </div>

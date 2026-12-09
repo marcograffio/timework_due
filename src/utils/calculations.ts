@@ -1218,3 +1218,101 @@ export function isAdminModifiedLog(log: AttendanceLog): boolean {
   return false;
 }
 
+export function resolveCompanyAdminFullName(
+  companyTenant?: {
+    referentFirstName?: string;
+    referentLastName?: string;
+    adminEmail?: string;
+  } | null,
+  employees?: Employee[],
+  fallbackEmail?: string
+): string {
+  const fromReferent = [
+    companyTenant?.referentFirstName,
+    companyTenant?.referentLastName,
+  ]
+    .map((s) => (s || '').trim())
+    .filter(Boolean)
+    .join(' ');
+  if (fromReferent) return fromReferent;
+
+  const targetEmails = [companyTenant?.adminEmail, fallbackEmail]
+    .map((e) => (e || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  if (employees && employees.length > 0) {
+    for (const targetEmail of targetEmails) {
+      const matched = employees.find(
+        (e) => e.email.trim().toLowerCase() === targetEmail
+      );
+      if (matched) {
+        const name = `${matched.firstName} ${matched.lastName}`.trim();
+        if (name) return name;
+      }
+    }
+    const adminEmp = employees.find(
+      (e) => e.role === 'superadmin' || e.badgeCode === 'ADM-001'
+    );
+    if (adminEmp) {
+      const name = `${adminEmp.firstName} ${adminEmp.lastName}`.trim();
+      if (name) return name;
+    }
+  }
+
+  return 'Admin Aziendale';
+}
+
+export function formatAdminDisplayActor(
+  rawActor?: string | null,
+  companyAdminName?: string,
+  employees?: Employee[]
+): string {
+  const cleaned = (rawActor || '').trim();
+  if (!cleaned) return '';
+  if (!cleaned.includes('@')) return cleaned;
+
+  const lower = cleaned.toLowerCase();
+  if (employees && employees.length > 0) {
+    const matched = employees.find(
+      (e) => e.email.trim().toLowerCase() === lower
+    );
+    if (matched) {
+      const name = `${matched.firstName} ${matched.lastName}`.trim();
+      if (name) return name;
+    }
+  }
+
+  const safeFallback = (companyAdminName || '').trim();
+  if (safeFallback && !safeFallback.includes('@')) {
+    return safeFallback;
+  }
+  return 'Admin Aziendale';
+}
+
+export function formatAdminDisplayNote(
+  note?: string | null,
+  companyAdminName?: string,
+  employees?: Employee[]
+): string {
+  const raw = (note || '').trim();
+  if (!raw) return '';
+
+  const fallbackActor =
+    companyAdminName && !companyAdminName.includes('@')
+      ? companyAdminName.trim()
+      : 'Admin Aziendale';
+
+  return raw
+    .replace(
+      /(Corretto da )([^\s(]+@[^\s)]+)/gi,
+      (_m, prefix: string, email: string) =>
+        `${prefix}${formatAdminDisplayActor(email, fallbackActor, employees) || fallbackActor}`
+    )
+    .replace(
+      /(\[Approvato da )([^\]]*@[^\]]+)(\])/gi,
+      (_m, prefix: string, email: string, suffix: string) =>
+        `${prefix}${formatAdminDisplayActor(email, fallbackActor, employees) || fallbackActor}${suffix}`
+    );
+}
+
+

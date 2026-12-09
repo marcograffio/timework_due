@@ -15,26 +15,56 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { db } from '../firebase';
-import type { AuditLogEntry, AuditSeverity } from '../types';
+import type { AuditLogEntry, AuditSeverity, CompanyTenant, Employee } from '../types';
 import { getLocalAuditLogs } from '../utils/audit';
+import { formatAdminDisplayActor, resolveCompanyAdminFullName } from '../utils/calculations';
 
 interface AuditLogViewerProps {
   /** If provided, scopes entries to the given company; otherwise shows global platform audit logs (Superadmin). */
   companyId?: string;
+  companyAdminName?: string;
+  currentUserDisplayName?: string;
+  employees?: Employee[];
+  companies?: CompanyTenant[];
   title?: string;
   subtitle?: string;
 }
 
 export function AuditLogViewer({
   companyId,
+  companyAdminName,
+  currentUserDisplayName,
+  employees,
+  companies,
   title = 'Registro Auto-Audit & Sicurezza',
-  subtitle = 'Tracciamento immutabile degli eventi critici con mascheramento automatico PII (GDPR).',
+  subtitle = 'Tracciamento immutabile degli eventi critici e delle operazioni amministrative.',
 }: AuditLogViewerProps) {
   const [remoteLogs, setRemoteLogs] = useState<AuditLogEntry[]>([]);
   const [localLogs, setLocalLogs] = useState<AuditLogEntry[]>(() => getLocalAuditLogs());
   const [severityFilter, setSeverityFilter] = useState<'ALL' | AuditSeverity>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [permissionNotice, setPermissionNotice] = useState(false);
+
+  const resolveEntryActorName = (entry: AuditLogEntry): string => {
+    const raw = (entry.actorEmailMasked || '').trim();
+    if (raw && !raw.includes('@') && raw !== '***' && raw !== 'utente-anonimo') {
+      return raw;
+    }
+    if (entry.actorRole === 'SUPERADMIN') {
+      return currentUserDisplayName || 'Superadmin Master';
+    }
+    if (entry.companyId && companies && companies.length > 0) {
+      const comp = companies.find((c) => c.id === entry.companyId);
+      if (comp) {
+        const compAdmin = resolveCompanyAdminFullName(comp, employees);
+        if (compAdmin) return compAdmin;
+      }
+    }
+    if (entry.actorRole === 'ADMIN') {
+      return formatAdminDisplayActor(raw, companyAdminName, employees) || companyAdminName || 'Admin Aziendale';
+    }
+    return formatAdminDisplayActor(raw, companyAdminName, employees) || 'Utente';
+  };
 
   useEffect(() => {
     const syncLocal = () => setLocalLogs(getLocalAuditLogs());
@@ -109,15 +139,16 @@ export function AuditLogViewer({
         return false;
       }
       if (!q) return true;
+      const actorDisplay = resolveEntryActorName(entry).toLowerCase();
       return (
         entry.action.toLowerCase().includes(q) ||
         entry.resource.toLowerCase().includes(q) ||
         entry.details.toLowerCase().includes(q) ||
-        entry.actorEmailMasked.toLowerCase().includes(q) ||
+        actorDisplay.includes(q) ||
         entry.actorRole.toLowerCase().includes(q)
       );
     });
-  }, [mergedLogs, severityFilter, searchTerm]);
+  }, [mergedLogs, severityFilter, searchTerm, companyAdminName, currentUserDisplayName, employees, companies]);
 
   const counts = useMemo(() => {
     let blocked = 0;
@@ -221,7 +252,7 @@ export function AuditLogViewer({
               <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-[11px] font-semibold text-[#6B635B] dark:text-[#B8B0A6]">
                 <th className="py-2.5 px-4">Data / Ora</th>
                 <th className="py-2.5 px-4">Livello</th>
-                <th className="py-2.5 px-4">Attore (PII Oscurata)</th>
+                <th className="py-2.5 px-4">Attore</th>
                 <th className="py-2.5 px-4">Azione &amp; Dettagli</th>
               </tr>
             </thead>
@@ -253,8 +284,8 @@ export function AuditLogViewer({
                     <span className="inline-block px-1.5 py-0.5 mr-1.5 rounded bg-[#ECECE9] dark:bg-[#26221E] text-[10px] font-bold text-[#2D251F] dark:text-[#E6A100]">
                       {entry.actorRole}
                     </span>
-                    <span className="font-mono text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
-                      {entry.actorEmailMasked}
+                    <span className="text-[11px] font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                      {resolveEntryActorName(entry)}
                     </span>
                   </td>
                   <td className="py-2.5 px-4 max-w-xl">
