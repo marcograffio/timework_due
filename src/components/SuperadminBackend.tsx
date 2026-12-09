@@ -9455,13 +9455,8 @@ export function SuperadminBackend({
                         </div>
 
                         {isRiposo ? (
-                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-0.5">
-                            <div className="font-semibold">
-                              Riposo (R) · Giornata non lavorata e non retribuita
-                            </div>
-                            <p className="text-[11px] font-normal text-emerald-800 dark:text-emerald-300/90 leading-relaxed">
-                              0 ore retribuite, nessuna maturazione di Ferie / ROL e giorno escluso dai conteggi e dalle assenze ingiustificate (ideale anche per contratti a chiamata o collaboratori).
-                            </p>
+                          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
+                            Riposo per contratti a chiamata o collaboratori
                           </div>
                         ) : (
                           <>

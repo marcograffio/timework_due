@@ -416,10 +416,12 @@ export function buildWorkSessions(
         const ordinaryMinutes = Math.min(diffMin, dailyStdMinutes);
         const overtimeMinutes = Math.max(0, diffMin - dailyStdMinutes);
 
-        const bothApproved =
-          openIn.validationStatus === 'approved' && log.validationStatus === 'approved';
-        const eitherApproved =
-          openIn.validationStatus === 'approved' || log.validationStatus === 'approved';
+        const isLogApproved = (entry: AttendanceLog) =>
+          entry.validationStatus === 'approved' ||
+          (entry.note || '').toLowerCase().includes('[approvato da');
+
+        const bothApproved = isLogApproved(openIn) && isLogApproved(log);
+        const eitherApproved = isLogApproved(openIn) || isLogApproved(log);
         const eitherAnomalous =
           openIn.validationStatus === 'anomalous' || log.validationStatus === 'anomalous';
 
@@ -473,7 +475,9 @@ export function buildWorkSessions(
         });
         openByEmp.delete(log.employeeId);
       } else {
-        const isApproved = log.validationStatus === 'approved';
+        const isApproved =
+          log.validationStatus === 'approved' ||
+          (log.note || '').toLowerCase().includes('[approvato da');
         const anomalies = ['Timbratura di uscita senza entrata'];
         if (log.validationStatus === 'anomalous' && log.anomalyReason) {
           anomalies.push(log.anomalyReason);
@@ -687,13 +691,35 @@ export function computeEmployeeSummary(
   const isValidatedSession = (s: WorkSession) =>
     !s.isOpen && (s.validationStatus === 'valid' || s.validationStatus === 'approved');
 
+  const dailyStandardHours = employee.weeklyHours / Math.max(1, employee.workDaysPerWeek);
+  const dailyStdMinutes = Math.round(dailyStandardHours * 60);
+
   const periodSessions = allSessions.filter((s) => s.date >= startDate && s.date <= endDate);
   const closedAllSessions = allSessions.filter(isValidatedSession);
   const closedPeriodSessions = periodSessions.filter(isValidatedSession);
 
-  const workedMinutesPeriod = closedPeriodSessions.reduce((acc, s) => acc + s.workedMinutes, 0);
-  const ordinaryMinutesPeriod = closedPeriodSessions.reduce((acc, s) => acc + s.ordinaryMinutes, 0);
-  const overtimeMinutesPeriod = closedPeriodSessions.reduce((acc, s) => acc + s.overtimeMinutes, 0);
+  // Raggruppa per giornata per calcolare correttamente ordinario vs straordinario
+  // anche in presenza di turni spezzati (2+ timbrature nello stesso giorno)
+  const closedByDate = new Map<string, WorkSession[]>();
+  for (const s of closedPeriodSessions) {
+    const arr = closedByDate.get(s.date) ?? [];
+    arr.push(s);
+    closedByDate.set(s.date, arr);
+  }
+
+  let workedMinutesPeriod = 0;
+  let ordinaryMinutesPeriod = 0;
+  let overtimeMinutesPeriod = 0;
+
+  for (const daySessions of closedByDate.values()) {
+    const dayWorkedMin = daySessions.reduce((acc, s) => acc + s.workedMinutes, 0);
+    workedMinutesPeriod += dayWorkedMin;
+    const dayOrdMin =
+      dailyStdMinutes > 0 ? Math.min(dayWorkedMin, dailyStdMinutes) : dayWorkedMin;
+    const dayOtMin = Math.max(0, dayWorkedMin - dayOrdMin);
+    ordinaryMinutesPeriod += dayOrdMin;
+    overtimeMinutesPeriod += dayOtMin;
+  }
 
   const workedHoursPeriod = workedMinutesPeriod / 60;
   const ordinaryHoursPeriod = ordinaryMinutesPeriod / 60;
@@ -701,8 +727,6 @@ export function computeEmployeeSummary(
 
   const totalWorkedHoursAllTime =
     closedAllSessions.reduce((acc, s) => acc + s.workedMinutes, 0) / 60;
-
-  const dailyStandardHours = employee.weeklyHours / Math.max(1, employee.workDaysPerWeek);
   const isFullMonth = isFullMonthRange(startDate, endDate);
   const businessDaysInPeriod = employee.variableRestDays
     ? Number(
@@ -807,6 +831,55 @@ export function computeEmployeeSummary(
     sessionsCount: periodSessions.length,
     dailyStandardHours,
   };
+}
+
+/**
+ * Calcola le ore di straordinario in attesa di approvazione del responsabile
+ * (sessioni chiuse segnalate solo per eccedenza orario contrattuale e non ancora validate).
+ */
+export function computePendingOvertimeHours(
+  employee: Employee,
+  sessions: WorkSession[],
+  startDate: string,
+  endDate: string
+): number {
+  const dailyStdMinutes = Math.round(
+    (employee.weeklyHours / Math.max(1, employee.workDaysPerWeek)) * 60
+  );
+  if (dailyStdMinutes <= 0) return 0;
+
+  const byDate = new Map<string, WorkSession[]>();
+  for (const s of sessions) {
+    if (s.employeeId !== employee.id) continue;
+    if (s.isOpen || s.date < startDate || s.date > endDate) continue;
+    const arr = byDate.get(s.date) ?? [];
+    arr.push(s);
+    byDate.set(s.date, arr);
+  }
+
+  let pendingOtMin = 0;
+  for (const daySessions of byDate.values()) {
+    const hasOnlyExcessAnomaly = daySessions.some(
+      (s) =>
+        s.validationStatus === 'anomalous' &&
+        s.anomalyReasons.length > 0 &&
+        s.anomalyReasons.every((r) => r.toLowerCase().includes('eccedenti'))
+    );
+    if (!hasOnlyExcessAnomaly) continue;
+    const hasBlockingAnomaly = daySessions.some(
+      (s) =>
+        s.validationStatus === 'anomalous' &&
+        !s.anomalyReasons.every((r) => r.toLowerCase().includes('eccedenti'))
+    );
+    if (hasBlockingAnomaly) continue;
+
+    const totalDayMin = daySessions.reduce((acc, s) => acc + s.workedMinutes, 0);
+    if (totalDayMin > dailyStdMinutes) {
+      pendingOtMin += totalDayMin - dailyStdMinutes;
+    }
+  }
+
+  return Number((pendingOtMin / 60).toFixed(2));
 }
 
 function getMondayIso(iso: string): string {

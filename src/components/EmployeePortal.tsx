@@ -71,6 +71,7 @@ import {
   computeAutoRolByDateForEmployee,
   computeEmployeeSummary,
   computeLeavePeriodBreakdown,
+  computePendingOvertimeHours,
   contractTypeLabel,
   formatAdminDisplayActor,
   formatAdminDisplayNote,
@@ -536,6 +537,17 @@ export function EmployeePortal({
     [employee, myLogs, leaves, monthBounds, latePenaltyConfig, company]
   );
 
+  const pendingOvertimeHours = useMemo(
+    () =>
+      computePendingOvertimeHours(
+        employee,
+        sessions,
+        monthBounds.start,
+        monthBounds.end
+      ),
+    [employee, sessions, monthBounds]
+  );
+
   const myLeaves = useMemo(
     () =>
       leaves
@@ -645,6 +657,20 @@ export function EmployeePortal({
     () => employee.weeklyHours / Math.max(1, employee.workDaysPerWeek),
     [employee.weeklyHours, employee.workDaysPerWeek]
   );
+
+  const selectedDayClosedMinutes = useMemo(
+    () =>
+      selectedDaySessions
+        .filter((s) => !s.isOpen)
+        .reduce((acc, s) => acc + s.workedMinutes, 0),
+    [selectedDaySessions]
+  );
+
+  const selectedDayOvertimeMinutes = useMemo(() => {
+    const stdMin = Math.round(dailyStandardHours * 60);
+    if (stdMin <= 0) return 0;
+    return Math.max(0, selectedDayClosedMinutes - stdMin);
+  }, [selectedDayClosedMinutes, dailyStandardHours]);
 
   const isRiposoType = leaveType === 'riposo';
   const isHourlyPermitMode =
@@ -1540,6 +1566,11 @@ export function EmployeePortal({
                     Target {formatHours(summary.expectedPeriodHours)} h · Str.{' '}
                     {formatHours(summary.overtimeHours)} h
                   </div>
+                  {pendingOvertimeHours > 0 && (
+                    <div className="text-[10px] sm:text-[11px] font-medium text-amber-700 dark:text-amber-400 truncate">
+                      +{formatHours(pendingOvertimeHours)} h str. in attesa ok
+                    </div>
+                  )}
                 </div>
                 <ProgressRing
                   percent={workedProgressPct}
@@ -1720,6 +1751,21 @@ export function EmployeePortal({
                     </div>
                   ) : (
                     <>
+                      {selectedDaySessions.length > 1 && selectedDayOvertimeMinutes > 0 && (
+                        <div className="px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3 bg-amber-50/70 dark:bg-amber-950/20 text-xs">
+                          <span className="font-medium text-[#2D251F] dark:text-[#F5F3EE]">
+                            Totale giornata ({selectedDaySessions.filter((s) => !s.isOpen).length} turni)
+                          </span>
+                          <div className="flex items-center gap-2 font-mono tabular-nums">
+                            <span className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                              {formatMinutesAsHHMM(selectedDayClosedMinutes)}
+                            </span>
+                            <span className="font-semibold text-[#D63F34]">
+                              +{formatMinutesAsHHMM(selectedDayOvertimeMinutes)} str.
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {selectedDaySessions.map((sess) => (
                         <div
                           key={sess.id}
@@ -2647,13 +2693,8 @@ export function EmployeePortal({
                     </div>
 
                     {isRiposoType ? (
-                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 space-y-0.5">
-                        <div className="font-semibold">
-                          Riposo (R) · Giornata non lavorata e non retribuita
-                        </div>
-                        <p className="text-[11px] font-normal text-emerald-800 dark:text-emerald-300/90 leading-relaxed">
-                          0 ore retribuite, nessuna maturazione di Ferie / ROL e giorno escluso dai conteggi assenze (ideale anche per contratti a chiamata o collaboratori).
-                        </p>
+                      <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/40 px-3.5 py-3 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
+                        Riposo per contratti a chiamata o collaboratori
                       </div>
                     ) : (
                       <>
@@ -3400,7 +3441,12 @@ export function EmployeePortal({
                     <div className="px-4 py-3 flex items-center justify-between gap-4 bg-[#F7F7F5] dark:bg-[#26221E]">
                       <dt className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">Ore Extra / Straordinari</dt>
                       <dd className="font-mono font-semibold text-xs sm:text-sm text-[#B57B00] dark:text-[#E6A100] tabular-nums text-right">
-                        {formatHours(summary.overtimeHours)} h
+                        <div>{formatHours(summary.overtimeHours)} h</div>
+                        {pendingOvertimeHours > 0 && (
+                          <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                            +{formatHours(pendingOvertimeHours)} h in attesa ok
+                          </div>
+                        )}
                       </dd>
                     </div>
                     <div className="px-4 py-3 flex items-center justify-between gap-4">
