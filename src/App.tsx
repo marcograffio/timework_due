@@ -485,6 +485,12 @@ const DEFAULT_COMPANY: CompanySettings = {
   totpCheckEnabled: false,
   gpsRandomCodeEnabled: true,
   leaveRequestsEnabled: true,
+  leaveRequestsVisibleInBackend: true,
+  gpsRandomCodeVisibleInBackend: true,
+  totpCheckVisibleInBackend: true,
+  dynamicQrReaderVisibleInBackend: true,
+  latePenaltyVisibleInBackend: true,
+  employeePrintEnabled: false,
   leavePermitMode: 'hours_only',
   leaveVacationMode: 'days_to_hours',
   leavePermitStepHours: 0.5,
@@ -1669,6 +1675,30 @@ function AppContent() {
               matchingTenant.totpCheckEnabled ?? company.totpCheckEnabled,
             dynamicQrReaderEnabled:
               matchingTenant.dynamicQrReaderEnabled ?? company.dynamicQrReaderEnabled,
+            leaveRequestsVisibleInBackend:
+              matchingTenant.leaveRequestsVisibleInBackend ??
+              company.leaveRequestsVisibleInBackend ??
+              true,
+            gpsRandomCodeVisibleInBackend:
+              matchingTenant.gpsRandomCodeVisibleInBackend ??
+              company.gpsRandomCodeVisibleInBackend ??
+              true,
+            totpCheckVisibleInBackend:
+              matchingTenant.totpCheckVisibleInBackend ??
+              company.totpCheckVisibleInBackend ??
+              true,
+            dynamicQrReaderVisibleInBackend:
+              matchingTenant.dynamicQrReaderVisibleInBackend ??
+              company.dynamicQrReaderVisibleInBackend ??
+              true,
+            latePenaltyVisibleInBackend:
+              matchingTenant.latePenaltyVisibleInBackend ??
+              company.latePenaltyVisibleInBackend ??
+              true,
+            employeePrintEnabled:
+              matchingTenant.employeePrintEnabled ??
+              company.employeePrintEnabled ??
+              false,
           }
         : {}),
       ...(employeeCompanyDoc || {}),
@@ -1729,6 +1759,30 @@ function AppContent() {
         activeTenant.gpsRandomCodeEnabled ?? company.gpsRandomCodeEnabled ?? true,
       leaveRequestsEnabled:
         activeTenant.leaveRequestsEnabled ?? company.leaveRequestsEnabled ?? true,
+      leaveRequestsVisibleInBackend:
+        activeTenant.leaveRequestsVisibleInBackend ??
+        company.leaveRequestsVisibleInBackend ??
+        true,
+      gpsRandomCodeVisibleInBackend:
+        activeTenant.gpsRandomCodeVisibleInBackend ??
+        company.gpsRandomCodeVisibleInBackend ??
+        true,
+      totpCheckVisibleInBackend:
+        activeTenant.totpCheckVisibleInBackend ??
+        company.totpCheckVisibleInBackend ??
+        true,
+      dynamicQrReaderVisibleInBackend:
+        activeTenant.dynamicQrReaderVisibleInBackend ??
+        company.dynamicQrReaderVisibleInBackend ??
+        true,
+      latePenaltyVisibleInBackend:
+        activeTenant.latePenaltyVisibleInBackend ??
+        company.latePenaltyVisibleInBackend ??
+        true,
+      employeePrintEnabled:
+        activeTenant.employeePrintEnabled ??
+        company.employeePrintEnabled ??
+        false,
       leavePermitMode:
         activeTenant.leavePermitMode ?? company.leavePermitMode ?? 'hours_only',
       leaveVacationMode:

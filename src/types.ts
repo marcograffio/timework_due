@@ -72,6 +72,12 @@ export interface CompanyTenant {
   totpCheckEnabled?: boolean;
   gpsRandomCodeEnabled?: boolean;
   leaveRequestsEnabled?: boolean;
+  leaveRequestsVisibleInBackend?: boolean;
+  gpsRandomCodeVisibleInBackend?: boolean;
+  totpCheckVisibleInBackend?: boolean;
+  dynamicQrReaderVisibleInBackend?: boolean;
+  latePenaltyVisibleInBackend?: boolean;
+  employeePrintEnabled?: boolean;
   leavePermitMode?: LeavePermitMode;
   leaveVacationMode?: LeaveVacationMode;
   leavePermitStepHours?: LeavePermitStepHours;
@@ -108,6 +114,12 @@ export interface CompanySettings {
   totpCheckEnabled?: boolean;
   gpsRandomCodeEnabled?: boolean;
   leaveRequestsEnabled?: boolean;
+  leaveRequestsVisibleInBackend?: boolean;
+  gpsRandomCodeVisibleInBackend?: boolean;
+  totpCheckVisibleInBackend?: boolean;
+  dynamicQrReaderVisibleInBackend?: boolean;
+  latePenaltyVisibleInBackend?: boolean;
+  employeePrintEnabled?: boolean;
   leavePermitMode?: LeavePermitMode;
   leaveVacationMode?: LeaveVacationMode;
   leavePermitStepHours?: LeavePermitStepHours;

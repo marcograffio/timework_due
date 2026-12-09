@@ -19,9 +19,8 @@ service cloud.firestore {
     function isBootstrapAdmin() {
       return isVerifiedUser() &&
         request.auth.token.email in [
-          'marco.madison@gmail.com',
           'marcomadison@gmail.com',
-          'marcocanullo@gmail.com'
+          'marco.madison@gmail.com'
         ];
     }
 
@@ -50,6 +49,22 @@ service cloud.firestore {
 
     function isValidTotpSeed(val) {
       return val is string && val.size() >= 8 && val.size() <= 128 && val.matches('^[A-Z2-7]+$');
+    }
+
+    function hasBackendVisibilityKeys(data) {
+      return data.keys().hasAny([
+        'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend',
+        'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend',
+        'latePenaltyVisibleInBackend', 'employeePrintEnabled'
+      ]);
+    }
+
+    function hasBackendVisibilityChanges(incomingData, existingData) {
+      return incomingData.diff(existingData).affectedKeys().hasAny([
+        'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend',
+        'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend',
+        'latePenaltyVisibleInBackend', 'employeePrintEnabled'
+      ]);
     }
 
     // --- Validation Blueprints ---
@@ -96,7 +111,11 @@ service cloud.firestore {
           'street', 'postalCode', 'city', 'province', 'companyId',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
-          'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled', 'updatedAt'
+          'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
+          'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend', 'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend', 'latePenaltyVisibleInBackend', 'employeePrintEnabled',
+          'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
+          'closureFullDays', 'closureHalfDays',
+          'updatedAt'
         ]) &&
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
         (!('ragioneSociale' in data) || (data.ragioneSociale is string && data.ragioneSociale.size() <= 120)) &&
@@ -121,6 +140,18 @@ service cloud.firestore {
         (!('totpCheckEnabled' in data) || data.totpCheckEnabled is bool) &&
         (!('gpsRandomCodeEnabled' in data) || data.gpsRandomCodeEnabled is bool) &&
         (!('leaveRequestsEnabled' in data) || data.leaveRequestsEnabled is bool) &&
+        (!('leaveRequestsVisibleInBackend' in data) || data.leaveRequestsVisibleInBackend is bool) &&
+        (!('gpsRandomCodeVisibleInBackend' in data) || data.gpsRandomCodeVisibleInBackend is bool) &&
+        (!('totpCheckVisibleInBackend' in data) || data.totpCheckVisibleInBackend is bool) &&
+        (!('dynamicQrReaderVisibleInBackend' in data) || data.dynamicQrReaderVisibleInBackend is bool) &&
+        (!('latePenaltyVisibleInBackend' in data) || data.latePenaltyVisibleInBackend is bool) &&
+        (!('employeePrintEnabled' in data) || data.employeePrintEnabled is bool) &&
+        (!('leavePermitMode' in data) || data.leavePermitMode in ['hours_only', 'hourly_or_range']) &&
+        (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
+        (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
+        (!('leaveAutoExcludeRestDays' in data) || data.leaveAutoExcludeRestDays is bool) &&
+        (!('closureFullDays' in data) || (data.closureFullDays is list && data.closureFullDays.size() <= 7 && (data.closureFullDays.size() == 0 || data.closureFullDays[0] is int))) &&
+        (!('closureHalfDays' in data) || (data.closureHalfDays is list && data.closureHalfDays.size() <= 7 && (data.closureHalfDays.size() == 0 || data.closureHalfDays[0] is int))) &&
         data.updatedAt is timestamp;
     }
 
@@ -135,10 +166,13 @@ service cloud.firestore {
           'phone', 'mobile', 'contactEmail', 'hasDifferentLegalAddress',
           'legalStreet', 'legalStreetNumber', 'legalPostalCode', 'legalCity', 'legalProvince',
           'legalPhone', 'legalMobile', 'legalContactEmail',
-          'adminEmail', 'subscriptionPlan', 'startDate', 'endDate', 'priceEur', 'status',
+          'adminEmail', 'referentFirstName', 'referentLastName', 'subscriptionPlan', 'startDate', 'endDate', 'priceEur', 'status',
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
+          'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend', 'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend', 'latePenaltyVisibleInBackend', 'employeePrintEnabled',
+          'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
+          'closureFullDays', 'closureHalfDays',
           'createdAt', 'updatedAt'
         ]) &&
         data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
@@ -163,6 +197,8 @@ service cloud.firestore {
         (!('legalMobile' in data) || (data.legalMobile is string && data.legalMobile.size() <= 40)) &&
         (!('legalContactEmail' in data) || (data.legalContactEmail is string && data.legalContactEmail.size() <= 150)) &&
         data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 150 &&
+        (!('referentFirstName' in data) || (data.referentFirstName is string && data.referentFirstName.size() <= 80)) &&
+        (!('referentLastName' in data) || (data.referentLastName is string && data.referentLastName.size() <= 80)) &&
         data.subscriptionPlan in ['3_months', '6_months', '1_year', '2_years', '5_years', 'custom'] &&
         isIsoDate(data.startDate) &&
         isIsoDate(data.endDate) &&
@@ -182,6 +218,18 @@ service cloud.firestore {
         (!('totpCheckEnabled' in data) || data.totpCheckEnabled is bool) &&
         (!('gpsRandomCodeEnabled' in data) || data.gpsRandomCodeEnabled is bool) &&
         (!('leaveRequestsEnabled' in data) || data.leaveRequestsEnabled is bool) &&
+        (!('leaveRequestsVisibleInBackend' in data) || data.leaveRequestsVisibleInBackend is bool) &&
+        (!('gpsRandomCodeVisibleInBackend' in data) || data.gpsRandomCodeVisibleInBackend is bool) &&
+        (!('totpCheckVisibleInBackend' in data) || data.totpCheckVisibleInBackend is bool) &&
+        (!('dynamicQrReaderVisibleInBackend' in data) || data.dynamicQrReaderVisibleInBackend is bool) &&
+        (!('latePenaltyVisibleInBackend' in data) || data.latePenaltyVisibleInBackend is bool) &&
+        (!('employeePrintEnabled' in data) || data.employeePrintEnabled is bool) &&
+        (!('leavePermitMode' in data) || data.leavePermitMode in ['hours_only', 'hourly_or_range']) &&
+        (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
+        (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
+        (!('leaveAutoExcludeRestDays' in data) || data.leaveAutoExcludeRestDays is bool) &&
+        (!('closureFullDays' in data) || (data.closureFullDays is list && data.closureFullDays.size() <= 7 && (data.closureFullDays.size() == 0 || data.closureFullDays[0] is int))) &&
+        (!('closureHalfDays' in data) || (data.closureHalfDays is list && data.closureHalfDays.size() <= 7 && (data.closureHalfDays.size() == 0 || data.closureHalfDays[0] is int))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -328,10 +376,10 @@ service cloud.firestore {
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
         data.department is string && data.department.size() >= 1 && data.department.size() <= 60 &&
-        data.type in ['ferie', 'permesso', 'malattia', 'infortunio', 'congedo'] &&
+        data.type in ['ferie', 'permesso', 'malattia', 'infortunio', 'congedo', 'riposo'] &&
         isIsoDate(data.startDate) &&
         isIsoDate(data.endDate) &&
-        data.hours is number && data.hours > 0 && data.hours <= 2000 &&
+        data.hours is number && (data.type == 'riposo' ? data.hours >= 0 : data.hours > 0) && data.hours <= 2000 &&
         data.status in ['pending', 'approved', 'rejected'] &&
         data.protocolCode is string && data.protocolCode.size() <= 80 &&
         data.notes is string && data.notes.size() <= 300 &&
@@ -439,8 +487,16 @@ service cloud.firestore {
       allow get, list: if isVerifiedUser() && (isBootstrapAdmin() || resource.data.adminEmail == request.auth.token.email);
       allow create: if isValidId(companyId) && isBootstrapAdmin() &&
         isValidCompanyTenant(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(companyId) && (isBootstrapAdmin() || (isAdmin() && resource.data.adminEmail == request.auth.token.email)) &&
-        isValidCompanyTenant(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId) &&
+        isValidCompanyTenant(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isBootstrapAdmin() || (
+            isAdmin() &&
+            resource.data.adminEmail == request.auth.token.email &&
+            !hasBackendVisibilityChanges(incoming(), existing())
+          )
+        );
       allow delete: if isValidId(companyId) && isBootstrapAdmin();
     }
 
@@ -448,9 +504,11 @@ service cloud.firestore {
       allow get: if isValidId(settingId) && isVerifiedUser();
       allow list: if false;
       allow create: if isValidId(settingId) && isAdmin() &&
-        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time;
+        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time &&
+        (isBootstrapAdmin() || !hasBackendVisibilityKeys(incoming()));
       allow update: if isValidId(settingId) && isAdmin() &&
-        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time;
+        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time &&
+        (isBootstrapAdmin() || !hasBackendVisibilityChanges(incoming(), existing()));
       allow delete: if false;
     }
 

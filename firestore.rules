@@ -51,6 +51,22 @@ service cloud.firestore {
       return val is string && val.size() >= 8 && val.size() <= 128 && val.matches('^[A-Z2-7]+$');
     }
 
+    function hasBackendVisibilityKeys(data) {
+      return data.keys().hasAny([
+        'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend',
+        'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend',
+        'latePenaltyVisibleInBackend', 'employeePrintEnabled'
+      ]);
+    }
+
+    function hasBackendVisibilityChanges(incomingData, existingData) {
+      return incomingData.diff(existingData).affectedKeys().hasAny([
+        'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend',
+        'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend',
+        'latePenaltyVisibleInBackend', 'employeePrintEnabled'
+      ]);
+    }
+
     // --- Validation Blueprints ---
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
@@ -96,6 +112,7 @@ service cloud.firestore {
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
+          'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend', 'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend', 'latePenaltyVisibleInBackend', 'employeePrintEnabled',
           'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
           'closureFullDays', 'closureHalfDays',
           'updatedAt'
@@ -123,6 +140,12 @@ service cloud.firestore {
         (!('totpCheckEnabled' in data) || data.totpCheckEnabled is bool) &&
         (!('gpsRandomCodeEnabled' in data) || data.gpsRandomCodeEnabled is bool) &&
         (!('leaveRequestsEnabled' in data) || data.leaveRequestsEnabled is bool) &&
+        (!('leaveRequestsVisibleInBackend' in data) || data.leaveRequestsVisibleInBackend is bool) &&
+        (!('gpsRandomCodeVisibleInBackend' in data) || data.gpsRandomCodeVisibleInBackend is bool) &&
+        (!('totpCheckVisibleInBackend' in data) || data.totpCheckVisibleInBackend is bool) &&
+        (!('dynamicQrReaderVisibleInBackend' in data) || data.dynamicQrReaderVisibleInBackend is bool) &&
+        (!('latePenaltyVisibleInBackend' in data) || data.latePenaltyVisibleInBackend is bool) &&
+        (!('employeePrintEnabled' in data) || data.employeePrintEnabled is bool) &&
         (!('leavePermitMode' in data) || data.leavePermitMode in ['hours_only', 'hourly_or_range']) &&
         (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
         (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
@@ -147,6 +170,7 @@ service cloud.firestore {
           'logoDataUrl', 'qrTagline', 'qrTheme', 'qrCenterLogo',
           'defaultWeeklyHours', 'defaultAnnualVacationDays', 'defaultAnnualPermitHours',
           'latePenaltyEnabled', 'latePenaltyMinutes', 'workStartTime', 'dynamicQrReaderEnabled', 'totpCheckEnabled', 'gpsRandomCodeEnabled', 'leaveRequestsEnabled',
+          'leaveRequestsVisibleInBackend', 'gpsRandomCodeVisibleInBackend', 'totpCheckVisibleInBackend', 'dynamicQrReaderVisibleInBackend', 'latePenaltyVisibleInBackend', 'employeePrintEnabled',
           'leavePermitMode', 'leaveVacationMode', 'leavePermitStepHours', 'leaveAutoExcludeRestDays',
           'closureFullDays', 'closureHalfDays',
           'createdAt', 'updatedAt'
@@ -194,6 +218,12 @@ service cloud.firestore {
         (!('totpCheckEnabled' in data) || data.totpCheckEnabled is bool) &&
         (!('gpsRandomCodeEnabled' in data) || data.gpsRandomCodeEnabled is bool) &&
         (!('leaveRequestsEnabled' in data) || data.leaveRequestsEnabled is bool) &&
+        (!('leaveRequestsVisibleInBackend' in data) || data.leaveRequestsVisibleInBackend is bool) &&
+        (!('gpsRandomCodeVisibleInBackend' in data) || data.gpsRandomCodeVisibleInBackend is bool) &&
+        (!('totpCheckVisibleInBackend' in data) || data.totpCheckVisibleInBackend is bool) &&
+        (!('dynamicQrReaderVisibleInBackend' in data) || data.dynamicQrReaderVisibleInBackend is bool) &&
+        (!('latePenaltyVisibleInBackend' in data) || data.latePenaltyVisibleInBackend is bool) &&
+        (!('employeePrintEnabled' in data) || data.employeePrintEnabled is bool) &&
         (!('leavePermitMode' in data) || data.leavePermitMode in ['hours_only', 'hourly_or_range']) &&
         (!('leaveVacationMode' in data) || data.leaveVacationMode in ['days_to_hours', 'hours_free']) &&
         (!('leavePermitStepHours' in data) || data.leavePermitStepHours in [0.25, 0.5, 1]) &&
@@ -457,8 +487,16 @@ service cloud.firestore {
       allow get, list: if isVerifiedUser() && (isBootstrapAdmin() || resource.data.adminEmail == request.auth.token.email);
       allow create: if isValidId(companyId) && isBootstrapAdmin() &&
         isValidCompanyTenant(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(companyId) && (isBootstrapAdmin() || (isAdmin() && resource.data.adminEmail == request.auth.token.email)) &&
-        isValidCompanyTenant(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId) &&
+        isValidCompanyTenant(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isBootstrapAdmin() || (
+            isAdmin() &&
+            resource.data.adminEmail == request.auth.token.email &&
+            !hasBackendVisibilityChanges(incoming(), existing())
+          )
+        );
       allow delete: if isValidId(companyId) && isBootstrapAdmin();
     }
 
@@ -466,9 +504,11 @@ service cloud.firestore {
       allow get: if isValidId(settingId) && isVerifiedUser();
       allow list: if false;
       allow create: if isValidId(settingId) && isAdmin() &&
-        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time;
+        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time &&
+        (isBootstrapAdmin() || !hasBackendVisibilityKeys(incoming()));
       allow update: if isValidId(settingId) && isAdmin() &&
-        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time;
+        isValidCompanySettings(incoming()) && incoming().updatedAt == request.time &&
+        (isBootstrapAdmin() || !hasBackendVisibilityChanges(incoming(), existing()));
       allow delete: if false;
     }
 

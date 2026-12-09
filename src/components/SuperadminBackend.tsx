@@ -710,6 +710,22 @@ export function SuperadminBackend({
   const activeLeaveAutoExcludeRest = Boolean(
     companyTenant?.leaveAutoExcludeRestDays ?? company.leaveAutoExcludeRestDays ?? true
   );
+  const isLeaveRequestsVisibleInBackend =
+    (companyTenant?.leaveRequestsVisibleInBackend ?? company.leaveRequestsVisibleInBackend) !== false;
+  const isGpsRandomCodeVisibleInBackend =
+    (companyTenant?.gpsRandomCodeVisibleInBackend ?? company.gpsRandomCodeVisibleInBackend) !== false;
+  const isTotpCheckVisibleInBackend =
+    (companyTenant?.totpCheckVisibleInBackend ?? company.totpCheckVisibleInBackend) !== false;
+  const isDynamicQrReaderVisibleInBackend =
+    (companyTenant?.dynamicQrReaderVisibleInBackend ?? company.dynamicQrReaderVisibleInBackend) !== false;
+  const isLatePenaltyVisibleInBackend =
+    (companyTenant?.latePenaltyVisibleInBackend ?? company.latePenaltyVisibleInBackend) !== false;
+  const anyModuleVisibleInBackend =
+    isLeaveRequestsVisibleInBackend ||
+    isGpsRandomCodeVisibleInBackend ||
+    isTotpCheckVisibleInBackend ||
+    isDynamicQrReaderVisibleInBackend ||
+    isLatePenaltyVisibleInBackend;
 
   const computeEmployeeDailyHours = (emp?: Employee | null): number =>
     emp ? emp.weeklyHours / Math.max(1, emp.workDaysPerWeek) : 8;
@@ -6310,18 +6326,31 @@ export function SuperadminBackend({
                   Attiva o disattiva i form di richiesta, i codici di sicurezza GPS e le regole di orario per l’azienda {companyTenant?.companyName || company.companyName}.
                 </p>
               </div>
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors shrink-0"
-              >
-                <Save className="w-4 h-4" />
-                {savingSettings ? 'Salvataggio...' : 'Salva Impostazioni Moduli'}
-              </button>
+              {anyModuleVisibleInBackend && (
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors shrink-0"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingSettings ? 'Salvataggio...' : 'Salva Impostazioni Moduli'}
+                </button>
+              )}
             </div>
 
+            {!anyModuleVisibleInBackend ? (
+              <div className="rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50 dark:bg-[#26221E] p-6 text-center space-y-1.5">
+                <p className="text-sm font-semibold text-slate-800 dark:text-[#F5F3EE]">
+                  Nessun modulo opzionale reso operativo nel Backend
+                </p>
+                <p className="text-xs text-slate-600 dark:text-[#B8B0A6]">
+                  Al momento nessun modulo è abilitato alla visualizzazione nel Backend aziendale. La visibilità dei moduli è gestita dalla Console Superadmin.
+                </p>
+              </div>
+            ) : (
             <div className="space-y-4">
               {/* Module 1: Leave & Absence Requests Form */}
+              {isLeaveRequestsVisibleInBackend && (
               <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -6469,8 +6498,10 @@ export function SuperadminBackend({
                   </label>
                 </div>
               </div>
+              )}
 
               {/* Module 2: GPS Random 6-digit Code */}
+              {isGpsRandomCodeVisibleInBackend && (
               <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -6511,8 +6542,10 @@ export function SuperadminBackend({
                   </label>
                 </div>
               </div>
+              )}
 
               {/* Module 3: Display Sede Tablet TOTP */}
+              {isTotpCheckVisibleInBackend && (
               <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -6553,8 +6586,10 @@ export function SuperadminBackend({
                   </label>
                 </div>
               </div>
+              )}
 
               {/* Module 4: Dynamic QR anti-clone */}
+              {isDynamicQrReaderVisibleInBackend && (
               <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -6595,8 +6630,10 @@ export function SuperadminBackend({
                   </label>
                 </div>
               </div>
+              )}
 
               {/* Module 5: Late Penalty & Work Start */}
+              {isLatePenaltyVisibleInBackend && (
               <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -6689,18 +6726,22 @@ export function SuperadminBackend({
                   </div>
                 )}
               </div>
+              )}
             </div>
+            )}
 
-            <div className="pt-2 flex items-center justify-end">
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors"
-              >
-                <Save className="w-4 h-4" />
-                {savingSettings ? 'Salvataggio...' : 'Salva Impostazioni Moduli'}
-              </button>
-            </div>
+            {anyModuleVisibleInBackend && (
+              <div className="pt-2 flex items-center justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingSettings ? 'Salvataggio...' : 'Salva Impostazioni Moduli'}
+                </button>
+              </div>
+            )}
           </form>
         )}
 
@@ -7093,27 +7134,29 @@ export function SuperadminBackend({
                 onChange={setSettingsForm}
               />
 
-              <div className="pt-4 border-t border-slate-100 dark:border-[#332D27]">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800/40">
-                  <div className="space-y-0.5">
-                    <span className="text-xs font-bold text-blue-900 dark:text-blue-300 flex items-center gap-1.5">
+              {anyModuleVisibleInBackend && (
+                <div className="pt-4 border-t border-slate-100 dark:border-[#332D27]">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800/40">
+                    <div className="space-y-0.5">
+                      <span className="text-xs font-bold text-blue-900 dark:text-blue-300 flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        Attivazione Form &amp; Moduli Opzionali
+                      </span>
+                      <p className="text-xs text-blue-800/80 dark:text-blue-300/80">
+                        Vuoi attivare o disattivare i moduli operativi configurati per la tua azienda?
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('modules')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+                    >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
-                      Attivazione Form &amp; Moduli Opzionali
-                    </span>
-                    <p className="text-xs text-blue-800/80 dark:text-blue-300/80">
-                      Vuoi attivare o disattivare il form richieste ferie/ROL da app, il codice casuale GPS, il display sede o le penalità ritardo?
-                    </p>
+                      Configura Moduli →
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('modules')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    Configura Moduli →
-                  </button>
                 </div>
-              </div>
+              )}
             </div>
 
             <button

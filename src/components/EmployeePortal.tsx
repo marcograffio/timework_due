@@ -362,12 +362,19 @@ export function EmployeePortal({
   const [leaveFormError, setLeaveFormError] = useState<string | null>(null);
 
   const leaveRequestsEnabled = company?.leaveRequestsEnabled !== false;
+  const employeePrintEnabled = company?.employeePrintEnabled === true;
 
   useEffect(() => {
     if (!leaveRequestsEnabled && activeTab === 'requests') {
       setActiveTab('home');
     }
   }, [leaveRequestsEnabled, activeTab]);
+
+  useEffect(() => {
+    if (!employeePrintEnabled && downloadModalOpen) {
+      setDownloadModalOpen(false);
+    }
+  }, [employeePrintEnabled, downloadModalOpen]);
 
   // Offline queue & connectivity state
   const [isOnline, setIsOnline] = useState(() =>
@@ -2043,19 +2050,21 @@ export function EmployeePortal({
                 </div>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const mb = getMonthBounds();
-                      setDlStart(mb.start);
-                      setDlEnd(mb.end);
-                      setDownloadModalOpen(true);
-                    }}
-                    className="flex-1 sm:flex-none min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl whitespace-nowrap shrink-0"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Scarica
-                  </button>
+                  {employeePrintEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mb = getMonthBounds();
+                        setDlStart(mb.start);
+                        setDlEnd(mb.end);
+                        setDownloadModalOpen(true);
+                      }}
+                      className="flex-1 sm:flex-none min-h-[42px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] hover:bg-[#ECECE9] dark:hover:bg-[#332D27] rounded-xl whitespace-nowrap shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Scarica
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setScannerOpen(true)}
@@ -2952,7 +2961,7 @@ export function EmployeePortal({
       </nav>
 
       {/* EPHEMERAL DOWNLOAD MODAL (TIMBRATURE / TOTALE ORE — IDENTICAL TO COMPANY FILES) */}
-      {downloadModalOpen && (
+      {employeePrintEnabled && downloadModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-[#2D251F]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
           role="dialog"

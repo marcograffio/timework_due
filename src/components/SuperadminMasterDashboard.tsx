@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -18,13 +19,21 @@ import {
   PauseCircle,
   PlayCircle,
   Plus,
+  Save,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { CompanyTenant, SubscriptionPlanType } from '../types';
+import type {
+  CompanyTenant,
+  LeavePermitMode,
+  LeavePermitStepHours,
+  LeaveVacationMode,
+  SubscriptionPlanType,
+} from '../types';
 import { recordAuditLog } from '../utils/audit';
 import {
   formatCompanyClosuresSummary,
@@ -32,6 +41,7 @@ import {
   formatIsoDate,
 } from '../utils/calculations';
 import { AuditLogViewer } from './AuditLogViewer';
+import { AutoTimeInput } from './AutoSegmentInputs';
 import {
   buildFormattedAddress,
   COMPANY_CONTROL_CLASS as CONTROL_CLASS,
@@ -121,6 +131,9 @@ export function SuperadminMasterDashboard({
   const [companySearch, setCompanySearch] = useState('');
   const [selectedFilterCompanyId, setSelectedFilterCompanyId] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [modulesCompId, setModulesCompId] = useState<string | null>(null);
+  const [savingModules, setSavingModules] = useState(false);
+  const savingModulesRef = useRef(false);
   const COMPANIES_PER_PAGE = 10;
 
   const todayIso = formatIsoDate(new Date());
@@ -499,6 +512,938 @@ export function SuperadminMasterDashboard({
     return pages;
   }, [safePage, totalPages]);
 
+  const modulesComp = useMemo(
+    () => (modulesCompId ? sortedCompanies.find((c) => c.id === modulesCompId) || null : null),
+    [sortedCompanies, modulesCompId]
+  );
+
+  interface SuperadminModulesFormState {
+    leaveRequestsEnabled: boolean;
+    leaveRequestsVisibleInBackend: boolean;
+    gpsRandomCodeEnabled: boolean;
+    gpsRandomCodeVisibleInBackend: boolean;
+    totpCheckEnabled: boolean;
+    totpCheckVisibleInBackend: boolean;
+    dynamicQrReaderEnabled: boolean;
+    dynamicQrReaderVisibleInBackend: boolean;
+    latePenaltyEnabled: boolean;
+    latePenaltyVisibleInBackend: boolean;
+    employeePrintEnabled: boolean;
+    latePenaltyMinutes: 15 | 30;
+    workStartTime: string;
+    leavePermitMode: LeavePermitMode;
+    leaveVacationMode: LeaveVacationMode;
+    leavePermitStepHours: LeavePermitStepHours;
+    leaveAutoExcludeRestDays: boolean;
+  }
+
+  const buildModulesFormState = (comp: CompanyTenant | null): SuperadminModulesFormState => ({
+    leaveRequestsEnabled: comp?.leaveRequestsEnabled ?? true,
+    leaveRequestsVisibleInBackend: comp?.leaveRequestsVisibleInBackend ?? true,
+    gpsRandomCodeEnabled: comp?.gpsRandomCodeEnabled ?? true,
+    gpsRandomCodeVisibleInBackend: comp?.gpsRandomCodeVisibleInBackend ?? true,
+    totpCheckEnabled: comp?.totpCheckEnabled ?? false,
+    totpCheckVisibleInBackend: comp?.totpCheckVisibleInBackend ?? true,
+    dynamicQrReaderEnabled: comp?.dynamicQrReaderEnabled ?? false,
+    dynamicQrReaderVisibleInBackend: comp?.dynamicQrReaderVisibleInBackend ?? true,
+    latePenaltyEnabled: comp?.latePenaltyEnabled ?? false,
+    latePenaltyVisibleInBackend: comp?.latePenaltyVisibleInBackend ?? true,
+    employeePrintEnabled: comp?.employeePrintEnabled ?? false,
+    latePenaltyMinutes: comp?.latePenaltyMinutes === 30 ? 30 : 15,
+    workStartTime: comp?.workStartTime || '09:00',
+    leavePermitMode:
+      comp?.leavePermitMode === 'hourly_or_range' ? 'hourly_or_range' : 'hours_only',
+    leaveVacationMode:
+      comp?.leaveVacationMode === 'hours_free' ? 'hours_free' : 'days_to_hours',
+    leavePermitStepHours: ([0.25, 0.5, 1].includes(Number(comp?.leavePermitStepHours))
+      ? Number(comp?.leavePermitStepHours)
+      : 0.5) as LeavePermitStepHours,
+    leaveAutoExcludeRestDays: comp?.leaveAutoExcludeRestDays ?? true,
+  });
+
+  const [modulesForm, setModulesForm] = useState<SuperadminModulesFormState>(() =>
+    buildModulesFormState(null)
+  );
+
+  useEffect(() => {
+    if (!savingModulesRef.current && modulesComp) {
+      setModulesForm(buildModulesFormState(modulesComp));
+    }
+  }, [modulesComp]);
+
+  const openCompanyModules = (comp: CompanyTenant) => {
+    setBanner(null);
+    setModulesForm(buildModulesFormState(comp));
+    setModulesCompId(comp.id);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const persistModulesForm = async (
+    targetComp: CompanyTenant,
+    nextForm: SuperadminModulesFormState,
+    customSuccessText?: string
+  ) => {
+    if (savingModulesRef.current) return;
+    savingModulesRef.current = true;
+    setSavingModules(true);
+    setBanner(null);
+
+    const validWorkStart = /^([01]\d|2[0-3]):[0-5]\d$/.test(nextForm.workStartTime)
+      ? nextForm.workStartTime
+      : '09:00';
+
+    const modulesCorePayload = {
+      leaveRequestsEnabled: Boolean(nextForm.leaveRequestsEnabled),
+      gpsRandomCodeEnabled: Boolean(nextForm.gpsRandomCodeEnabled),
+      totpCheckEnabled: Boolean(nextForm.totpCheckEnabled),
+      dynamicQrReaderEnabled: Boolean(nextForm.dynamicQrReaderEnabled),
+      latePenaltyEnabled: Boolean(nextForm.latePenaltyEnabled),
+      latePenaltyMinutes: (nextForm.latePenaltyMinutes === 30 ? 30 : 15) as 15 | 30,
+      workStartTime: validWorkStart,
+      leavePermitMode: nextForm.leavePermitMode,
+      leaveVacationMode: nextForm.leaveVacationMode,
+      leavePermitStepHours: nextForm.leavePermitStepHours,
+      leaveAutoExcludeRestDays: Boolean(nextForm.leaveAutoExcludeRestDays),
+      updatedAt: serverTimestamp(),
+    };
+
+    const modulesPayload = {
+      ...modulesCorePayload,
+      leaveRequestsVisibleInBackend: Boolean(nextForm.leaveRequestsVisibleInBackend),
+      gpsRandomCodeVisibleInBackend: Boolean(nextForm.gpsRandomCodeVisibleInBackend),
+      totpCheckVisibleInBackend: Boolean(nextForm.totpCheckVisibleInBackend),
+      dynamicQrReaderVisibleInBackend: Boolean(nextForm.dynamicQrReaderVisibleInBackend),
+      latePenaltyVisibleInBackend: Boolean(nextForm.latePenaltyVisibleInBackend),
+      employeePrintEnabled: Boolean(nextForm.employeePrintEnabled),
+    };
+
+    const companySettingsCorePayload = {
+      companyId: targetComp.id,
+      companyName: targetComp.companyName || 'Azienda',
+      ragioneSociale: targetComp.ragioneSociale || targetComp.companyName || 'Azienda S.r.l.',
+      vatNumber: targetComp.vatNumber ?? '',
+      address: targetComp.address ?? '',
+      defaultWeeklyHours: targetComp.defaultWeeklyHours ?? 40,
+      defaultAnnualVacationDays: targetComp.defaultAnnualVacationDays ?? 26,
+      defaultAnnualPermitHours: targetComp.defaultAnnualPermitHours ?? 104,
+      closureFullDays: Array.isArray(targetComp.closureFullDays) ? targetComp.closureFullDays : [],
+      closureHalfDays: Array.isArray(targetComp.closureHalfDays) ? targetComp.closureHalfDays : [],
+      ...modulesCorePayload,
+    };
+
+    const companySettingsBasePayload = {
+      ...companySettingsCorePayload,
+      leaveRequestsVisibleInBackend: modulesPayload.leaveRequestsVisibleInBackend,
+      gpsRandomCodeVisibleInBackend: modulesPayload.gpsRandomCodeVisibleInBackend,
+      totpCheckVisibleInBackend: modulesPayload.totpCheckVisibleInBackend,
+      dynamicQrReaderVisibleInBackend: modulesPayload.dynamicQrReaderVisibleInBackend,
+      latePenaltyVisibleInBackend: modulesPayload.latePenaltyVisibleInBackend,
+      employeePrintEnabled: modulesPayload.employeePrintEnabled,
+    };
+
+    const isPermissionDenied = (err: unknown) =>
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      String((err as { code?: unknown }).code) === 'permission-denied';
+
+    try {
+      let visibilityBlockedByRules = false;
+      try {
+        await updateDoc(doc(db, 'companies', targetComp.id), modulesPayload);
+        await setDoc(doc(db, 'companySettings', targetComp.id), companySettingsBasePayload, {
+          merge: true,
+        });
+        if (companies[0]?.id === targetComp.id) {
+          await setDoc(doc(db, 'companySettings', 'main'), companySettingsBasePayload, {
+            merge: true,
+          }).catch(() => {});
+        }
+      } catch (primaryErr) {
+        if (!isPermissionDenied(primaryErr)) throw primaryErr;
+        visibilityBlockedByRules = true;
+        await updateDoc(doc(db, 'companies', targetComp.id), modulesCorePayload);
+        await setDoc(doc(db, 'companySettings', targetComp.id), companySettingsCorePayload, {
+          merge: true,
+        });
+        if (companies[0]?.id === targetComp.id) {
+          await setDoc(doc(db, 'companySettings', 'main'), companySettingsCorePayload, {
+            merge: true,
+          }).catch(() => {});
+        }
+      }
+
+      void recordAuditLog({
+        action: 'COMPANY_UPDATED',
+        severity: 'INFO',
+        resource: `companies/${targetComp.id}`,
+        details: `Aggiornati moduli e operatività Backend per "${targetComp.companyName}" (Ferie:${modulesPayload.leaveRequestsEnabled ? 'ON' : 'OFF'}/${modulesPayload.leaveRequestsVisibleInBackend ? 'VIS' : 'HID'}, GPS:${modulesPayload.gpsRandomCodeEnabled ? 'ON' : 'OFF'}/${modulesPayload.gpsRandomCodeVisibleInBackend ? 'VIS' : 'HID'}, Display:${modulesPayload.totpCheckEnabled ? 'ON' : 'OFF'}/${modulesPayload.totpCheckVisibleInBackend ? 'VIS' : 'HID'}, QR:${modulesPayload.dynamicQrReaderEnabled ? 'ON' : 'OFF'}/${modulesPayload.dynamicQrReaderVisibleInBackend ? 'VIS' : 'HID'}, Ritardo:${modulesPayload.latePenaltyEnabled ? 'ON' : 'OFF'}/${modulesPayload.latePenaltyVisibleInBackend ? 'VIS' : 'HID'}, StampaDip:${modulesPayload.employeePrintEnabled ? 'ON' : 'OFF'})`,
+        actorRole: 'SUPERADMIN',
+        actorDisplayName: resolvedCurrentUserName,
+        companyId: targetComp.id,
+      });
+
+      if (visibilityBlockedByRules) {
+        setBanner({
+          kind: 'error',
+          text: 'Stato moduli salvato, ma le regole Firestore pubblicate in Console bloccano ancora i nuovi flag riservati al Superadmin (visibilità Backend / Stampa Dipendenti). Pubblica le regole Firestore aggiornate in Console e riprova.',
+        });
+      } else {
+        setBanner({
+          kind: 'success',
+          text:
+            customSuccessText ||
+            `Impostazioni moduli e operatività Backend salvate per "${targetComp.companyName}".`,
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `companies/${targetComp.id}`);
+    } finally {
+      savingModulesRef.current = false;
+      setSavingModules(false);
+    }
+  };
+
+  const handleSaveModules = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modulesComp) return;
+    await persistModulesForm(modulesComp, modulesForm);
+  };
+
+  if (modulesComp) {
+    return (
+      <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6 bg-[#F7F7F5] dark:bg-[#141210]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setBanner(null);
+                setModulesCompId(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#26221E] transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Torna indietro</span>
+            </button>
+            <div>
+              <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] flex items-center gap-1.5 font-medium">
+                <ShieldCheck className="w-4 h-4 text-[#D63F34]" />
+                <span>Console Superadmin Globale · Gestione Moduli</span>
+              </div>
+              <h1 className="text-xl font-bold text-[#2D251F] dark:text-[#F5F3EE] tracking-tight">
+                Attivazione Moduli e Form — {modulesComp.companyName}
+              </h1>
+            </div>
+          </div>
+
+          <div className="w-full sm:w-72">
+            <select
+              value={modulesComp.id}
+              onChange={(e) => {
+                const next = sortedCompanies.find((c) => c.id === e.target.value);
+                if (next) openCompanyModules(next);
+              }}
+              aria-label="Seleziona azienda per i moduli"
+              className="w-full h-[42px] px-3 text-sm font-medium bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
+            >
+              {sortedCompanies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.companyName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {banner && (
+          <div
+            className={`px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3 ${
+              banner.kind === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-900 dark:text-red-200'
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="text-xs underline shrink-0"
+            >
+              Chiudi
+            </button>
+          </div>
+        )}
+
+        <form
+          onSubmit={handleSaveModules}
+          className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 max-w-4xl space-y-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-[#332D27] pb-4">
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE] flex items-center gap-2">
+                <SlidersHorizontal className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                Attivazione Form e Moduli Opzionali
+              </h2>
+              <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6]">
+                Per l’azienda <strong>{modulesComp.companyName}</strong> puoi sia attivare/disattivare ciascun modulo, sia scegliere con il flag <strong>Operativo nel Backend</strong> se il modulo deve comparire nella pagina Moduli del Backend aziendale ed essere attivabile anche dall’azienda.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={savingModules}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors shrink-0"
+            >
+              <Save className="w-4 h-4" />
+              {savingModules ? 'Salvataggio...' : 'Salva Impostazioni Moduli'}
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            {/* Module 1: Leave & Absence Requests Form */}
+            <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div>
+                  <span className="block text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    1. Richieste Ferie, ROL e Assenze da App Dipendenti
+                  </span>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                    Abilita la sezione “Richieste” e il form “Richiedi assenza” sull’app mobile/web per i dipendenti. Se disattivato, i dipendenti non vedono il pulsante e non possono inviare richieste in autonomia: le assenze si gestiscono esclusivamente dal backend aziendale.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.leaveRequestsEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          leaveRequestsEnabled: enabled,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          enabled
+                            ? 'Modulo Richieste Ferie e Permessi attivato.'
+                            : 'Modulo Richieste Ferie e Permessi disattivato.'
+                        );
+                      }}
+                      className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modulesForm.leaveRequestsEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
+                      }`}
+                    >
+                      {modulesForm.leaveRequestsEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.leaveRequestsVisibleInBackend}
+                      onChange={(e) => {
+                        const visible = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          leaveRequestsVisibleInBackend: visible,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          visible
+                            ? 'Modulo 1 reso operativo e visibile nel Backend aziendale.'
+                            : 'Modulo 1 rimosso dalla pagina Moduli del Backend aziendale.'
+                        );
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        modulesForm.leaveRequestsVisibleInBackend
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      }`}
+                    >
+                      {modulesForm.leaveRequestsVisibleInBackend
+                        ? 'Operativo in Backend'
+                        : 'Nascosto in Backend'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200/80 dark:border-[#332D27] space-y-3">
+                <div>
+                  <span className="block text-xs font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    Regole Aziendali per Ferie e Permessi / ROL (personalizzate per {modulesComp.companyName})
+                  </span>
+                  <p className="text-[11px] text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                    Configura come questa azienda gestisce i permessi orari (es. 4h su contratto da 6h/giorno o 6h su contratto da 8h/giorno) e la conversione automatica delle ferie da giorni a ore.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Modalità Permessi / ROL
+                    </label>
+                    <select
+                      value={modulesForm.leavePermitMode}
+                      onChange={(e) => {
+                        const nextForm = {
+                          ...modulesForm,
+                          leavePermitMode: e.target.value as LeavePermitMode,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          'Regola Permessi / ROL salvata.'
+                        );
+                      }}
+                      className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                    >
+                      <option value="hours_only">
+                        Solo a ore su singolo giorno (Consigliato)
+                      </option>
+                      <option value="hourly_or_range">
+                        A ore oppure intervallo Dal / Al
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Scatto minimo ore Permessi / ROL
+                    </label>
+                    <select
+                      value={String(modulesForm.leavePermitStepHours)}
+                      onChange={(e) => {
+                        const nextForm = {
+                          ...modulesForm,
+                          leavePermitStepHours: Number(
+                            e.target.value
+                          ) as LeavePermitStepHours,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          'Scatto minimo ore Permessi / ROL salvato.'
+                        );
+                      }}
+                      className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                    >
+                      <option value="0.25">15 minuti (0,25 ore)</option>
+                      <option value="0.5">30 minuti (0,5 ore)</option>
+                      <option value="1">1 ora intera (1 ora)</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
+                      Gestione Ferie (Da date Dal / Al a conteggio ore)
+                    </label>
+                    <select
+                      value={modulesForm.leaveVacationMode}
+                      onChange={(e) => {
+                        const nextForm = {
+                          ...modulesForm,
+                          leaveVacationMode: e.target.value as LeaveVacationMode,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          'Regola gestione Ferie salvata.'
+                        );
+                      }}
+                      className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                    >
+                      <option value="days_to_hours">
+                        Date Dal / Al con calcolo automatico ore da contratto (bloccato su giorni lavorativi)
+                      </option>
+                      <option value="hours_free">
+                        Date Dal / Al con calcolo da contratto modificabile manualmente (es. mezze giornate)
+                      </option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-[#B8B0A6] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={modulesForm.leaveAutoExcludeRestDays}
+                    onChange={(e) => {
+                      const nextForm = {
+                        ...modulesForm,
+                        leaveAutoExcludeRestDays: e.target.checked,
+                      };
+                      setModulesForm(nextForm);
+                      void persistModulesForm(
+                        modulesComp,
+                        nextForm,
+                        'Regola esclusione riposi salvata.'
+                      );
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 shrink-0"
+                  />
+                  <span>
+                    Escludi automaticamente i giorni di chiusura aziendale del locale nel conteggio in ore di Ferie / Malattia / Congedo.
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            {/* Module 2: GPS Random 6-digit Code */}
+            <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div>
+                  <span className="block text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    2. Codice Casuale GPS a 6 Cifre (senza monitor/schermo)
+                  </span>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                    Consente la timbratura sicura anche quando non è presente un tablet o schermo fisico acceso in azienda. Il dipendente, se presente all’interno del raggio GPS della sede aziendale, riceve un codice random a 6 cifre temporaneo direttamente nell’app per convalidare la presenza fisica in loco.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.gpsRandomCodeEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          gpsRandomCodeEnabled: enabled,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          enabled
+                            ? 'Codice Casuale GPS attivato e salvato.'
+                            : 'Codice Casuale GPS disattivato e salvato.'
+                        );
+                      }}
+                      className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modulesForm.gpsRandomCodeEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
+                      }`}
+                    >
+                      {modulesForm.gpsRandomCodeEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.gpsRandomCodeVisibleInBackend}
+                      onChange={(e) => {
+                        const visible = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          gpsRandomCodeVisibleInBackend: visible,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          visible
+                            ? 'Modulo 2 reso operativo e visibile nel Backend aziendale.'
+                            : 'Modulo 2 rimosso dalla pagina Moduli del Backend aziendale.'
+                        );
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        modulesForm.gpsRandomCodeVisibleInBackend
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      }`}
+                    >
+                      {modulesForm.gpsRandomCodeVisibleInBackend
+                        ? 'Operativo in Backend'
+                        : 'Nascosto in Backend'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Module 3: Display Sede Tablet TOTP */}
+            <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div>
+                  <span className="block text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    3. Controllo Display Sede (Tablet / Monitor a 6 Cifre Rotative)
+                  </span>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                    Attivalo solo se utilizzi tablet o monitor sempre accesi all’ingresso della sede (modalità Kiosk). Il dipendente deve leggere e digitare il codice a 6 cifre mostrato sullo schermo aziendale. Se disattivato, non serve alcun monitor o tablet acceso in azienda.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.totpCheckEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          totpCheckEnabled: enabled,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          enabled
+                            ? 'Controllo Display Sede attivato e salvato.'
+                            : 'Controllo Display Sede disattivato e salvato.'
+                        );
+                      }}
+                      className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modulesForm.totpCheckEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
+                      }`}
+                    >
+                      {modulesForm.totpCheckEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.totpCheckVisibleInBackend}
+                      onChange={(e) => {
+                        const visible = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          totpCheckVisibleInBackend: visible,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          visible
+                            ? 'Modulo 3 reso operativo e visibile nel Backend aziendale.'
+                            : 'Modulo 3 rimosso dalla pagina Moduli del Backend aziendale.'
+                        );
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        modulesForm.totpCheckVisibleInBackend
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      }`}
+                    >
+                      {modulesForm.totpCheckVisibleInBackend
+                        ? 'Operativo in Backend'
+                        : 'Nascosto in Backend'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Module 4: Dynamic QR anti-clone */}
+            <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div>
+                  <span className="block text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    4. Lettore Sede &amp; QR Dinamico Dipendente (Anti-Clonazione)
+                  </span>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                    Genera QR rotativi ad aggiornamento rapido nell’app dipendenti per evitare clonazioni cartacee o screenshot scambiati tra colleghi, permettendo la scansione dai lettori fisici della sede.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.dynamicQrReaderEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          dynamicQrReaderEnabled: enabled,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          enabled
+                            ? 'QR Dinamico Dipendente attivato e salvato.'
+                            : 'QR Dinamico Dipendente disattivato e salvato.'
+                        );
+                      }}
+                      className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modulesForm.dynamicQrReaderEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
+                      }`}
+                    >
+                      {modulesForm.dynamicQrReaderEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.dynamicQrReaderVisibleInBackend}
+                      onChange={(e) => {
+                        const visible = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          dynamicQrReaderVisibleInBackend: visible,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          visible
+                            ? 'Modulo 4 reso operativo e visibile nel Backend aziendale.'
+                            : 'Modulo 4 rimosso dalla pagina Moduli del Backend aziendale.'
+                        );
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        modulesForm.dynamicQrReaderVisibleInBackend
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      }`}
+                    >
+                      {modulesForm.dynamicQrReaderVisibleInBackend
+                        ? 'Operativo in Backend'
+                        : 'Nascosto in Backend'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Module 5: Late Penalty & Work Start */}
+            <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div>
+                  <span className="block text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
+                    5. Regola Tolleranza &amp; Penalità Ritardo in Entrata
+                  </span>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6] mt-0.5">
+                    Se attivato, l’orario di ingresso calcola automaticamente la decurtazione di 15 o 30 minuti in caso di timbratura oltre l’orario prestabilito. Se disattivato, non viene applicata alcuna trattenuta oraria.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.latePenaltyEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          latePenaltyEnabled: enabled,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          enabled
+                            ? 'Penalità ritardo attivata e salvata.'
+                            : 'Penalità ritardo disattivata e salvata.'
+                        );
+                      }}
+                      className="w-5 h-5 rounded border-slate-300 text-red-600 focus:ring-red-600"
+                    />
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modulesForm.latePenaltyEnabled
+                          ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
+                      }`}
+                    >
+                      {modulesForm.latePenaltyEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.latePenaltyVisibleInBackend}
+                      onChange={(e) => {
+                        const visible = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          latePenaltyVisibleInBackend: visible,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          visible
+                            ? 'Modulo 5 reso operativo e visibile nel Backend aziendale.'
+                            : 'Modulo 5 rimosso dalla pagina Moduli del Backend aziendale.'
+                        );
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        modulesForm.latePenaltyVisibleInBackend
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
+                      }`}
+                    >
+                      {modulesForm.latePenaltyVisibleInBackend
+                        ? 'Operativo in Backend'
+                        : 'Nascosto in Backend'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {modulesForm.latePenaltyEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 rounded-xl p-4 mt-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-800 dark:text-[#F5F3EE] mb-1">
+                      Orario ingresso previsto
+                    </label>
+                    <AutoTimeInput
+                      required
+                      ariaLabel="Orario ingresso previsto"
+                      value={modulesForm.workStartTime}
+                      onChange={(val) =>
+                        setModulesForm({
+                          ...modulesForm,
+                          workStartTime: val,
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                    />
+                    <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
+                      Chi timbra l’entrata dopo quest’orario subisce la detrazione.
+                    </p>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-medium text-slate-800 dark:text-[#F5F3EE] mb-1">
+                      Minuti scalati per ritardo
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([15, 30] as const).map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() =>
+                            setModulesForm({
+                              ...modulesForm,
+                              latePenaltyMinutes: mins,
+                            })
+                          }
+                          className={`min-h-[40px] px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                            modulesForm.latePenaltyMinutes === mins
+                              ? 'bg-slate-900 dark:bg-[#D63F34] text-white border-slate-900 dark:border-[#D63F34]'
+                              : 'bg-white dark:bg-[#26221E] text-slate-700 dark:text-[#B8B0A6] border-slate-200 dark:border-[#332D27]'
+                          }`}
+                        >
+                          -{mins} minuti
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Module 6: Employee Print / Download (Superadmin Only) */}
+            <div className="rounded-xl border border-slate-200 dark:border-[#332D27] p-4 bg-slate-50/50 dark:bg-[#26221E]/60 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-900 dark:text-[#F5F3EE]">
+                      6. Stampa e Scarico Timbrature / Ore da App Dipendenti
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#D63F34]/10 text-[#D63F34] border border-[#D63F34]/25">
+                      Solo Superadmin
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-[#B8B0A6]">
+                    Se attivato, i dipendenti vedono il pulsante <strong>Scarica</strong> (Excel, PDF e CSV) nella propria app; se disattivato, il pulsante resta nascosto. Questa opzione è gestibile esclusivamente dal Superadmin e non è visibile né modificabile nel Backend aziendale.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={modulesForm.employeePrintEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextForm = {
+                          ...modulesForm,
+                          employeePrintEnabled: enabled,
+                        };
+                        setModulesForm(nextForm);
+                        void persistModulesForm(
+                          modulesComp,
+                          nextForm,
+                          enabled
+                            ? 'Stampa e scarico report nell’App Dipendenti attivati.'
+                            : 'Stampa e scarico report nell’App Dipendenti disattivati.'
+                        );
+                      }}
+                      className="w-5 h-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                    />
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        modulesForm.employeePrintEnabled
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-[#332D27] dark:text-[#B8B0A6]'
+                      }`}
+                    >
+                      {modulesForm.employeePrintEnabled ? 'ATTIVATO' : 'DISATTIVATO'}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 flex items-center justify-end">
+            <button
+              type="submit"
+              disabled={savingModules}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-bold text-white bg-slate-900 dark:bg-[#D63F34] rounded-lg hover:bg-slate-800 dark:hover:bg-[#b53228] disabled:opacity-50 transition-colors"
+            >
+              <Save className="w-4 h-4" />
+              {savingModules ? 'Salvataggio...' : 'Salva Impostazioni Moduli'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6 bg-[#F7F7F5] dark:bg-[#141210]">
       {/* Superadmin Header */}
@@ -513,14 +1458,31 @@ export function SuperadminMasterDashboard({
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreate}
-          className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Registra Nuova Azienda
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {sortedCompanies.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const target =
+                  sortedCompanies.find((c) => c.id === selectedFilterCompanyId) ||
+                  sortedCompanies[0];
+                if (target) openCompanyModules(target);
+              }}
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl hover:bg-[#ECECE9] dark:hover:bg-[#26221E] transition-colors whitespace-nowrap shrink-0"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              Moduli e Form Aziende
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openCreate}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Registra Nuova Azienda
+          </button>
+        </div>
       </div>
 
       {banner && (
@@ -749,6 +1711,15 @@ export function SuperadminMasterDashboard({
                             </button>
                             <button
                               type="button"
+                              onClick={() => openCompanyModules(comp)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950/60"
+                              title="Configura moduli e visibilità Backend per questa azienda"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                              <span>Moduli</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => void handleToggleStatus(comp)}
                               className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
                                 comp.status === 'active'
@@ -901,6 +1872,15 @@ export function SuperadminMasterDashboard({
                       >
                         <LogIn className="w-3.5 h-3.5" />
                         <span>Entra nel Backend</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCompanyModules(comp)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-800 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-950/60"
+                        title="Configura moduli e visibilità Backend per questa azienda"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>Moduli</span>
                       </button>
                       <button
                         type="button"
