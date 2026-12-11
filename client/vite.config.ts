@@ -97,6 +97,15 @@ export default defineConfig(() => {
       outDir: path.resolve(rootDir, 'dist'),
       emptyOutDir: true,
     },
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(
+        process.env.VITE_SUPABASE_URL || 'https://ciuchziepwddufvlinqx.supabase.co'
+      ),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(
+        process.env.VITE_SUPABASE_ANON_KEY ||
+          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNpdWNoemllcHdkZHVmdmxpbnF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4MzI3MjksImV4cCI6MjExMjQwODcyOX0.-SgeTM0cWsJR-QGT46NcNoxux-0DgQM8TVSUMyhi9p4'
+      ),
+    },
     server: {
       host: '0.0.0.0',
       port: 3000,
