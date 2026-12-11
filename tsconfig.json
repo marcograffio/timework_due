@@ -18,7 +18,7 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
-        "./*"
+        "./client/*"
       ]
     },
     "strict": true,
@@ -27,5 +27,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
+  "include": ["client/src/**/*.ts", "client/src/**/*.tsx", "server/**/*.ts", "shared/**/*.ts", "server.ts"],
   "exclude": ["dist"]
 }

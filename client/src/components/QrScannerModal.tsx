@@ -1,0 +1,1090 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Camera,
+  Loader2,
+  Lock,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type { Employee, GeoStatus, PunchSource, PunchType, Terminal } from '../types';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import {
+  calculateDistanceMeters,
+  DEFAULT_GEOFENCE_METERS,
+  requestBrowserPosition,
+} from '../utils/geo';
+import { getAnchoredNow, syncServerTime, type AnchoredClockSnapshot } from '../utils/offlineQueue';
+import {
+  cacheSyncedTerminals,
+  getCachedEmployeeTotpSeed,
+  getCachedTerminals,
+  resolveEffectiveTotpSeed,
+  TOTP_PERIOD_SECONDS,
+  verifyTotpLocal,
+} from '../utils/totp';
+
+const GPS_RANDOM_CODE_TTL_SECONDS = 180;
+
+function generateCryptoRandom6Digits(): string {
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    const buf = new Uint32Array(1);
+    window.crypto.getRandomValues(buf);
+    return String(100000 + (buf[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+export interface PunchGeoMetadata {
+  geoStatus: GeoStatus;
+  latitude?: number;
+  longitude?: number;
+  distanceMeters?: number;
+}
+
+export interface VerifiedPunchPayload {
+  terminal: Terminal;
+  source: PunchSource;
+  note: string;
+  geo: PunchGeoMetadata;
+  totpCode: string;
+  totpSeed: string;
+  totpStep: number;
+  totpRequired: boolean;
+  anchoredClock: AnchoredClockSnapshot;
+  isMockGps: boolean;
+}
+
+interface QrScannerModalProps {
+  open: boolean;
+  nextPunchType: PunchType;
+  terminals: Terminal[];
+  allTerminals?: Terminal[];
+  employee?: Employee | null;
+  totpCheckEnabled?: boolean;
+  gpsRandomCodeEnabled?: boolean;
+  onClose: () => void;
+  onScanSuccess: (payload: VerifiedPunchPayload) => Promise<void>;
+}
+
+interface VerifiedGpsSnapshot {
+  geo: PunchGeoMetadata;
+  accuracy: number;
+  verifiedAtMs: number;
+}
+
+export function QrScannerModal({
+  open,
+  nextPunchType,
+  terminals,
+  allTerminals,
+  employee = null,
+  totpCheckEnabled = false,
+  gpsRandomCodeEnabled = false,
+  onClose,
+  onScanSuccess,
+}: QrScannerModalProps) {
+  const rawId = useId().replace(/:/g, '');
+  const readerId = `qr_reader_${rawId}`;
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const gpsCheckSeqRef = useRef(0);
+
+  useBodyScrollLock(open);
+
+  const [step, setStep] = useState<'scan' | 'totp'>('scan');
+  const [selectedTerminal, setSelectedTerminal] = useState<Terminal | null>(null);
+  const [detectedSource, setDetectedSource] = useState<PunchSource>('qr_camera');
+
+  const [cameraError, setCameraError] = useState<string>('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [validationError, setValidationError] = useState('');
+  const [totpExpiredNotice, setTotpExpiredNotice] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  // GPS + QR gated automatic random verification code state
+  const [gpsPresenceChecking, setGpsPresenceChecking] = useState(false);
+  const [gpsPresenceError, setGpsPresenceError] = useState('');
+  const [generatedRandomCode, setGeneratedRandomCode] = useState('');
+  const [gpsCodeExpiresAtMs, setGpsCodeExpiresAtMs] = useState(0);
+  const [gpsCountdownSec, setGpsCountdownSec] = useState(0);
+  const [verifiedGpsSnapshot, setVerifiedGpsSnapshot] = useState<VerifiedGpsSnapshot | null>(
+    null
+  );
+
+  const requireDisplayTotp = Boolean(totpCheckEnabled);
+  const requireGpsRandomCode = !requireDisplayTotp && Boolean(gpsRandomCodeEnabled);
+
+  // Merge live terminals with cached offline terminals so QR scanning works offline too
+  const activeTerminals = (() => {
+    const live = terminals.filter((t) => t.active);
+    if (live.length > 0) return live;
+    return getCachedTerminals().filter((t) => t.active);
+  })();
+
+  useEffect(() => {
+    const live = terminals.filter((t) => t.active);
+    if (live.length > 0) {
+      cacheSyncedTerminals(live);
+    }
+  }, [terminals]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const resetGpsRandomState = useCallback(() => {
+    gpsCheckSeqRef.current += 1;
+    setGpsPresenceChecking(false);
+    setGpsPresenceError('');
+    setGeneratedRandomCode('');
+    setGpsCodeExpiresAtMs(0);
+    setGpsCountdownSec(0);
+    setVerifiedGpsSnapshot(null);
+  }, []);
+
+  const verifyPhysicalPresenceAndIssueCode = useCallback(
+    async (terminal: Terminal) => {
+      const seq = ++gpsCheckSeqRef.current;
+      setGpsPresenceChecking(true);
+      setGpsPresenceError('');
+      setValidationError('');
+      setGeneratedRandomCode('');
+      setGpsCodeExpiresAtMs(0);
+      setGpsCountdownSec(0);
+      setVerifiedGpsSnapshot(null);
+      setTotpCode('');
+
+      try {
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          await syncServerTime();
+        }
+        const anchored = getAnchoredNow();
+        const currentCoords = await requestBrowserPosition(anchored.anchoredNowMs);
+
+        if (seq !== gpsCheckSeqRef.current) return;
+
+        if (currentCoords.isMockDetected) {
+          throw new Error(
+            currentCoords.mockReason ||
+              'Rilevata posizione GPS simulata (Fake/Mock GPS): codice di presenza non generato.'
+          );
+        }
+
+        const hasTerminalCoords =
+          typeof terminal.latitude === 'number' &&
+          typeof terminal.longitude === 'number' &&
+          (terminal.latitude !== 0 || terminal.longitude !== 0);
+
+        const dist = hasTerminalCoords
+          ? calculateDistanceMeters(
+              currentCoords.latitude,
+              currentCoords.longitude,
+              terminal.latitude!,
+              terminal.longitude!
+            )
+          : undefined;
+
+        if (terminal.geoEnabled) {
+          const maxRadius = terminal.radiusMeters ?? DEFAULT_GEOFENCE_METERS;
+          const effectiveDist =
+            typeof dist === 'number'
+              ? dist
+              : calculateDistanceMeters(
+                  currentCoords.latitude,
+                  currentCoords.longitude,
+                  terminal.latitude ?? 0,
+                  terminal.longitude ?? 0
+                );
+          if (effectiveDist > maxRadius) {
+            throw new Error(
+              `Presenza fisica non rilevata nella zona timbratura: ti trovi a ${effectiveDist} m dalla sede "${terminal.name}" (raggio massimo consentito: ${maxRadius} m).`
+            );
+          }
+        }
+
+        // Code is ONLY generated after BOTH valid QR terminal resolution AND real non-mock GPS verification
+        const randomCode = generateCryptoRandom6Digits();
+        const nowMs = Date.now();
+        setVerifiedGpsSnapshot({
+          geo: {
+            geoStatus: 'verified',
+            latitude: currentCoords.latitude,
+            longitude: currentCoords.longitude,
+            ...(typeof dist === 'number' ? { distanceMeters: dist } : {}),
+          },
+          accuracy: currentCoords.accuracy,
+          verifiedAtMs: nowMs,
+        });
+        setGeneratedRandomCode(randomCode);
+        setGpsCodeExpiresAtMs(nowMs + GPS_RANDOM_CODE_TTL_SECONDS * 1000);
+        setGpsCountdownSec(GPS_RANDOM_CODE_TTL_SECONDS);
+      } catch (err) {
+        if (seq !== gpsCheckSeqRef.current) return;
+        setGeneratedRandomCode('');
+        setVerifiedGpsSnapshot(null);
+        setGpsCodeExpiresAtMs(0);
+        setGpsCountdownSec(0);
+        setGpsPresenceError(
+          err instanceof Error
+            ? err.message
+            : 'Impossibile rilevare la presenza fisica via GPS per generare il codice.'
+        );
+      } finally {
+        if (seq === gpsCheckSeqRef.current) {
+          setGpsPresenceChecking(false);
+        }
+      }
+    },
+    []
+  );
+
+  const findTerminalInList = (
+    list: Terminal[],
+    decodedText: string
+  ): Terminal | null => {
+    const trimmed = decodedText.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('PRESENZA_QR:')) {
+      const parts = trimmed.split(':');
+      const tid = (parts[1] ?? '').trim();
+      const secret = (parts[2] ?? '').trim();
+      const exact = list.find(
+        (t) =>
+          t.id === tid &&
+          t.qrSecret.trim().toLowerCase() === secret.toLowerCase()
+      );
+      if (exact) return exact;
+      if (secret.length >= 8) {
+        return (
+          list.find(
+            (t) => t.qrSecret.trim().toLowerCase() === secret.toLowerCase()
+          ) ?? null
+        );
+      }
+      return null;
+    }
+    return (
+      list.find(
+        (t) => t.qrSecret.trim().toLowerCase() === trimmed.toLowerCase()
+      ) ?? null
+    );
+  };
+
+  const resolveTerminalFromPayload = (
+    decodedText: string
+  ): { terminal: Terminal | null; error?: string } => {
+    const scopedMatch = findTerminalInList(activeTerminals, decodedText);
+    if (scopedMatch) {
+      return { terminal: scopedMatch };
+    }
+
+    const fallbackPool = [
+      ...(allTerminals ?? []),
+      ...terminals,
+      ...getCachedTerminals(),
+    ];
+    const anyMatch = findTerminalInList(fallbackPool, decodedText);
+    if (anyMatch) {
+      if (!anyMatch.active) {
+        return {
+          terminal: null,
+          error: `Il terminale "${anyMatch.name}" risulta disattivato nel pannello aziendale. Chiedi all'amministratore di attivarlo.`,
+        };
+      }
+      const empCompId = employee?.companyId;
+      const termCompId = anyMatch.companyId;
+      const isCompatible =
+        !termCompId ||
+        termCompId === 'main' ||
+        !empCompId ||
+        empCompId === 'main' ||
+        termCompId === empCompId;
+      if (isCompatible) {
+        return { terminal: anyMatch };
+      }
+      return {
+        terminal: null,
+        error: `Il terminale "${anyMatch.name}" appartiene a un'altra azienda.`,
+      };
+    }
+
+    return {
+      terminal: null,
+      error:
+        'QR Code non riconosciuto o terminale disattivato. Verifica nel pannello "Terminali QR" che il terminale sia attivo.',
+    };
+  };
+
+  const stopCamera = async () => {
+    const inst = scannerRef.current;
+    if (inst) {
+      try {
+        if (inst.isScanning) {
+          await inst.stop();
+        }
+        inst.clear();
+      } catch {
+        // ignore cleanup errors
+      }
+      scannerRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  const startCamera = async () => {
+    setCameraError('');
+    setValidationError('');
+    await stopCamera();
+
+    try {
+      const html5Qr = new Html5Qrcode(readerId);
+      scannerRef.current = html5Qr;
+      await html5Qr.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          void handleQrResolved(decodedText, 'qr_camera');
+        },
+        () => {
+          // frame scan miss
+        }
+      );
+      setCameraActive(true);
+    } catch (err) {
+      setCameraActive(false);
+      setCameraError(
+        'Fotocamera non disponibile o permesso negato. Verifica i permessi della fotocamera nel browser e riprova.'
+      );
+      console.warn('Camera start warning:', err);
+    }
+  };
+
+  /**
+   * Step 1 completion: static QR unlocks Step 2.
+   * No punch is allowed from QR alone.
+   */
+  const handleQrResolved = async (text: string, source: PunchSource) => {
+    if (submitting) return;
+    setValidationError('');
+    setTotpExpiredNotice(false);
+    resetGpsRandomState();
+    const { terminal, error } = resolveTerminalFromPayload(text);
+    if (!terminal) {
+      setValidationError(
+        error || 'QR Code o codice terminale non riconosciuto o disattivato.'
+      );
+      return;
+    }
+
+    await stopCamera();
+    setSelectedTerminal(terminal);
+    setDetectedSource(source);
+    setTotpCode('');
+    setStep('totp');
+  };
+
+  useEffect(() => {
+    if (!open) {
+      void stopCamera();
+      setStep('scan');
+      setSelectedTerminal(null);
+      setTotpCode('');
+      setNote('');
+      setValidationError('');
+      setCameraError('');
+      setTotpExpiredNotice(false);
+      resetGpsRandomState();
+      return;
+    }
+    if (step === 'scan') {
+      const timer = setTimeout(() => {
+        void startCamera();
+      }, 150);
+      return () => {
+        clearTimeout(timer);
+        void stopCamera();
+      };
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, step]);
+
+  // Trigger physical GPS verification & random code generation ONLY when entering Step 2 after QR scan
+  useEffect(() => {
+    if (!open || step !== 'totp' || !selectedTerminal || !requireGpsRandomCode) {
+      return;
+    }
+    void verifyPhysicalPresenceAndIssueCode(selectedTerminal);
+    return () => {
+      gpsCheckSeqRef.current += 1;
+    };
+  }, [
+    open,
+    step,
+    selectedTerminal,
+    requireGpsRandomCode,
+    verifyPhysicalPresenceAndIssueCode,
+  ]);
+
+  // Live countdown timer for GPS-generated random verification code
+  useEffect(() => {
+    if (
+      !open ||
+      step !== 'totp' ||
+      !requireGpsRandomCode ||
+      !generatedRandomCode ||
+      gpsCodeExpiresAtMs <= 0
+    ) {
+      return;
+    }
+
+    const tick = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((gpsCodeExpiresAtMs - Date.now()) / 1000)
+      );
+      setGpsCountdownSec(remaining);
+      if (remaining === 0) {
+        setGeneratedRandomCode('');
+        setVerifiedGpsSnapshot(null);
+        setGpsPresenceError(
+          'Codice random di presenza scaduto. Rileva nuovamente il GPS per generare un nuovo codice.'
+        );
+      }
+    };
+
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [open, step, requireGpsRandomCode, generatedRandomCode, gpsCodeExpiresAtMs]);
+
+
+
+  /**
+   * Step 2 submission:
+   * Mode A (requireDisplayTotp): Verify 6-digit Display Sede TOTP + live GPS + geofence
+   * Mode B (requireGpsRandomCode): Require prior QR + physical GPS verification, verify typed random code matches, confirm anchored punch
+   * Mode C (both disabled): Verify live GPS + geofence directly
+   */
+  const handleConfirmTotpAndPunch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTerminal || submitting) return;
+
+    const cleanedCode =
+      requireDisplayTotp || requireGpsRandomCode
+        ? totpCode.replace(/\D/g, '').slice(0, 6)
+        : '';
+
+    if (requireDisplayTotp && cleanedCode.length !== 6) {
+      setValidationError('Inserisci tutte le 6 cifre del codice di verifica.');
+      setTotpExpiredNotice(false);
+      return;
+    }
+
+    if (requireGpsRandomCode) {
+      if (!generatedRandomCode || !verifiedGpsSnapshot) {
+        setValidationError(
+          gpsPresenceError ||
+            'Il codice random non è stato generato perché la presenza GPS non è stata ancora rilevata.'
+        );
+        return;
+      }
+      if (gpsCodeExpiresAtMs > 0 && Date.now() > gpsCodeExpiresAtMs) {
+        setGeneratedRandomCode('');
+        setVerifiedGpsSnapshot(null);
+        setValidationError(
+          'Codice random di presenza scaduto. Rileva nuovamente la presenza GPS.'
+        );
+        return;
+      }
+      if (cleanedCode.length !== 6) {
+        setValidationError(
+          'Inserisci tutte le 6 cifre del codice random mostrato sul terminale.'
+        );
+        return;
+      }
+      if (cleanedCode !== generatedRandomCode) {
+        setValidationError(
+          'Codice random errato. Inserisci esattamente le 6 cifre generate dopo il rilevamento GPS.'
+        );
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    setValidationError('');
+    setTotpExpiredNotice(false);
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        await syncServerTime();
+      }
+      const anchored = getAnchoredNow();
+
+      let effectiveSeed = '';
+      let totpStep = 0;
+      if (requireDisplayTotp) {
+        const cachedEmpSeed = employee?.id ? getCachedEmployeeTotpSeed(employee.id) : undefined;
+        effectiveSeed = resolveEffectiveTotpSeed(
+          selectedTerminal,
+          employee?.totpSeed ? employee : cachedEmpSeed ? { totpSeed: cachedEmpSeed } : null
+        );
+
+        const totpResult = await verifyTotpLocal(
+          effectiveSeed,
+          cleanedCode,
+          anchored.anchoredNowMs
+        );
+
+        if (totpResult.status === 'expired') {
+          setTotpExpiredNotice(true);
+          setValidationError(
+            isOnline
+              ? `Il codice a 6 cifre è scaduto (validità ${TOTP_PERIOD_SECONDS} secondi). Inserisci il nuovo codice aggiornato sul display aziendale.`
+              : 'Il codice a 6 cifre risulta scaduto rispetto all’orologio di riferimento. Inserisci il codice aggiornato oppure riprova appena torni online.'
+          );
+          setSubmitting(false);
+          return;
+        }
+
+        if (totpResult.status === 'invalid') {
+          setValidationError(
+            'Codice di verifica a 6 cifre errato. Controlla il codice sul terminale e riprova.'
+          );
+          setSubmitting(false);
+          return;
+        }
+
+        totpStep = totpResult.step;
+      }
+
+      let geoMeta: PunchGeoMetadata;
+      if (requireGpsRandomCode && verifiedGpsSnapshot) {
+        geoMeta = verifiedGpsSnapshot.geo;
+      } else {
+        geoMeta = {
+          geoStatus: selectedTerminal.geoEnabled ? 'unavailable' : 'not_required',
+        };
+
+        try {
+          const currentCoords = await requestBrowserPosition(anchored.anchoredNowMs);
+
+          if (currentCoords.isMockDetected) {
+            setValidationError(
+              `Timbratura bloccata per sicurezza: ${
+                currentCoords.mockReason ||
+                'rilevata posizione GPS simulata (Fake/Mock GPS).'
+              }`
+            );
+            setSubmitting(false);
+            return;
+          }
+
+          const hasTerminalCoords =
+            typeof selectedTerminal.latitude === 'number' &&
+            typeof selectedTerminal.longitude === 'number' &&
+            (selectedTerminal.latitude !== 0 || selectedTerminal.longitude !== 0);
+
+          if (selectedTerminal.geoEnabled) {
+            const targetLat = selectedTerminal.latitude ?? 0;
+            const targetLng = selectedTerminal.longitude ?? 0;
+            const maxRadius = selectedTerminal.radiusMeters ?? DEFAULT_GEOFENCE_METERS;
+            const dist = calculateDistanceMeters(
+              currentCoords.latitude,
+              currentCoords.longitude,
+              targetLat,
+              targetLng
+            );
+
+            if (dist > maxRadius) {
+              setValidationError(
+                `Timbratura bloccata: ti trovi a ${dist} m dalla sede "${selectedTerminal.name}" (geofence massimo consentito: ${maxRadius} m).`
+              );
+              setSubmitting(false);
+              return;
+            }
+
+            geoMeta = {
+              geoStatus: 'verified',
+              latitude: currentCoords.latitude,
+              longitude: currentCoords.longitude,
+              distanceMeters: dist,
+            };
+          } else {
+            const dist = hasTerminalCoords
+              ? calculateDistanceMeters(
+                  currentCoords.latitude,
+                  currentCoords.longitude,
+                  selectedTerminal.latitude!,
+                  selectedTerminal.longitude!
+                )
+              : undefined;
+            geoMeta = {
+              geoStatus: 'not_required',
+              latitude: currentCoords.latitude,
+              longitude: currentCoords.longitude,
+              ...(typeof dist === 'number' ? { distanceMeters: dist } : {}),
+            };
+          }
+        } catch (geoErr) {
+          if (selectedTerminal.geoEnabled) {
+            setValidationError(
+              geoErr instanceof Error
+                ? geoErr.message
+                : `Il terminale "${selectedTerminal.name}" richiede il GPS attivo nell’istante della timbratura.`
+            );
+            setSubmitting(false);
+            return;
+          }
+        }
+      }
+
+      await onScanSuccess({
+        terminal: selectedTerminal,
+        source: detectedSource,
+        note: note.trim(),
+        geo: geoMeta,
+        totpCode: requireDisplayTotp ? cleanedCode : '',
+        totpSeed: effectiveSeed,
+        totpStep,
+        totpRequired: requireDisplayTotp,
+        anchoredClock: anchored,
+        isMockGps: false,
+      });
+
+      setTotpCode('');
+      setNote('');
+      setSelectedTerminal(null);
+      resetGpsRandomState();
+      setStep('scan');
+    } catch (err) {
+      setValidationError(
+        err instanceof Error ? err.message : 'Errore durante la conferma della timbratura.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const isSubmitDisabled =
+    submitting ||
+    (requireDisplayTotp && totpCode.length !== 6) ||
+    (requireGpsRandomCode &&
+      (gpsPresenceChecking ||
+        !generatedRandomCode ||
+        !verifiedGpsSnapshot ||
+        totpCode.length !== 6));
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overscroll-contain"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="qr-modal-title"
+    >
+      <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain shadow-lg pb-safe">
+        <div className="sm:hidden w-10 h-1.5 bg-[#E4E2DD] dark:bg-[#332D27] rounded-full mx-auto mt-3" />
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 gap-2 border-b border-[#E4E2DD] dark:border-[#332D27]">
+          <div className="min-w-0">
+            <h3 id="qr-modal-title" className="text-sm sm:text-base font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+              {nextPunchType === 'IN'
+                ? requireDisplayTotp
+                  ? 'Timbratura Entrata · QR + Display Sede'
+                  : 'Timbratura Entrata · Scansione QR'
+                : requireDisplayTotp
+                  ? 'Timbratura Uscita · QR + Display Sede'
+                  : 'Timbratura Uscita · Scansione QR'}
+            </h3>
+            <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
+              {step === 'scan'
+                ? 'Inquadra il QR Code fisso della sede con la fotocamera'
+                : requireDisplayTotp
+                  ? 'Passaggio 2 di 2: inserisci il codice TOTP a 6 cifre e conferma'
+                  : requireGpsRandomCode
+                    ? 'Passaggio 2 di 2: rileva GPS e inserisci il codice random generato'
+                    : 'Passaggio 2 di 2: verifica sede GPS e conferma la timbratura'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE] rounded-xl hover:bg-[#F7F7F5] dark:hover:bg-[#26221E] transition-colors"
+            aria-label="Chiudi scanner"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-4 max-h-[82dvh] overflow-y-auto">
+          {/* GDPR + Point-in-time GPS & Connectivity Strip */}
+          <div className="rounded-xl border border-[#E4E2DD] dark:border-[#332D27] bg-[#F7F7F5] dark:bg-[#26221E] px-3.5 py-2.5 text-xs space-y-1">
+            <div className="flex items-center justify-between gap-2 font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+              <span className="inline-flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-[#D63F34] shrink-0" />
+                GPS letto solo alla timbratura (GDPR / Statuto Lavoratori)
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
+                  isOnline ? 'text-emerald-700 dark:text-emerald-400' : 'text-[#B57B00] dark:text-[#E6A100]'
+                }`}
+              >
+                {isOnline ? (
+                  <>
+                    <Wifi className="w-3.5 h-3.5" /> Online
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5" /> Offline
+                  </>
+                )}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+              Nessun tracciamento continuo in background: la posizione viene rilevata
+              esclusivamente al momento della timbratura con controllo anti-fake GPS e geofence.
+            </p>
+          </div>
+
+          {step === 'scan' ? (
+            <>
+              <div className="relative rounded-2xl border border-[#E4E2DD] dark:border-[#332D27] bg-[#2D251F] overflow-hidden min-h-[220px] flex items-center justify-center">
+                <div id={readerId} className="w-full" />
+                {!cameraActive && !cameraError && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[#E5E5E4] text-xs">
+                    <Camera className="w-6 h-6" />
+                    <span>Attivazione fotocamera in corso...</span>
+                  </div>
+                )}
+              </div>
+
+              {cameraError && (
+                <div className="text-xs text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/40 rounded-xl p-3 flex items-start justify-between gap-3">
+                  <span>{cameraError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void startCamera()}
+                    className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] underline whitespace-nowrap shrink-0"
+                  >
+                    Riprova
+                  </button>
+                </div>
+              )}
+
+              {validationError && (
+                <div className="text-xs text-[#9E261E] dark:text-[#FFB4AC] bg-[#D63F34]/10 border border-[#D63F34]/30 rounded-xl p-3 font-medium">
+                  {validationError}
+                </div>
+              )}
+            </>
+          ) : (
+            <form onSubmit={handleConfirmTotpAndPunch} className="space-y-4">
+              {selectedTerminal && (
+                <div className="rounded-xl border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#26221E] p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B635B] dark:text-[#B8B0A6]">
+                      Punto di accesso rilevato
+                    </div>
+                    <div className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE] truncate">
+                      {selectedTerminal.name}
+                    </div>
+                    <div className="text-xs text-[#6B635B] dark:text-[#B8B0A6] truncate">
+                      {selectedTerminal.location} ·{' '}
+                      {selectedTerminal.geoEnabled
+                        ? `Geofence ${selectedTerminal.radiusMeters ?? DEFAULT_GEOFENCE_METERS} m`
+                        : 'Controllo anti-fake GPS attivo'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTerminal(null);
+                      setTotpCode('');
+                      setValidationError('');
+                      setTotpExpiredNotice(false);
+                      resetGpsRandomState();
+                      setStep('scan');
+                    }}
+                    className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] bg-[#F7F7F5] dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg hover:bg-[#ECECE9] dark:hover:bg-[#332D27] shrink-0"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Cambia QR
+                  </button>
+                </div>
+              )}
+
+              {requireDisplayTotp ? (
+                <div className="rounded-2xl border border-[#E6A100]/50 bg-[#E6A100]/10 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#2D251F] dark:text-[#F5F3EE]">
+                    <Lock className="w-4 h-4 text-[#D63F34] shrink-0" />
+                    <span>Codice Display Sede a 6 cifre (validità {TOTP_PERIOD_SECONDS}s)</span>
+                  </div>
+                  <p className="text-xs text-[#5C4100] dark:text-[#F8D477] leading-relaxed">
+                    Il QR fisso da solo non consente la timbratura. Digita manualmente
+                    (copia-incolla disabilitato) il codice a 6 cifre mostrato sul display della sede.
+                  </p>
+                  <input
+                    id="totp-code-input"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    maxLength={6}
+                    autoFocus
+                    required
+                    value={totpCode}
+                    onPaste={(e) => {
+                      e.preventDefault();
+                      setTotpExpiredNotice(false);
+                      setValidationError(
+                        'Incolla disabilitato per sicurezza: digita manualmente le 6 cifre lette sul Display Sede.'
+                      );
+                    }}
+                    onDrop={(e) => e.preventDefault()}
+                    onCopy={(e) => e.preventDefault()}
+                    onCut={(e) => e.preventDefault()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onChange={(e) => {
+                      const inputType =
+                        'inputType' in e.nativeEvent
+                          ? String((e.nativeEvent as InputEvent).inputType)
+                          : '';
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      if (
+                        inputType === 'insertFromPaste' ||
+                        inputType === 'insertFromDrop'
+                      ) {
+                        setTotpExpiredNotice(false);
+                        setValidationError(
+                          'Incolla disabilitato per sicurezza: digita manualmente le 6 cifre lette sul Display Sede.'
+                        );
+                        return;
+                      }
+                      setTotpCode(digits);
+                      if (validationError) setValidationError('');
+                    }}
+                    placeholder="000000"
+                    className="w-full min-h-[54px] px-4 py-2 text-center text-2xl font-bold font-mono tracking-[0.45em] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
+                  />
+                </div>
+              ) : requireGpsRandomCode ? (
+                <div className="space-y-3">
+                  {gpsPresenceChecking ? (
+                    <div className="rounded-2xl border border-[#E6A100]/45 bg-[#E6A100]/10 p-4 flex items-center gap-3 text-xs text-[#2D251F] dark:text-[#F5F3EE]">
+                      <Loader2 className="w-5 h-5 text-[#D63F34] animate-spin shrink-0" />
+                      <div>
+                        <div className="font-bold">
+                          Rilevamento presenza fisica in corso (QR + GPS)...
+                        </div>
+                        <div className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6] mt-0.5">
+                          Il codice random viene generato solo se il GPS conferma la presenza reale in sede.
+                        </div>
+                      </div>
+                    </div>
+                  ) : generatedRandomCode && verifiedGpsSnapshot ? (
+                    <div className="rounded-2xl border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-300">
+                          <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                          <span>Presenza in loco rilevata (QR + GPS)</span>
+                        </div>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-600/15 text-emerald-900 dark:text-emerald-300 tabular-nums">
+                          {typeof verifiedGpsSnapshot.geo.distanceMeters === 'number'
+                            ? `Distanza ${verifiedGpsSnapshot.geo.distanceMeters} m`
+                            : `GPS ±${verifiedGpsSnapshot.accuracy} m`}
+                        </span>
+                      </div>
+
+                      <div className="rounded-xl bg-[#2D251F] dark:bg-[#141210] text-white p-3.5 text-center space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#E6A100]">
+                          Codice Random Terminale · Valido {gpsCountdownSec}s
+                        </div>
+                        <div
+                          draggable={false}
+                          onCopy={(e) => e.preventDefault()}
+                          onCut={(e) => e.preventDefault()}
+                          onContextMenu={(e) => e.preventDefault()}
+                          onDragStart={(e) => e.preventDefault()}
+                          className="font-mono text-3xl sm:text-4xl font-bold tracking-[0.35em] tabular-nums text-white select-none cursor-default"
+                        >
+                          {generatedRandomCode}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px] text-[#B8B0A6]">
+                          <span>Generato da QR + GPS reale</span>
+                          {selectedTerminal && (
+                            <button
+                              type="button"
+                              onClick={() => void verifyPhysicalPresenceAndIssueCode(selectedTerminal)}
+                              className="inline-flex items-center gap-1 font-semibold text-[#F8D477] hover:underline whitespace-nowrap"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              Rigenera
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="gps-random-code-input"
+                          className="block text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE]"
+                        >
+                          Inserisci qui il codice random per confermare la presenza in loco:
+                        </label>
+                        <input
+                          id="gps-random-code-input"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          maxLength={6}
+                          autoFocus
+                          required
+                          value={totpCode}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            setValidationError(
+                              'Incolla disabilitato: digita le 6 cifre del codice random mostrato sopra.'
+                            );
+                          }}
+                          onDrop={(e) => e.preventDefault()}
+                          onCopy={(e) => e.preventDefault()}
+                          onCut={(e) => e.preventDefault()}
+                          onContextMenu={(e) => e.preventDefault()}
+                          onChange={(e) => {
+                            const inputType =
+                              'inputType' in e.nativeEvent
+                                ? String((e.nativeEvent as InputEvent).inputType)
+                                : '';
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                            if (
+                              inputType === 'insertFromPaste' ||
+                              inputType === 'insertFromDrop'
+                            ) {
+                              setValidationError(
+                                'Incolla disabilitato: digita le 6 cifre del codice random mostrato sopra.'
+                              );
+                              return;
+                            }
+                            setTotpCode(digits);
+                            if (validationError) setValidationError('');
+                          }}
+                          placeholder="000000"
+                          className="w-full min-h-[54px] px-4 py-2 text-center text-2xl font-bold font-mono tracking-[0.45em] bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-[#D63F34]/35 bg-[#D63F34]/10 p-4 space-y-3">
+                      <div className="flex items-start gap-2.5 text-xs text-[#9E261E] dark:text-[#FFB4AC]">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <div className="font-bold">
+                            Codice random non generato: presenza GPS non rilevata
+                          </div>
+                          <p className="leading-relaxed">
+                            {gpsPresenceError ||
+                              'Senza posizione GPS reale valida (e dentro il raggio della sede se attivo), l’app non può produrre il codice random di timbratura.'}
+                          </p>
+                        </div>
+                      </div>
+                      {selectedTerminal && (
+                        <button
+                          type="button"
+                          onClick={() => void verifyPhysicalPresenceAndIssueCode(selectedTerminal)}
+                          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2D251F] dark:bg-[#D63F34] rounded-xl hover:opacity-90 transition-opacity"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Riprova rilevamento GPS e genera codice
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    Controllo numerico a 6 cifre disattivato dall’azienda · Conferma diretta con scansione QR e verifica GPS.
+                  </span>
+                </div>
+              )}
+
+              {validationError && (
+                <div
+                  role="alert"
+                  className={`text-xs rounded-xl p-3 font-medium flex items-start gap-2 border ${
+                    totpExpiredNotice
+                      ? 'bg-[#E6A100]/15 border-[#E6A100]/50 text-[#5C4100] dark:text-[#F8D477]'
+                      : 'bg-[#D63F34]/10 border-[#D63F34]/30 text-[#9E261E] dark:text-[#FFB4AC]'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{validationError}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="punch-note"
+                  className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1"
+                >
+                  Nota opzionale (es. trasferta, pausa, cambio turno)
+                </label>
+                <input
+                  id="punch-note"
+                  type="text"
+                  maxLength={200}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Aggiungi eventuale nota..."
+                  className="w-full min-h-[44px] px-3 py-2 text-base sm:text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitDisabled}
+                className="w-full min-h-[50px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#D63F34] rounded-xl hover:bg-[#BC3329] disabled:opacity-50 transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {submitting
+                  ? 'Registrazione timbratura in corso...'
+                  : nextPunchType === 'IN'
+                    ? requireGpsRandomCode
+                      ? 'Conferma Codice ed Entrata'
+                      : 'Verifica GPS e Conferma Entrata'
+                    : requireGpsRandomCode
+                      ? 'Conferma Codice ed Uscita'
+                      : 'Verifica GPS e Conferma Uscita'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
