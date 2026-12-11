@@ -12,7 +12,8 @@
     "build": "vite build --config client/vite.config.ts",
     "preview": "vite preview --config client/vite.config.ts",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc -p client/tsconfig.json --noEmit && tsc -p server/tsconfig.json --noEmit"
+    "lint": "tsc -p client/tsconfig.json --noEmit && tsc -p server/tsconfig.json --noEmit",
+    "test": "npm run lint"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -43,7 +44,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "concurrently": "^10.1.0",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
