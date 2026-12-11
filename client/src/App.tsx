@@ -77,7 +77,7 @@ import {
   updateEmployeeFields,
 } from './services/backendService';
 import { fetchAllCompaniesFull, saveCompanyTenant } from './services/companyService';
-import { supabase } from './supabaseClient';
+import { isSupabaseConfigured, supabase } from './supabaseClient';
 import type {
   AttendanceLog,
   CompanySettings,
@@ -727,6 +727,13 @@ function AppContent() {
     let active = true;
 
     const initAuth = async () => {
+      if (!isSupabaseConfigured) {
+        setAuthError(
+          'Configurazione Supabase mancante: imposta VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY nelle Environment Variables del tuo pannello di hosting (es. Cloudflare Pages).'
+        );
+        setAuthReady(true);
+        return;
+      }
       try {
         const { data, error } = await supabase.auth.getSession();
         if (!active) return;
