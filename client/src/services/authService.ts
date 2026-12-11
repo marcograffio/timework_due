@@ -8,7 +8,6 @@ export const BOOTSTRAP_SUPERADMIN_EMAIL = 'marcomadison@gmail.com';
 export const BOOTSTRAP_SUPERADMIN_EMAILS = [
   'marcomadison@gmail.com',
   'marco.madison@gmail.com',
-  'marcocanullo@gmail.com',
 ] as const;
 
 export function isBootstrapSuperadminEmail(email: string | null | undefined): boolean {

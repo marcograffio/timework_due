@@ -119,7 +119,6 @@ export async function verifyBearerUserServer(bearerToken: string): Promise<{
 const BOOTSTRAP_SUPERADMIN_EMAILS = new Set([
   'marcomadison@gmail.com',
   'marco.madison@gmail.com',
-  'marcocanullo@gmail.com',
 ]);
 
 export interface ProvisionEmployeeInput {
