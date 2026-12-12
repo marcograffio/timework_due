@@ -87,8 +87,6 @@ export function AutoTimeInput({
     let digits = raw.replace(/\D/g, '');
     if (wasFresh && hh.length === 2 && digits.length > 2) {
       digits = extractInsertedDigit(hh, digits);
-    } else if (digits.length > 2) {
-      digits = digits.slice(-2);
     }
 
     if (!digits) {
@@ -96,25 +94,25 @@ export function AutoTimeInput({
       emit('', mm);
       return;
     }
-    // Single digit 3..9 can only represent 03..09 in 24h format -> pad & jump immediately
-    if (digits.length === 1 && Number(digits) >= 3) {
-      const padded = `0${digits}`;
-      setHh(padded);
-      emit(padded, mm);
-      mmRef.current?.focus();
-      mmRef.current?.select();
-      return;
+
+    let nextHh = '';
+    if (digits.length === 1) {
+      nextHh = digits;
+    } else if (digits.length === 2) {
+      const num = Number(digits);
+      if (num <= 23) {
+        nextHh = digits;
+      } else {
+        // E.g. user had "7" and typed "8" -> "78" (> 23), keep the newly typed "8"
+        nextHh = digits.slice(-1);
+      }
+    } else {
+      const lastTwo = digits.slice(-2);
+      nextHh = Number(lastTwo) <= 23 ? lastTwo : digits.slice(-1);
     }
-    if (digits.length === 2) {
-      const clamped = String(Math.min(23, Number(digits))).padStart(2, '0');
-      setHh(clamped);
-      emit(clamped, mm);
-      mmRef.current?.focus();
-      mmRef.current?.select();
-      return;
-    }
-    setHh(digits);
-    emit(digits, mm);
+
+    setHh(nextHh);
+    emit(nextHh, mm);
   };
 
   const handleMinuteChange = (raw: string, inputType = '') => {
@@ -130,8 +128,6 @@ export function AutoTimeInput({
     let digits = raw.replace(/\D/g, '');
     if (wasFresh && mm.length === 2 && digits.length > 2) {
       digits = extractInsertedDigit(mm, digits);
-    } else if (digits.length > 2) {
-      digits = digits.slice(-2);
     }
 
     if (!digits) {
@@ -139,20 +135,20 @@ export function AutoTimeInput({
       emit(hh, '');
       return;
     }
-    if (digits.length === 1 && Number(digits) >= 6) {
-      const padded = `0${digits}`;
-      setMm(padded);
-      emit(hh || '00', padded);
-      return;
+
+    let nextMm = '';
+    if (digits.length === 1) {
+      nextMm = digits;
+    } else if (digits.length === 2) {
+      const num = Number(digits);
+      nextMm = num <= 59 ? digits : digits.slice(-1);
+    } else {
+      const lastTwo = digits.slice(-2);
+      nextMm = Number(lastTwo) <= 59 ? lastTwo : digits.slice(-1);
     }
-    if (digits.length === 2) {
-      const clamped = String(Math.min(59, Number(digits))).padStart(2, '0');
-      setMm(clamped);
-      emit(hh || '00', clamped);
-      return;
-    }
-    setMm(digits);
-    emit(hh || '00', digits);
+
+    setMm(nextMm);
+    emit(hh || '00', nextMm);
   };
 
   const handleHourBlur = () => {
@@ -225,7 +221,7 @@ export function AutoTimeInput({
             mmRef.current?.select();
           }
         }}
-        className="w-8 bg-transparent text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
+        className="w-10 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
       />
       <span className="font-mono font-bold opacity-60 select-none">:</span>
       <input
@@ -262,7 +258,7 @@ export function AutoTimeInput({
             hhRef.current?.select();
           }
         }}
-        className="w-8 bg-transparent text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
+        className="w-10 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
       />
     </div>
   );
@@ -286,8 +282,8 @@ function parseIsoParts(iso: string): { dd: string; mm: string; yyyy: string } {
 }
 
 /**
- * Segmented date input [GG / MM / AAAA] that automatically advances from
- * day -> month -> year when digits are typed, plus an optional calendar icon picker.
+ * Segmented date input [GG / MM / AAAA] with clean keyboard editing
+ * and a reliable native calendar icon picker overlay.
  */
 export function AutoDateInput({
   value,
@@ -305,7 +301,12 @@ export function AutoDateInput({
   const ddRef = useRef<HTMLInputElement>(null);
   const mmRef = useRef<HTMLInputElement>(null);
   const yyyyRef = useRef<HTMLInputElement>(null);
-  const nativePickerRef = useRef<HTMLInputElement>(null);
+  const justFocusedDayRef = useRef(false);
+  const freshFocusDayRef = useRef(false);
+  const justFocusedMonthRef = useRef(false);
+  const freshFocusMonthRef = useRef(false);
+  const justFocusedYearRef = useRef(false);
+  const freshFocusYearRef = useRef(false);
 
   useEffect(() => {
     const parsed = parseIsoParts(value);
@@ -319,7 +320,7 @@ export function AutoDateInput({
       onChange('');
       return;
     }
-    if (nextD.length === 2 && nextM.length === 2 && nextY.length === 4) {
+    if (nextD.length >= 1 && nextM.length >= 1 && nextY.length === 4) {
       const dNum = Math.max(1, Math.min(31, Number(nextD)));
       const mNum = Math.max(1, Math.min(12, Number(nextM)));
       const yNum = Number(nextY);
@@ -336,91 +337,107 @@ export function AutoDateInput({
     }
   };
 
-  const handleDayChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 2);
+  const handleDayChange = (raw: string, inputType = '') => {
+    const wasFresh = freshFocusDayRef.current;
+    freshFocusDayRef.current = false;
+
+    if (wasFresh && inputType.startsWith('delete') && dd.length === 2) {
+      setDd('');
+      tryEmit('', mm, yyyy);
+      return;
+    }
+
+    let digits = raw.replace(/\D/g, '');
+    if (wasFresh && dd.length === 2 && digits.length > 2) {
+      digits = extractInsertedDigit(dd, digits);
+    }
+
     if (!digits) {
       setDd('');
       tryEmit('', mm, yyyy);
       return;
     }
-    if (digits.length === 1 && Number(digits) >= 4) {
-      const padded = `0${digits}`;
-      setDd(padded);
-      tryEmit(padded, mm, yyyy);
-      mmRef.current?.focus();
-      mmRef.current?.select();
-      return;
+
+    let nextD = '';
+    if (digits.length === 1) {
+      nextD = digits;
+    } else {
+      const lastTwo = digits.slice(-2);
+      const num = Number(lastTwo);
+      nextD = num >= 1 && num <= 31 ? lastTwo : digits.slice(-1);
     }
-    if (digits.length === 2) {
-      const clamped = String(Math.max(1, Math.min(31, Number(digits)))).padStart(
-        2,
-        '0'
-      );
-      setDd(clamped);
-      tryEmit(clamped, mm, yyyy);
-      mmRef.current?.focus();
-      mmRef.current?.select();
-      return;
-    }
-    setDd(digits);
-    tryEmit(digits, mm, yyyy);
+
+    setDd(nextD);
+    tryEmit(nextD, mm, yyyy);
   };
 
-  const handleMonthChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 2);
+  const handleMonthChange = (raw: string, inputType = '') => {
+    const wasFresh = freshFocusMonthRef.current;
+    freshFocusMonthRef.current = false;
+
+    if (wasFresh && inputType.startsWith('delete') && mm.length === 2) {
+      setMm('');
+      tryEmit(dd, '', yyyy);
+      return;
+    }
+
+    let digits = raw.replace(/\D/g, '');
+    if (wasFresh && mm.length === 2 && digits.length > 2) {
+      digits = extractInsertedDigit(mm, digits);
+    }
+
     if (!digits) {
       setMm('');
       tryEmit(dd, '', yyyy);
       return;
     }
-    if (digits.length === 1 && Number(digits) >= 2) {
-      const padded = `0${digits}`;
-      setMm(padded);
-      tryEmit(dd, padded, yyyy);
-      yyyyRef.current?.focus();
-      yyyyRef.current?.select();
-      return;
+
+    let nextM = '';
+    if (digits.length === 1) {
+      nextM = digits;
+    } else {
+      const lastTwo = digits.slice(-2);
+      const num = Number(lastTwo);
+      nextM = num >= 1 && num <= 12 ? lastTwo : digits.slice(-1);
     }
-    if (digits.length === 2) {
-      const clamped = String(Math.max(1, Math.min(12, Number(digits)))).padStart(
-        2,
-        '0'
-      );
-      setMm(clamped);
-      tryEmit(dd, clamped, yyyy);
-      yyyyRef.current?.focus();
-      yyyyRef.current?.select();
-      return;
-    }
-    setMm(digits);
-    tryEmit(dd, digits, yyyy);
+
+    setMm(nextM);
+    tryEmit(dd, nextM, yyyy);
   };
 
-  const handleYearChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 4);
+  const handleYearChange = (raw: string, inputType = '') => {
+    const wasFresh = freshFocusYearRef.current;
+    freshFocusYearRef.current = false;
+
+    if (wasFresh && inputType.startsWith('delete') && yyyy.length === 4) {
+      setYyyy('');
+      tryEmit(dd, mm, '');
+      return;
+    }
+
+    let digits = raw.replace(/\D/g, '');
+    if (wasFresh && yyyy.length === 4 && digits.length > 4) {
+      digits = extractInsertedDigit(yyyy, digits);
+    } else if (digits.length > 4) {
+      digits = digits.slice(-4);
+    }
+
     setYyyy(digits);
     tryEmit(dd, mm, digits);
   };
 
   const handleSegmentBlur = () => {
+    justFocusedDayRef.current = false;
+    freshFocusDayRef.current = false;
+    justFocusedMonthRef.current = false;
+    freshFocusMonthRef.current = false;
+    justFocusedYearRef.current = false;
+    freshFocusYearRef.current = false;
     const dPad = dd ? String(Math.max(1, Math.min(31, Number(dd)))).padStart(2, '0') : '';
     const mPad = mm ? String(Math.max(1, Math.min(12, Number(mm)))).padStart(2, '0') : '';
     if (dPad !== dd) setDd(dPad);
     if (mPad !== mm) setMm(mPad);
     tryEmit(dPad, mPad, yyyy);
-  };
-
-  const openCalendar = () => {
-    const el = nativePickerRef.current as
-      | (HTMLInputElement & { showPicker?: () => void })
-      | null;
-    if (el) {
-      try {
-        el.showPicker?.();
-      } catch {
-        el.focus();
-      }
-    }
   };
 
   return (
@@ -432,6 +449,7 @@ export function AutoDateInput({
           e.target !== ddRef.current &&
           e.target !== mmRef.current &&
           e.target !== yyyyRef.current &&
+          !(e.target instanceof HTMLInputElement) &&
           !(e.target instanceof HTMLButtonElement) &&
           !(e.target instanceof SVGElement)
         ) {
@@ -447,13 +465,25 @@ export function AutoDateInput({
           ref={ddRef}
           type="text"
           inputMode="numeric"
-          maxLength={2}
           required={required}
           placeholder="GG"
           aria-label={`${ariaLabel} - Giorno`}
           value={dd}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => handleDayChange(e.target.value)}
+          onFocus={(e) => {
+            justFocusedDayRef.current = true;
+            freshFocusDayRef.current = true;
+            e.currentTarget.select();
+          }}
+          onMouseUp={(e) => {
+            if (justFocusedDayRef.current) {
+              e.preventDefault();
+              justFocusedDayRef.current = false;
+            }
+          }}
+          onChange={(e) => {
+            const nativeEvt = e.nativeEvent as InputEvent;
+            handleDayChange(e.target.value, nativeEvt.inputType || '');
+          }}
           onBlur={handleSegmentBlur}
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight' || e.key === '/') {
@@ -462,20 +492,32 @@ export function AutoDateInput({
               mmRef.current?.select();
             }
           }}
-          className="w-7 bg-transparent text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
+          className="w-8 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
         />
         <span className="font-mono opacity-50 select-none">/</span>
         <input
           ref={mmRef}
           type="text"
           inputMode="numeric"
-          maxLength={2}
           required={required}
           placeholder="MM"
           aria-label={`${ariaLabel} - Mese`}
           value={mm}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => handleMonthChange(e.target.value)}
+          onFocus={(e) => {
+            justFocusedMonthRef.current = true;
+            freshFocusMonthRef.current = true;
+            e.currentTarget.select();
+          }}
+          onMouseUp={(e) => {
+            if (justFocusedMonthRef.current) {
+              e.preventDefault();
+              justFocusedMonthRef.current = false;
+            }
+          }}
+          onChange={(e) => {
+            const nativeEvt = e.nativeEvent as InputEvent;
+            handleMonthChange(e.target.value, nativeEvt.inputType || '');
+          }}
           onBlur={handleSegmentBlur}
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight' || e.key === '/') {
@@ -491,20 +533,32 @@ export function AutoDateInput({
               ddRef.current?.select();
             }
           }}
-          className="w-7 bg-transparent text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
+          className="w-8 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
         />
         <span className="font-mono opacity-50 select-none">/</span>
         <input
           ref={yyyyRef}
           type="text"
           inputMode="numeric"
-          maxLength={4}
           required={required}
           placeholder="AAAA"
           aria-label={`${ariaLabel} - Anno`}
           value={yyyy}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => handleYearChange(e.target.value)}
+          onFocus={(e) => {
+            justFocusedYearRef.current = true;
+            freshFocusYearRef.current = true;
+            e.currentTarget.select();
+          }}
+          onMouseUp={(e) => {
+            if (justFocusedYearRef.current) {
+              e.preventDefault();
+              justFocusedYearRef.current = false;
+            }
+          }}
+          onChange={(e) => {
+            const nativeEvt = e.nativeEvent as InputEvent;
+            handleYearChange(e.target.value, nativeEvt.inputType || '');
+          }}
           onBlur={handleSegmentBlur}
           onKeyDown={(e) => {
             if (
@@ -516,28 +570,29 @@ export function AutoDateInput({
               mmRef.current?.select();
             }
           }}
-          className="w-11 bg-transparent text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
+          className="w-12 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
         />
       </div>
 
-      <div className="relative shrink-0 flex items-center">
-        <button
-          type="button"
-          onClick={openCalendar}
-          aria-label="Scegli dal calendario"
-          title="Scegli dal calendario"
-          className="p-1 rounded opacity-60 hover:opacity-100 transition-opacity"
-        >
-          <Calendar className="w-3.5 h-3.5" />
-        </button>
+      <div
+        className="relative w-8 h-8 shrink-0 flex items-center justify-center rounded-md opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-all"
+        title="Scegli dal calendario"
+      >
+        <Calendar className="w-4 h-4 pointer-events-none" />
         <input
-          ref={nativePickerRef}
           type="date"
-          tabIndex={-1}
-          aria-hidden="true"
+          aria-label="Scegli dal calendario"
           value={value}
+          onClick={(e) => {
+            const el = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+            try {
+              el.showPicker?.();
+            } catch {
+              // ignore iframe restriction; native picker indicator overlay handles direct click
+            }
+          }}
           onChange={(e) => onChange(e.target.value)}
-          className="sr-only"
+          className="auto-date-native-overlay"
         />
       </div>
     </div>
