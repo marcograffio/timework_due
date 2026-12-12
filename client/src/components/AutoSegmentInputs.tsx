@@ -10,6 +10,17 @@ interface AutoTimeInputProps {
   ariaLabel?: string;
 }
 
+function extractInsertedDigit(prev: string, rawDigits: string): string {
+  if (!prev) return rawDigits.slice(0, 1);
+  // Find the first position where rawDigits differs from prev
+  for (let i = 0; i < rawDigits.length; i++) {
+    if (i >= prev.length || rawDigits[i] !== prev[i]) {
+      return rawDigits[i] ?? '';
+    }
+  }
+  return rawDigits.slice(-1);
+}
+
 /**
  * Segmented 24h time input [HH : MM] that automatically advances focus
  * from hours to minutes as soon as the hour digits are entered.
@@ -27,6 +38,10 @@ export function AutoTimeInput({
 
   const hhRef = useRef<HTMLInputElement>(null);
   const mmRef = useRef<HTMLInputElement>(null);
+  const justFocusedHourRef = useRef(false);
+  const freshFocusHourRef = useRef(false);
+  const justFocusedMinuteRef = useRef(false);
+  const freshFocusMinuteRef = useRef(false);
 
   useEffect(() => {
     if (!value) {
@@ -59,8 +74,23 @@ export function AutoTimeInput({
     );
   };
 
-  const handleHourChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 2);
+  const handleHourChange = (raw: string, inputType = '') => {
+    const wasFresh = freshFocusHourRef.current;
+    freshFocusHourRef.current = false;
+
+    if (wasFresh && inputType.startsWith('delete') && hh.length === 2) {
+      setHh('');
+      emit('', mm);
+      return;
+    }
+
+    let digits = raw.replace(/\D/g, '');
+    if (wasFresh && hh.length === 2 && digits.length > 2) {
+      digits = extractInsertedDigit(hh, digits);
+    } else if (digits.length > 2) {
+      digits = digits.slice(-2);
+    }
+
     if (!digits) {
       setHh('');
       emit('', mm);
@@ -87,8 +117,23 @@ export function AutoTimeInput({
     emit(digits, mm);
   };
 
-  const handleMinuteChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 2);
+  const handleMinuteChange = (raw: string, inputType = '') => {
+    const wasFresh = freshFocusMinuteRef.current;
+    freshFocusMinuteRef.current = false;
+
+    if (wasFresh && inputType.startsWith('delete') && mm.length === 2) {
+      setMm('');
+      emit(hh, '');
+      return;
+    }
+
+    let digits = raw.replace(/\D/g, '');
+    if (wasFresh && mm.length === 2 && digits.length > 2) {
+      digits = extractInsertedDigit(mm, digits);
+    } else if (digits.length > 2) {
+      digits = digits.slice(-2);
+    }
+
     if (!digits) {
       setMm('');
       emit(hh, '');
@@ -111,6 +156,8 @@ export function AutoTimeInput({
   };
 
   const handleHourBlur = () => {
+    justFocusedHourRef.current = false;
+    freshFocusHourRef.current = false;
     if (hh) {
       const padded = String(Math.min(23, Number(hh))).padStart(2, '0');
       setHh(padded);
@@ -122,6 +169,8 @@ export function AutoTimeInput({
   };
 
   const handleMinuteBlur = () => {
+    justFocusedMinuteRef.current = false;
+    freshFocusMinuteRef.current = false;
     if (mm) {
       const padded = String(Math.min(59, Number(mm))).padStart(2, '0');
       setMm(padded);
@@ -149,13 +198,25 @@ export function AutoTimeInput({
         ref={hhRef}
         type="text"
         inputMode="numeric"
-        maxLength={2}
         required={required}
         placeholder="00"
         aria-label={`${ariaLabel} - Ore`}
         value={hh}
-        onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => handleHourChange(e.target.value)}
+        onFocus={(e) => {
+          justFocusedHourRef.current = true;
+          freshFocusHourRef.current = true;
+          e.currentTarget.select();
+        }}
+        onMouseUp={(e) => {
+          if (justFocusedHourRef.current) {
+            e.preventDefault();
+            justFocusedHourRef.current = false;
+          }
+        }}
+        onChange={(e) => {
+          const nativeEvt = e.nativeEvent as InputEvent;
+          handleHourChange(e.target.value, nativeEvt.inputType || '');
+        }}
         onBlur={handleHourBlur}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight' || e.key === ':') {
@@ -171,13 +232,25 @@ export function AutoTimeInput({
         ref={mmRef}
         type="text"
         inputMode="numeric"
-        maxLength={2}
         required={required}
         placeholder="00"
         aria-label={`${ariaLabel} - Minuti`}
         value={mm}
-        onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => handleMinuteChange(e.target.value)}
+        onFocus={(e) => {
+          justFocusedMinuteRef.current = true;
+          freshFocusMinuteRef.current = true;
+          e.currentTarget.select();
+        }}
+        onMouseUp={(e) => {
+          if (justFocusedMinuteRef.current) {
+            e.preventDefault();
+            justFocusedMinuteRef.current = false;
+          }
+        }}
+        onChange={(e) => {
+          const nativeEvt = e.nativeEvent as InputEvent;
+          handleMinuteChange(e.target.value, nativeEvt.inputType || '');
+        }}
         onBlur={handleMinuteBlur}
         onKeyDown={(e) => {
           if (

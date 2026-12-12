@@ -778,15 +778,20 @@ export function QrScannerModal({
               </div>
 
               {cameraError && (
-                <div className="text-xs text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/40 rounded-xl p-3 flex items-start justify-between gap-3">
-                  <span>{cameraError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void startCamera()}
-                    className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] underline whitespace-nowrap shrink-0"
-                  >
-                    Riprova
-                  </button>
+                <div className="text-xs text-[#5C4100] dark:text-[#F8D477] bg-[#E6A100]/15 border border-[#E6A100]/40 rounded-xl p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <span>{cameraError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void startCamera()}
+                      className="text-xs font-semibold text-[#2D251F] dark:text-[#F5F3EE] underline whitespace-nowrap shrink-0"
+                    >
+                      Riprova
+                    </button>
+                  </div>
+                  <div className="text-[11px] opacity-90 border-t border-[#E6A100]/30 pt-1.5">
+                    <strong>Come abilitare la fotocamera:</strong> tocca <strong>aA</strong> (o il lucchetto) nella barra degli indirizzi &rarr; <em>Impostazioni sito web</em> &rarr; <strong>Fotocamera: Consenti</strong>.
+                  </div>
                 </div>
               )}
 
@@ -795,6 +800,18 @@ export function QrScannerModal({
                   {validationError}
                 </div>
               )}
+
+              <div className="rounded-xl border border-[#E4E2DD] dark:border-[#332D27] bg-[#F7F7F5] dark:bg-[#26221E] p-3 text-[11px] text-[#6B635B] dark:text-[#B8B0A6] flex items-start gap-2">
+                <span className="text-base leading-none">💡</span>
+                <div className="space-y-0.5">
+                  <span className="font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                    Per non dover dare il permesso ogni volta:
+                  </span>
+                  <p className="leading-relaxed">
+                    Tocca <strong className="text-[#2D251F] dark:text-[#F5F3EE]">aA</strong> (o il lucchetto) nella barra degli indirizzi del browser &rarr; <em>Impostazioni per il sito web</em> &rarr; imposta <strong className="text-[#2D251F] dark:text-[#F5F3EE]">Fotocamera: Consenti</strong>, oppure installa l&apos;app sulla schermata Home.
+                  </p>
+                </div>
+              </div>
             </>
           ) : (
             <form onSubmit={handleConfirmTotpAndPunch} className="space-y-4">
