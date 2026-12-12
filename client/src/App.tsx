@@ -2474,7 +2474,7 @@ function AppContent() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <OfflineIndicator />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="flex items-center gap-3 text-sm font-medium text-[#6B635B] dark:text-[#B8B0A6]">
@@ -2556,7 +2556,7 @@ function AppContent() {
     if (portalRoute === 'company_admin' || portalRoute === 'superadmin') {
       const isSuperadminRoute = portalRoute === 'superadmin';
       return (
-        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
           <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
             <OfflineIndicator />
             <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-4">
@@ -2864,7 +2864,7 @@ function AppContent() {
 
     // 1B. END-USER EMPLOYEE PWA LANDING (/) — ZERO ADMIN OR SUPERADMIN ELEMENTS VISIBLE
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
           <OfflineIndicator />
           <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
@@ -3421,7 +3421,7 @@ function AppContent() {
   // ============================================================================
   if (biometricLocked && bioEnrollment) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
           <OfflineIndicator />
           <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
@@ -3501,7 +3501,7 @@ function AppContent() {
   // ============================================================================
   if (!isEmailVerified) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         <div className="no-print sticky top-0 z-50 pt-safe bg-white dark:bg-[#1D1A17]">
           <OfflineIndicator />
           <header className="bg-white dark:bg-[#1D1A17] border-b border-[#E4E2DD] dark:border-[#332D27] px-3 sm:px-6 px-safe h-14 flex items-center justify-between gap-2 sm:gap-3">
@@ -3743,7 +3743,7 @@ function AppContent() {
 
   if (!employeeChecked || (portalRoute === 'company_admin' && !companyAdminResolved)) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="flex items-center gap-2.5 text-sm font-medium text-[#6B635B] dark:text-[#B8B0A6]">
@@ -3758,7 +3758,7 @@ function AppContent() {
 
   if (sessionError) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <main className="flex-1 flex items-center justify-center p-6">
           <div className="bg-white dark:bg-[#1D1A17] border border-[#D63F34]/30 rounded-2xl p-6 max-w-md w-full space-y-4">
@@ -3809,7 +3809,7 @@ function AppContent() {
   if (portalRoute === 'superadmin') {
     if (!isBootstrapSuperadmin) {
       return (
-        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
           {topBar}
           <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
             <div className="bg-white dark:bg-[#1D1A17] border border-[#D63F34]/35 rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-4 text-center">
@@ -3852,7 +3852,7 @@ function AppContent() {
 
     if (currentSelectedCompany) {
       return (
-        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
           {topBar}
           <SuperadminBackend
             currentUserEmail={user.email || BOOTSTRAP_SUPERADMIN_EMAIL}
@@ -3877,7 +3877,7 @@ function AppContent() {
     }
 
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <SuperadminMasterDashboard
           currentUserDisplayName={currentUserDisplayName}
@@ -3897,7 +3897,7 @@ function AppContent() {
   if (portalRoute === 'company_admin') {
     if (!isBootstrapSuperadmin && !companyAdminAllowed) {
       return (
-        <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+        <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
           {topBar}
           <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
             <div className="bg-white dark:bg-[#1D1A17] border border-[#D63F34]/35 rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-4 text-center">
@@ -3939,7 +3939,7 @@ function AppContent() {
     }
 
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <SuperadminBackend
           currentUserEmail={user.email || BOOTSTRAP_SUPERADMIN_EMAIL}
@@ -3966,7 +3966,7 @@ function AppContent() {
   // ============================================================================
   if (!myEmployee) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
           <form
@@ -4042,7 +4042,7 @@ function AppContent() {
 
   if (myEmployee.status === 'suspended') {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
           <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl p-6 sm:p-7 max-w-md w-full space-y-4 text-center shadow-sm">
@@ -4064,7 +4064,7 @@ function AppContent() {
 
   if (myEmployee.mustChangePassword) {
     return (
-      <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+      <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
         {topBar}
         <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
           <form
@@ -4222,7 +4222,7 @@ function AppContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
+    <div className="min-h-screen min-w-0 w-full bg-[#F7F7F5] dark:bg-[#141210] flex flex-col">
       {topBar}
       <EmployeePortal
         employee={myEmployee}

@@ -1382,7 +1382,7 @@ export function SuperadminMasterDashboard({
   }
 
   return (
-    <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6 bg-[#F7F7F5] dark:bg-[#141210]">
+    <div className="flex-1 min-w-0 max-w-full w-full p-4 sm:p-6 lg:p-8 px-safe-page space-y-6 bg-[#F7F7F5] dark:bg-[#141210]">
       {/* Superadmin Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -1574,10 +1574,10 @@ export function SuperadminMasterDashboard({
         ) : (
           <>
             {/* Desktop Table (all columns with Referente name instead of email) */}
-            <div className="hidden lg:block overflow-x-auto">
+            <div className="hidden lg:block table-scroll-frame">
               <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[#EFEFED] dark:border-[#332D27] text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6]">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-[#EFEFED] dark:border-[#332D27] text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E]">
                     <th className="py-3 px-5">Azienda</th>
                     <th className="py-3 px-4">Admin Azienda</th>
                     <th className="py-3 px-4">Piano / Durata</th>
@@ -1955,13 +1955,13 @@ export function SuperadminMasterDashboard({
       {/* CREATE / EDIT COMPANY MODAL */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 px-safe-page overscroll-contain"
+          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 px-safe-page overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-hidden flex flex-col shadow-xl">
-            <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between shrink-0">
-              <h3 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-2xl w-full min-w-0 max-h-[92dvh] overflow-hidden flex flex-col shadow-xl">
+            <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
+              <h3 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE] break-words min-w-0">
                 {editingComp
                   ? `Modifica Azienda — ${editingComp.companyName}`
                   : 'Registrazione Nuova Azienda & Abbonamento'}
@@ -1969,13 +1969,13 @@ export function SuperadminMasterDashboard({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                className="p-1.5 shrink-0 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="p-5 space-y-5 overflow-y-auto">
+            <form onSubmit={handleSave} className="p-4 sm:p-5 space-y-5 overflow-y-auto overflow-x-auto min-w-0">
               {/* Identità Fiscale & Amministratore */}
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
@@ -2221,7 +2221,7 @@ export function SuperadminMasterDashboard({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-[#EFEFED] dark:border-[#332D27]">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-[#EFEFED] dark:border-[#332D27]">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -2249,18 +2249,18 @@ export function SuperadminMasterDashboard({
       {/* VIEW COMPANY READ-ONLY MODAL (CONSULTA) */}
       {viewingComp && (
         <div
-          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 px-safe-page overscroll-contain"
+          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 px-safe-page overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-hidden flex flex-col shadow-xl">
-            <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] flex items-center justify-center text-[#2D251F] dark:text-[#F5F3EE]">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-2xl w-full min-w-0 max-h-[92dvh] overflow-hidden flex flex-col shadow-xl">
+            <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] flex items-center justify-center shrink-0 text-[#2D251F] dark:text-[#F5F3EE]">
                   <Eye className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE]">
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold text-[#2D251F] dark:text-[#F5F3EE] break-words">
                     Consultazione Azienda — {viewingComp.companyName}
                   </h3>
                   <p className="text-[11px] text-[#6B635B] dark:text-[#B8B0A6]">
@@ -2271,14 +2271,14 @@ export function SuperadminMasterDashboard({
               <button
                 type="button"
                 onClick={() => setViewingComp(null)}
-                className="p-1.5 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
+                className="p-1.5 shrink-0 text-[#6B635B] dark:text-[#B8B0A6] hover:text-[#2D251F] dark:hover:text-[#F5F3EE]"
                 aria-label="Chiudi consultazione"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-5 overflow-y-auto text-sm">
+            <div className="p-4 sm:p-5 space-y-5 overflow-y-auto overflow-x-auto text-sm min-w-0">
               {/* Identità & Admin */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-3 rounded-xl bg-[#F7F7F5] dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27]">
@@ -2521,20 +2521,20 @@ export function SuperadminMasterDashboard({
       {/* CONFIRM EDIT MODAL */}
       {confirmEditComp && (
         <div
-          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full min-w-0 max-h-[92dvh] overflow-y-auto p-6 space-y-4 shadow-xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <h3 className="text-base font-bold text-[#2D251F] dark:text-[#F5F3EE]">
                   Sei sicuro di voler modificare questa azienda?
                 </h3>
-                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed">
+                <p className="text-xs text-[#6B635B] dark:text-[#B8B0A6] leading-relaxed break-words">
                   Stai per aprire in modifica{' '}
                   <strong className="text-[#2D251F] dark:text-[#F5F3EE]">
                     {confirmEditComp.companyName}
@@ -2544,7 +2544,7 @@ export function SuperadminMasterDashboard({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmEditComp(null)}
@@ -2571,11 +2571,11 @@ export function SuperadminMasterDashboard({
       {/* CONFIRM DELETE MODAL */}
       {deletingComp && (
         <div
-          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full min-w-0 max-h-[92dvh] overflow-y-auto p-6 space-y-4 shadow-xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-950/50 text-[#D63F34] flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
@@ -2594,7 +2594,7 @@ export function SuperadminMasterDashboard({
               <strong>Consiglio:</strong> Se l’azienda ha semplicemente terminato il contratto, puoi usare <strong>&quot;Sospendi&quot;</strong> anziché cancellarla, mantenendo intatto lo storico contrattuale.
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setDeletingComp(null)}

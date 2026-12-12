@@ -65,7 +65,7 @@ export function SuperadminAuditViewer() {
         </button>
       </div>
 
-      <div className="divide-y divide-[#332D27] rounded-xl border border-[#332D27] bg-[#26221E]/50 overflow-hidden max-h-[400px] overflow-y-auto font-mono text-xs">
+      <div className="divide-y divide-[#332D27] rounded-xl border border-[#332D27] bg-[#26221E]/50 overflow-auto app-scrollbar max-h-[400px] font-mono text-xs">
         {logs.length === 0 ? (
           <div className="p-6 text-center text-[#B8B0A6]">
             Nessun evento di audit registrato al momento.

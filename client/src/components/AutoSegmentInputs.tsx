@@ -187,7 +187,7 @@ export function AutoTimeInput({
           hhRef.current?.select();
         }
       }}
-      className={`inline-flex items-center justify-center gap-1 cursor-text ${className}`}
+      className={`inline-flex items-center justify-center gap-1 cursor-text min-w-0 max-w-full ${className}`}
     >
       <input
         id={id}
@@ -457,9 +457,9 @@ export function AutoDateInput({
           ddRef.current?.select();
         }
       }}
-      className={`relative inline-flex items-center justify-between gap-1 cursor-text ${className}`}
+      className={`auto-date-group relative inline-flex items-center justify-between gap-2 cursor-text min-w-0 max-w-full ${className}`}
     >
-      <div className="inline-flex items-center gap-0.5">
+      <div className="inline-flex items-center gap-0.5 min-w-0">
         <input
           id={id}
           ref={ddRef}
@@ -570,15 +570,15 @@ export function AutoDateInput({
               mmRef.current?.select();
             }
           }}
-          className="w-12 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
+          className="w-14 rounded px-0.5 bg-transparent focus:bg-[#E6A100]/15 text-center font-mono outline-none placeholder:opacity-40 tabular-nums"
         />
       </div>
 
       <div
-        className="relative w-8 h-8 shrink-0 flex items-center justify-center rounded-md opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-all"
+        className="relative w-8 h-8 md:w-9 md:h-9 shrink-0 flex items-center justify-center rounded-lg opacity-85 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-all"
         title="Scegli dal calendario"
       >
-        <Calendar className="w-4 h-4 pointer-events-none" />
+        <Calendar className="w-5 h-5 md:w-[25px] md:h-[25px] pointer-events-none" />
         <input
           type="date"
           aria-label="Scegli dal calendario"

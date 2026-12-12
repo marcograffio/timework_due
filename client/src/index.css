@@ -9,28 +9,150 @@
 @layer base {
   html {
     background-color: #f7f7f5;
-    overflow-x: clip;
-    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: auto;
     -webkit-text-size-adjust: 100%;
+    scrollbar-width: auto;
+    scrollbar-color: #b8b0a6 #efefed;
   }
 
   html.dark {
     background-color: #141210;
     color-scheme: dark;
+    scrollbar-color: #7c7267 #24201c;
   }
 
   body {
     font-family: var(--font-sans);
     background-color: #f7f7f5;
     color: #2d251f;
-    overflow-x: clip;
-    max-width: 100%;
+    min-height: 100dvh;
+    min-width: 0;
+    width: 100%;
   }
 
   .dark body {
     background-color: #141210;
     color: #f5f3ee;
     color-scheme: dark;
+  }
+
+  /* Bounded scroll frame for data tables so the horizontal scrollbar stays immediately reachable */
+  .table-scroll-frame {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: auto;
+    max-height: min(65vh, 640px);
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* High-contrast, always-discoverable scrollbars across macOS/Windows/Linux light & dark modes */
+  html,
+  .app-scrollbar,
+  .table-scroll-frame,
+  .overflow-x-auto,
+  .overflow-y-auto,
+  .overflow-auto {
+    scrollbar-width: auto;
+    scrollbar-color: #b8b0a6 #efefed;
+  }
+
+  .dark .app-scrollbar,
+  .dark .table-scroll-frame,
+  .dark .overflow-x-auto,
+  .dark .overflow-y-auto,
+  .dark .overflow-auto {
+    scrollbar-color: #7c7267 #24201c;
+  }
+
+  html::-webkit-scrollbar,
+  .app-scrollbar::-webkit-scrollbar,
+  .table-scroll-frame::-webkit-scrollbar,
+  .overflow-x-auto::-webkit-scrollbar,
+  .overflow-y-auto::-webkit-scrollbar,
+  .overflow-auto::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  html::-webkit-scrollbar-track,
+  .app-scrollbar::-webkit-scrollbar-track,
+  .table-scroll-frame::-webkit-scrollbar-track,
+  .overflow-x-auto::-webkit-scrollbar-track,
+  .overflow-y-auto::-webkit-scrollbar-track,
+  .overflow-auto::-webkit-scrollbar-track {
+    background: #efefed;
+    border-radius: 9999px;
+  }
+
+  html::-webkit-scrollbar-thumb,
+  .app-scrollbar::-webkit-scrollbar-thumb,
+  .table-scroll-frame::-webkit-scrollbar-thumb,
+  .overflow-x-auto::-webkit-scrollbar-thumb,
+  .overflow-y-auto::-webkit-scrollbar-thumb,
+  .overflow-auto::-webkit-scrollbar-thumb {
+    background: #b8b0a6;
+    border: 2px solid #efefed;
+    border-radius: 9999px;
+  }
+
+  html::-webkit-scrollbar-thumb:hover,
+  .app-scrollbar::-webkit-scrollbar-thumb:hover,
+  .table-scroll-frame::-webkit-scrollbar-thumb:hover,
+  .overflow-x-auto::-webkit-scrollbar-thumb:hover,
+  .overflow-y-auto::-webkit-scrollbar-thumb:hover,
+  .overflow-auto::-webkit-scrollbar-thumb:hover {
+    background: #6b635b;
+  }
+
+  html::-webkit-scrollbar-corner,
+  .app-scrollbar::-webkit-scrollbar-corner,
+  .table-scroll-frame::-webkit-scrollbar-corner,
+  .overflow-x-auto::-webkit-scrollbar-corner,
+  .overflow-y-auto::-webkit-scrollbar-corner,
+  .overflow-auto::-webkit-scrollbar-corner {
+    background: #efefed;
+  }
+
+  html.dark::-webkit-scrollbar-track,
+  .dark .app-scrollbar::-webkit-scrollbar-track,
+  .dark .table-scroll-frame::-webkit-scrollbar-track,
+  .dark .overflow-x-auto::-webkit-scrollbar-track,
+  .dark .overflow-y-auto::-webkit-scrollbar-track,
+  .dark .overflow-auto::-webkit-scrollbar-track {
+    background: #24201c;
+  }
+
+  html.dark::-webkit-scrollbar-thumb,
+  .dark .app-scrollbar::-webkit-scrollbar-thumb,
+  .dark .table-scroll-frame::-webkit-scrollbar-thumb,
+  .dark .overflow-x-auto::-webkit-scrollbar-thumb,
+  .dark .overflow-y-auto::-webkit-scrollbar-thumb,
+  .dark .overflow-auto::-webkit-scrollbar-thumb {
+    background: #7c7267;
+    border: 2px solid #24201c;
+    border-radius: 9999px;
+  }
+
+  html.dark::-webkit-scrollbar-thumb:hover,
+  .dark .app-scrollbar::-webkit-scrollbar-thumb:hover,
+  .dark .table-scroll-frame::-webkit-scrollbar-thumb:hover,
+  .dark .overflow-x-auto::-webkit-scrollbar-thumb:hover,
+  .dark .overflow-y-auto::-webkit-scrollbar-thumb:hover,
+  .dark .overflow-auto::-webkit-scrollbar-thumb:hover {
+    background: #e6a100;
+  }
+
+  html.dark::-webkit-scrollbar-corner,
+  .dark .app-scrollbar::-webkit-scrollbar-corner,
+  .dark .table-scroll-frame::-webkit-scrollbar-corner,
+  .dark .overflow-x-auto::-webkit-scrollbar-corner,
+  .dark .overflow-y-auto::-webkit-scrollbar-corner,
+  .dark .overflow-auto::-webkit-scrollbar-corner {
+    background: #24201c;
   }
 
   .tabular-nums {
@@ -101,6 +223,23 @@
   }
 }
 
+/* Global unified dropdown chevron spacing for all <select> controls (overrides Tailwind utility padding-right) */
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.6rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B635B' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.95rem center;
+  background-size: 1rem 1rem;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.dark select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23D6CFC5' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
 /* Prevent iPhone/iOS Safari from auto-zooming viewport on focus of <16px inputs */
 @media (max-width: 767px) {
   input:not([type="checkbox"]):not([type="radio"]):not(.text-2xl):not(.text-xl):not(.text-lg),
@@ -145,29 +284,60 @@ input[type="date"].auto-date-native-overlay::-webkit-calendar-picker-indicator {
   cursor: pointer;
 }
 
-/* Desktop: make date inputs and native calendar triggers ~2x larger and effortless to click */
+/* Uniform styling across ALL date/calendar inputs (mobile & desktop) with ~20% smaller icon that never covers the 4th year digit */
+input[type="date"]:not(.auto-date-native-overlay),
+.auto-date-group {
+  min-height: 48px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  padding-left: 0.875rem;
+  padding-right: 0.875rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  line-height: 1.4;
+  border-radius: 0.75rem;
+}
+
+input[type="date"]:not(.auto-date-native-overlay)::-webkit-datetime-edit {
+  padding: 0;
+}
+
+input[type="date"]:not(.auto-date-native-overlay)::-webkit-datetime-edit-fields-wrapper {
+  padding-right: 0.35rem;
+}
+
+input[type="date"]:not(.auto-date-native-overlay)::-webkit-calendar-picker-indicator {
+  width: 1.45rem;
+  height: 1.45rem;
+  cursor: pointer;
+  margin-left: 0.5rem;
+  flex-shrink: 0;
+}
+
 @media (min-width: 768px) {
-  input[type="date"]:not(.auto-date-native-overlay) {
-    min-height: 64px;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
+  input[type="date"]:not(.auto-date-native-overlay),
+  .auto-date-group {
+    min-height: 58px;
     padding-top: 0.75rem;
     padding-bottom: 0.75rem;
     padding-left: 1rem;
-    padding-right: 1rem;
-    font-size: 1.125rem;
+    padding-right: 0.95rem;
+    font-size: 1.0625rem;
     line-height: 1.4;
     cursor: pointer;
   }
 
   input[type="date"]:not(.auto-date-native-overlay)::-webkit-calendar-picker-indicator {
-    width: 2rem;
-    height: 2rem;
+    width: 1.75rem;
+    height: 1.75rem;
     cursor: pointer;
-    transform: scale(1.35);
-    transform-origin: center;
-    margin-left: 0.35rem;
+    transform: scale(1.16);
+    transform-origin: right center;
+    margin-left: 0.65rem;
   }
 }
 

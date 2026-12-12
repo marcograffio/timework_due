@@ -2973,7 +2973,7 @@ export function SuperadminBackend({
     navItems.find((n) => n.id === activeTab)?.label ?? 'Panoramica';
 
   return (
-    <div className="min-h-[calc(100vh-57px)] flex flex-col bg-[#F7F7F5] dark:bg-[#141210] transition-colors">
+    <div className="min-h-[calc(100vh-57px)] min-w-0 w-full flex flex-col bg-[#F7F7F5] dark:bg-[#141210] transition-colors">
       {/* Superadmin Assist Mode Banner - Sticky, high-visibility red alert */}
       {isSuperadminAssistMode && (
         <div className="sticky top-below-header z-40 bg-gradient-to-r from-red-950 via-red-900 to-red-950 text-white px-4 sm:px-6 px-safe py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3 border-b-2 border-red-500 shadow-xl shrink-0">
@@ -2988,7 +2988,7 @@ export function SuperadminBackend({
         </div>
       )}
 
-      <div className="flex-1 flex">
+      <div className="flex-1 flex min-w-0 w-full">
         {/* Desktop Sidebar */}
         <aside
           className={`hidden lg:flex w-64 shrink-0 flex-col bg-white dark:bg-[#1D1A17] border-r border-slate-200 dark:border-[#332D27] p-4 pl-safe justify-between overflow-y-auto overscroll-contain lg:sticky lg:self-start ${
@@ -3168,7 +3168,7 @@ export function SuperadminBackend({
         )}
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 px-safe-page space-y-6">
+        <main className="flex-1 min-w-0 max-w-full p-4 sm:p-6 lg:p-8 px-safe-page space-y-6">
           {/* Contextual Header */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
@@ -3578,10 +3578,10 @@ export function SuperadminBackend({
                     Nessun dipendente presente oggi.
                   </p>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div className="table-scroll-frame">
                     <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                      <thead className="sticky top-0 z-10">
+                        <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                           <th className="py-2.5 px-4">Dipendente</th>
                           <th className="py-2.5 px-4">Reparto</th>
                           <th className="py-2.5 px-4">Turni Oggi</th>
@@ -3800,9 +3800,9 @@ export function SuperadminBackend({
                     setHistoryFilterDept(historyDraftDept);
                     setHistoryShowAll(false);
                   }}
-                  className="grid grid-cols-1 sm:flex sm:flex-wrap items-end gap-3 bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-3.5 sm:p-4 overflow-hidden"
+                  className="grid grid-cols-1 sm:flex sm:flex-wrap items-end gap-3 bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-3.5 sm:p-4 min-w-0 max-w-full"
                 >
-                  <div className="w-full min-w-0 sm:w-[170px] sm:shrink-0">
+                  <div className="w-full min-w-0 sm:w-[215px] sm:shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Dal
                     </label>
@@ -3814,7 +3814,7 @@ export function SuperadminBackend({
                       className="block w-full min-w-0 max-w-full box-border px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="w-full min-w-0 sm:w-[170px] sm:shrink-0">
+                  <div className="w-full min-w-0 sm:w-[215px] sm:shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Al
                     </label>
@@ -3872,10 +3872,10 @@ export function SuperadminBackend({
                 </form>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="table-scroll-frame">
                 <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                      <thead className="sticky top-0 z-10">
+                        <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                           <th className="py-2.5 px-4">Data</th>
                           <th className="py-2.5 px-4">Dipendente</th>
                           <th className="py-2.5 px-4">Reparto</th>
@@ -3987,10 +3987,10 @@ export function SuperadminBackend({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="table-scroll-frame">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                       <th className="py-2.5 px-4">Dipendente</th>
                       <th className="py-2.5 px-4">Matricola</th>
                       <th className="py-2.5 px-4">Reparto</th>
@@ -4629,7 +4629,7 @@ export function SuperadminBackend({
                   }}
                   className="flex flex-wrap items-end gap-3 bg-slate-50/70 dark:bg-[#26221E]/70 border border-slate-200 dark:border-[#332D27] rounded-xl p-4"
                 >
-                  <div className="w-full sm:w-[220px] shrink-0">
+                  <div className="w-full sm:w-[235px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Dipendente
                     </label>
@@ -4651,7 +4651,7 @@ export function SuperadminBackend({
                       ))}
                     </select>
                   </div>
-                  <div className="w-full sm:w-[175px] shrink-0">
+                  <div className="w-full sm:w-[215px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Periodo Dal
                     </label>
@@ -4663,7 +4663,7 @@ export function SuperadminBackend({
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-slate-900 dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                     />
                   </div>
-                  <div className="w-full sm:w-[175px] shrink-0">
+                  <div className="w-full sm:w-[215px] shrink-0">
                     <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1.5">
                       Periodo Al
                     </label>
@@ -4748,10 +4748,10 @@ export function SuperadminBackend({
                     : 'Nessuna timbratura trovata nel periodo selezionato.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 px-4">Data</th>
                         <th className="py-2.5 px-4">Ora</th>
                         <th className="py-2.5 px-4">Dipendente</th>
@@ -5087,10 +5087,10 @@ export function SuperadminBackend({
                     : 'Nessuna richiesta o assenza trovata per il dipendente selezionato.'}
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 px-4 w-10">
                           <input
                             type="checkbox"
@@ -5548,10 +5548,10 @@ export function SuperadminBackend({
                   Nessun report ancora creato. Seleziona le date desiderate qui sopra e clicca &ldquo;Crea Report&rdquo;.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 px-4">Titolo Report</th>
                         <th className="py-2.5 px-4">Periodo</th>
                         <th className="py-2.5 px-4 text-right">Dipendenti / Ore</th>
@@ -5649,10 +5649,10 @@ export function SuperadminBackend({
                   Nessuna giornata rilevata per i filtri selezionati.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 px-4">Dipendente</th>
                         <th className="py-2.5 px-4">Data</th>
                         <th className="py-2.5 px-4 text-right">Ore Ordinarie</th>
@@ -5713,10 +5713,10 @@ export function SuperadminBackend({
                   </p>
                 </div>
               </div>
-              <div className="overflow-x-auto">
+              <div className="table-scroll-frame">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                       <th className="py-2.5 px-4">Nome e Cognome</th>
                       <th className="py-2.5 px-4">Contratto & Giornaliero</th>
                       <th className="py-2.5 px-4 text-right">Ore Lav.</th>
@@ -5784,10 +5784,10 @@ export function SuperadminBackend({
                   Nessuna timbratura nel periodo selezionato.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 px-4">Data</th>
                         <th className="py-2.5 px-4">Dipendente</th>
                         <th className="py-2.5 px-4">Entrata</th>
@@ -6332,10 +6332,10 @@ export function SuperadminBackend({
                   Nessuna timbratura nel cestino.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 pl-4 pr-2 w-10">
                           <input
                             type="checkbox"
@@ -6456,10 +6456,10 @@ export function SuperadminBackend({
                   Nessun report nel cestino.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50/70 dark:bg-[#26221E]">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="border-b border-slate-200 dark:border-[#332D27] text-xs font-medium text-slate-500 dark:text-[#B8B0A6] bg-slate-50 dark:bg-[#26221E]">
                         <th className="py-2.5 pl-4 pr-2 w-10">
                           <input
                             type="checkbox"
@@ -6745,11 +6745,11 @@ export function SuperadminBackend({
       {/* EMPLOYEE & CONTRACT MODAL */}
       {empModalOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-2xl w-full min-w-0 max-h-[92dvh] overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
                 {editingEmp
@@ -7555,7 +7555,7 @@ export function SuperadminBackend({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setEmpModalOpen(false)}
@@ -7580,11 +7580,11 @@ export function SuperadminBackend({
       {/* DEDICATED EMPLOYEE RESET PASSWORD MODAL */}
       {resetPasswordEmp && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/65 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/65 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full max-h-[90dvh] overflow-y-auto overscroll-contain flex flex-col">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-y-auto overscroll-contain flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 flex items-center justify-center shrink-0">
@@ -7691,11 +7691,11 @@ export function SuperadminBackend({
       {/* TERMINAL MODAL */}
       {termModalOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-2xl w-full min-w-0 max-h-[92dvh] overflow-hidden flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between shrink-0">
               <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
                 {editingTerm
@@ -7865,18 +7865,18 @@ export function SuperadminBackend({
       {/* EDIT / CORRECT ATTENDANCE LOG MODAL */}
       {editLogModalOpen && editingLog && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full overflow-hidden shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-              <div>
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-lg w-full min-w-0 max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-start justify-between gap-3 shrink-0">
+              <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE] flex items-center gap-2">
-                  <Pencil className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  Modifica / Correggi Timbratura
+                  <Pencil className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                  <span className="break-words">Modifica / Correggi Timbratura</span>
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5 break-words">
                   Riservato ad Amministratori e Superadmin · Registrato nei log di sicurezza
                 </p>
               </div>
@@ -7886,28 +7886,28 @@ export function SuperadminBackend({
                   setEditLogModalOpen(false);
                   setEditingLog(null);
                 }}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1.5 shrink-0 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditLog} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <form onSubmit={handleSaveEditLog} className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-auto min-w-0">
               {/* Employee Summary Card */}
-              <div className="bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6]">Dipendente:</span>
-                  <span className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE]">
+              <div className="bg-slate-50 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27] rounded-xl p-3.5 space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 min-w-0">
+                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] shrink-0">Dipendente:</span>
+                  <span className="text-xs font-semibold text-slate-900 dark:text-[#F5F3EE] break-words text-right min-w-0">
                     {editingLog.employeeName} ({editingLog.badgeCode})
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6]">Reparto:</span>
-                  <span className="text-xs text-slate-700 dark:text-[#B8B0A6]">{editingLog.department}</span>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 min-w-0">
+                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] shrink-0">Reparto:</span>
+                  <span className="text-xs text-slate-700 dark:text-[#B8B0A6] break-words text-right min-w-0">{editingLog.department}</span>
                 </div>
-                <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-[#332D27]">
-                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6]">Orario registrato originale:</span>
-                  <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-400">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 pt-1 border-t border-slate-200 dark:border-[#332D27] min-w-0">
+                  <span className="text-xs text-slate-500 dark:text-[#B8B0A6] shrink-0">Orario registrato originale:</span>
+                  <span className="text-xs font-mono font-bold text-amber-700 dark:text-amber-400 break-words text-right min-w-0">
                     {formatDateIT(editingLog.date)} alle {formatTimeIT(editingLog.timestampMs)} ({editingLog.type === 'IN' ? 'Entrata' : 'Uscita'})
                   </span>
                 </div>
@@ -7954,7 +7954,7 @@ export function SuperadminBackend({
 
               {/* Date & Time */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Giorno di riferimento
                   </label>
@@ -7966,7 +7966,7 @@ export function SuperadminBackend({
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                     Orario effettivo (HH:mm)
                   </label>
@@ -7975,7 +7975,7 @@ export function SuperadminBackend({
                     ariaLabel="Orario effettivo"
                     value={editLogForm.time}
                     onChange={(val) => setEditLogForm((prev) => ({ ...prev, time: val }))}
-                    className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono font-bold border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                    className="w-full px-3 py-2 min-h-[48px] md:min-h-[58px] md:text-lg text-sm font-mono font-bold border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl"
                   />
                   <p className="text-[11px] text-slate-500 dark:text-[#B8B0A6] mt-1">
                     Es: imposta <strong className="text-slate-800 dark:text-[#F5F3EE]">19:00</strong> per correggere un’entrata errata.
@@ -7984,7 +7984,7 @@ export function SuperadminBackend({
               </div>
 
               {/* Terminal */}
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                   Terminale QR associato
                 </label>
@@ -7992,7 +7992,7 @@ export function SuperadminBackend({
                   required
                   value={editLogForm.terminalId}
                   onChange={(e) => setEditLogForm((prev) => ({ ...prev, terminalId: e.target.value }))}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                  className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                 >
                   {terminals.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -8003,7 +8003,7 @@ export function SuperadminBackend({
               </div>
 
               {/* Validation Status */}
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                   Stato validazione
                 </label>
@@ -8015,7 +8015,7 @@ export function SuperadminBackend({
                       validationStatus: e.target.value as ValidationStatus,
                     }))
                   }
-                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                  className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                 >
                   <option value="approved">Approvata da Responsabile (consigliato per correzioni)</option>
                   <option value="valid">Regolare (Valid)</option>
@@ -8024,7 +8024,7 @@ export function SuperadminBackend({
               </div>
 
               {/* Note / Motivo correzione */}
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                   Motivo correzione / Note responsabili
                 </label>
@@ -8034,11 +8034,11 @@ export function SuperadminBackend({
                   value={editLogForm.note}
                   onChange={(e) => setEditLogForm((prev) => ({ ...prev, note: e.target.value }))}
                   placeholder="Es. Mancata lettura QR: dipendente presente in servizio dalle ore 19:00"
-                  className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                  className="w-full min-w-0 max-w-full px-3 py-2 text-xs border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                 />
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100 dark:border-[#332D27]">
+              <div className="pt-2 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 dark:border-[#332D27]">
                 <button
                   type="button"
                   onClick={() => {
@@ -8054,8 +8054,8 @@ export function SuperadminBackend({
                   disabled={savingEditLog}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors"
                 >
-                  <Save className="w-4 h-4" />
-                  {savingEditLog ? 'Salvataggio...' : 'Salva Correzione Timbratura'}
+                  <Save className="w-4 h-4 shrink-0" />
+                  <span>{savingEditLog ? 'Salvataggio...' : 'Salva Correzione Timbratura'}</span>
                 </button>
               </div>
             </form>
@@ -8101,13 +8101,13 @@ export function SuperadminBackend({
 
         return (
           <div
-            className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+            className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
             role="dialog"
             aria-modal="true"
           >
-            <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-                <div>
+            <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
                   <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
                     {manualLogMode === 'single' &&
                     manualLogForm.type === 'OUT' &&
@@ -8115,20 +8115,20 @@ export function SuperadminBackend({
                       ? 'Chiudi Timbratura · Uscita Dimenticata'
                       : 'Inserimento Timbratura Manuale'}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-[#B8B0A6] mt-0.5 truncate">
                     {companyTenant?.companyName || company.companyName}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setManualLogOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-[#B8B0A6] dark:hover:text-[#F5F3EE] rounded-lg"
+                  className="p-1.5 shrink-0 text-slate-400 hover:text-slate-700 dark:text-[#B8B0A6] dark:hover:text-[#F5F3EE] rounded-lg"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <form onSubmit={handleSaveManualLog} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+              <form onSubmit={handleSaveManualLog} className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-auto min-w-0">
                 {/* Mode switcher */}
                 <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#26221E] border border-slate-200 dark:border-[#332D27]">
                   <button
@@ -8164,7 +8164,7 @@ export function SuperadminBackend({
                 {manualLogMode === 'shift' ? (
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Dipendente dell’azienda
                         </label>
@@ -8178,7 +8178,7 @@ export function SuperadminBackend({
                               employeeId: e.target.value,
                             });
                           }}
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         >
                           {sortedCompanyEmployees.map((emp) => (
                             <option key={emp.id} value={emp.id}>
@@ -8187,7 +8187,7 @@ export function SuperadminBackend({
                           ))}
                         </select>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Terminale
                         </label>
@@ -8200,7 +8200,7 @@ export function SuperadminBackend({
                               terminalId: e.target.value,
                             })
                           }
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         >
                           {terminals.map((t) => (
                             <option key={t.id} value={t.id}>
@@ -8211,8 +8211,8 @@ export function SuperadminBackend({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="min-w-0">
                         <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Dal giorno
                         </label>
@@ -8233,10 +8233,10 @@ export function SuperadminBackend({
                                   : prev.endDate,
                             }));
                           }}
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-xs font-semibold text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Al giorno (anche più giorni)
                         </label>
@@ -8253,14 +8253,14 @@ export function SuperadminBackend({
                               endDate: e.target.value,
                             });
                           }}
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         />
                       </div>
                     </div>
 
                     {/* Shift 1 */}
-                    <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50/70 dark:bg-[#26221E] space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#332D27] bg-slate-50/70 dark:bg-[#26221E] space-y-2.5 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-[#F5F3EE]">
                           1° Turno
                         </span>
@@ -8271,8 +8271,8 @@ export function SuperadminBackend({
                           </span>
                         )}
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="min-w-0">
                           <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
                             Entrata
                           </label>
@@ -8340,8 +8340,8 @@ export function SuperadminBackend({
                       </label>
 
                       {manualShiftForm.hasSecondShift && (
-                        <div className="grid grid-cols-2 gap-3 pt-1">
-                          <div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div className="min-w-0">
                             <label className="block text-[11px] font-medium text-slate-600 dark:text-[#B8B0A6] mb-1">
                               2° Turno · Entrata
                             </label>
@@ -8420,7 +8420,7 @@ export function SuperadminBackend({
                   </>
                 ) : (
                   <>
-                    <div>
+                    <div className="min-w-0">
                       <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                         Dipendente dell’azienda
                       </label>
@@ -8442,7 +8442,7 @@ export function SuperadminBackend({
                               : {}),
                           }));
                         }}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                        className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                       >
                         {sortedCompanyEmployees.map((emp) => {
                           const empOpen = openSessionByEmployeeId.get(emp.id);
@@ -8501,8 +8501,8 @@ export function SuperadminBackend({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="min-w-0">
                         <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Tipo timbratura
                         </label>
@@ -8517,13 +8517,13 @@ export function SuperadminBackend({
                               forgottenExit: nextType === 'OUT' ? true : false,
                             }));
                           }}
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         >
                           <option value="OUT">Uscita / Chiusura (OUT)</option>
                           <option value="IN">Entrata (IN)</option>
                         </select>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Terminale
                         </label>
@@ -8536,7 +8536,7 @@ export function SuperadminBackend({
                               terminalId: e.target.value,
                             })
                           }
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
                         >
                           {terminals.map((t) => (
                             <option key={t.id} value={t.id}>
@@ -8548,7 +8548,7 @@ export function SuperadminBackend({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-xs font-medium text-slate-700 dark:text-[#B8B0A6] mb-1">
                           Giorno di riferimento timbratura
                         </label>
@@ -8575,7 +8575,7 @@ export function SuperadminBackend({
                             setManualLogError('');
                             setManualLogForm({ ...manualLogForm, time: val });
                           }}
-                          className="w-full px-3 py-2 md:min-h-[64px] md:text-lg text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-lg"
+                          className="w-full px-3 py-2 min-h-[48px] md:min-h-[58px] md:text-lg text-sm font-mono border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] rounded-xl"
                         />
                       </div>
                     </div>
@@ -8628,7 +8628,7 @@ export function SuperadminBackend({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setManualLogOpen(false)}
@@ -8667,11 +8667,11 @@ export function SuperadminBackend({
       {/* ADMIN DIRECT LEAVE / SICKNESS / INJURY MODAL */}
       {leaveModalOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-hidden flex flex-col shadow-2xl">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between shrink-0">
               <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
                 Registra Assenza, Malattia o Infortunio
@@ -9121,7 +9121,7 @@ export function SuperadminBackend({
                   className="w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-[#332D27] bg-white dark:bg-[#26221E] text-slate-900 dark:text-[#F5F3EE] placeholder:text-slate-400 dark:placeholder:text-[#787067] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#D63F34]/30 focus:border-[#D63F34]"
                 />
               </div>
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-[#332D27]">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-[#332D27]">
                 <button
                   type="button"
                   onClick={() => setLeaveModalOpen(false)}
@@ -9144,11 +9144,11 @@ export function SuperadminBackend({
       {/* CONFIRM DELETE OR SUSPEND EMPLOYEE MODAL */}
       {empToDelete && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-y-auto shadow-2xl">
             <div className="p-6 space-y-4">
               <div className="flex items-start gap-4">
                 <div
@@ -9302,11 +9302,11 @@ export function SuperadminBackend({
       {/* CONFIRM DELETE TERMINAL MODAL */}
       {termToDelete && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full min-w-0 max-h-[92dvh] overflow-y-auto shadow-2xl">
             <div className="p-6 space-y-3">
               <div className="flex items-start gap-3">
                 <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400 flex items-center justify-center shrink-0">
@@ -9346,11 +9346,11 @@ export function SuperadminBackend({
       {/* CONFIRM PERMANENT TRASH DELETION MODAL */}
       {confirmTrashAction && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full min-w-0 max-h-[92dvh] overflow-y-auto shadow-2xl">
             <div className="p-6 space-y-3">
               <div className="flex items-start gap-3">
                 <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400 flex items-center justify-center shrink-0">
@@ -9427,11 +9427,11 @@ export function SuperadminBackend({
       {/* CONFIRM DELETE LEAVES MODAL */}
       {confirmLeaveDelete && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-md w-full min-w-0 max-h-[92dvh] overflow-y-auto shadow-2xl">
             <div className="p-6 space-y-3">
               <div className="flex items-start gap-3">
                 <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-400 flex items-center justify-center shrink-0">
@@ -9490,11 +9490,11 @@ export function SuperadminBackend({
       {/* KIOSK DISPLAY SEDE MODAL (Static QR + Live 6-Digit TOTP Code) */}
       {kioskTerminal && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-950/80 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-950/80 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto overscroll-contain shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-[#F5F3EE]">
@@ -9572,28 +9572,28 @@ export function SuperadminBackend({
       {/* EMPLOYEE INSPECTION / "CONSULTA" MODAL */}
       {viewingEmp && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <UserCheck className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE]">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-xl max-w-xl w-full min-w-0 max-h-[92dvh] overflow-hidden flex flex-col shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <UserCheck className="w-5 h-5 shrink-0 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-base font-semibold text-slate-900 dark:text-[#F5F3EE] break-words">
                   Scheda Anagrafica & Contratto — {viewingEmp.firstName} {viewingEmp.lastName}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setViewingEmp(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1 shrink-0 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 overflow-y-auto space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-4 bg-slate-50 dark:bg-[#26221E] p-4 rounded-xl border border-slate-200 dark:border-[#332D27]">
+            <div className="p-5 sm:p-6 overflow-y-auto overflow-x-auto space-y-4 text-sm min-w-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 dark:bg-[#26221E] p-4 rounded-xl border border-slate-200 dark:border-[#332D27]">
                 <div>
                   <span className="text-xs text-slate-500 dark:text-[#B8B0A6] block">Nome e Cognome</span>
                   <span className="font-bold text-slate-900 dark:text-[#F5F3EE]">{viewingEmp.firstName} {viewingEmp.lastName}</span>
@@ -9675,12 +9675,12 @@ export function SuperadminBackend({
       {/* CREA REPORT MODAL (SELECT DATE RANGE & CREATE ARCHIVE REPORT) */}
       {createReportModalOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-slate-900/60 overflow-y-auto overflow-x-auto flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-report-modal-title"
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto overscroll-contain shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-slate-200 dark:border-[#332D27] rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#332D27] flex items-center justify-between gap-3">
               <div>
                 <h3
@@ -9874,7 +9874,7 @@ export function SuperadminBackend({
                 </div>
               )}
 
-              <div className="pt-2 border-t border-slate-200 dark:border-[#332D27] flex items-center justify-end gap-2.5">
+              <div className="pt-2 border-t border-slate-200 dark:border-[#332D27] flex flex-wrap items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setCreateReportModalOpen(false)}

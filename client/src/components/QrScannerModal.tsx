@@ -697,12 +697,12 @@ export function QrScannerModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overscroll-contain"
+      className="fixed inset-0 z-[70] bg-[#2D251F]/60 dark:bg-black/75 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-end sm:items-center justify-center sm:p-4 overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
     >
-      <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto overscroll-contain shadow-lg pb-safe">
+      <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-t-3xl sm:rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-y-auto overscroll-contain shadow-lg pb-safe">
         <div className="sm:hidden w-10 h-1.5 bg-[#E4E2DD] dark:bg-[#332D27] rounded-full mx-auto mt-3" />
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 gap-2 border-b border-[#E4E2DD] dark:border-[#332D27]">
           <div className="min-w-0">

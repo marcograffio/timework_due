@@ -313,7 +313,7 @@ export function AuditLogViewer({
           Nessun evento di audit registrato per i filtri selezionati.
         </div>
       ) : (
-        <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+        <div className="table-scroll-frame">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 bg-[#F7F7F5] dark:bg-[#26221E] z-10">
               <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-[11px] font-semibold text-[#6B635B] dark:text-[#B8B0A6]">

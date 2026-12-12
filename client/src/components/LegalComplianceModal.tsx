@@ -49,12 +49,12 @@ export function LegalComplianceModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-[#2D251F]/65 dark:bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
+      className="fixed inset-0 z-[70] bg-[#2D251F]/65 dark:bg-black/75 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-labelledby="legal-modal-title"
     >
-      <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-t-2xl sm:rounded-2xl max-w-2xl w-full max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-t-2xl sm:rounded-2xl max-w-2xl w-full min-w-0 max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-[#E4E2DD] dark:border-[#332D27] flex items-center justify-between gap-4">
           <div>
             <h2

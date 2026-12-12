@@ -1,5 +1,5 @@
 export const COMPANY_CONTROL_CLASS =
-  'w-full h-[44px] px-3 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]';
+  'w-full min-w-0 max-w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-lg text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]';
 
 export const COMPANY_LABEL_CLASS =
   'block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1.5 leading-tight whitespace-nowrap truncate';

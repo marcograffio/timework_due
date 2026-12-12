@@ -1206,7 +1206,7 @@ export function EmployeePortal({
     `${employee.firstName.charAt(0)}${employee.lastName.charAt(0)}`.toUpperCase();
 
   return (
-    <div className="flex-1 min-w-0 max-w-full overflow-x-clip pb-24 md:pb-10">
+    <div className="flex-1 min-w-0 max-w-full w-full pb-24 md:pb-10">
       <div className="max-w-6xl mx-auto px-3 sm:px-6 px-safe pt-4 sm:pt-6 space-y-4 sm:space-y-6 min-w-0">
         {/* Desktop App Navigation Toolbar */}
         <div className="hidden md:flex items-center justify-between gap-4">
@@ -2035,7 +2035,7 @@ export function EmployeePortal({
                 }}
                 className="flex flex-wrap items-end gap-3 bg-[#F7F7F5] dark:bg-[#26221E]/70 border border-[#E4E2DD] dark:border-[#332D27] rounded-xl p-3.5 sm:p-4"
               >
-                <div className="w-full sm:w-[175px] shrink-0">
+                <div className="w-full sm:w-[215px] shrink-0">
                   <label className="block text-xs font-medium text-[#2D251F] dark:text-[#B8B0A6] mb-1.5">
                     Periodo Dal
                   </label>
@@ -2047,7 +2047,7 @@ export function EmployeePortal({
                     className="w-full px-3 py-2 text-sm font-mono border border-[#E4E2DD] dark:border-[#332D27] bg-white dark:bg-[#1D1A17] text-[#2D251F] dark:text-[#F5F3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D63F34]/20 focus:border-[#D63F34]"
                   />
                 </div>
-                <div className="w-full sm:w-[175px] shrink-0">
+                <div className="w-full sm:w-[215px] shrink-0">
                   <label className="block text-xs font-medium text-[#2D251F] dark:text-[#B8B0A6] mb-1.5">
                     Periodo Al
                   </label>
@@ -2260,9 +2260,9 @@ export function EmployeePortal({
                   })}
                 </ul>
 
-                <div className="hidden md:block overflow-x-auto">
+                <div className="hidden md:block table-scroll-frame">
                   <table className="w-full text-left border-collapse">
-                    <thead>
+                    <thead className="sticky top-0 z-10">
                       <tr className="border-b border-[#E4E2DD] dark:border-[#332D27] text-xs font-medium text-[#6B635B] dark:text-[#B8B0A6] bg-[#F7F7F5] dark:bg-[#26221E]">
                         <th className="py-2.5 px-4">Data</th>
                         <th className="py-2.5 px-4">Ora</th>
@@ -2505,8 +2505,9 @@ export function EmployeePortal({
                         type="date"
                         required
                         value={startDate}
+                        onClick={openNativeDatePicker}
                         onChange={(e) => handleDateChange(e.target.value, e.target.value)}
-                        className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                        className="w-full min-w-0 max-w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
                       />
                     </div>
 
@@ -2631,8 +2632,9 @@ export function EmployeePortal({
                           type="date"
                           required
                           value={startDate}
+                          onClick={openNativeDatePicker}
                           onChange={(e) => handleDateChange(e.target.value, endDate)}
-                          className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
                         />
                       </div>
                       <div className="min-w-0">
@@ -2647,8 +2649,9 @@ export function EmployeePortal({
                           type="date"
                           required
                           value={endDate}
+                          onClick={openNativeDatePicker}
                           onChange={(e) => handleDateChange(startDate, e.target.value)}
-                          className="w-full min-w-0 max-w-full appearance-none min-h-[44px] px-3 py-2 text-base sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
+                          className="w-full min-w-0 max-w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE] focus:outline-none focus:ring-2 focus:ring-[#E6A100]/30 focus:border-[#E6A100]"
                         />
                       </div>
                     </div>
@@ -2915,7 +2918,7 @@ export function EmployeePortal({
       {/* EPHEMERAL DOWNLOAD MODAL (TIMBRATURE / TOTALE ORE — IDENTICAL TO COMPANY FILES) */}
       {employeePrintEnabled && downloadModalOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-[#2D251F]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-[#2D251F]/70 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-end sm:items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-labelledby="emp-download-title"
@@ -2923,7 +2926,7 @@ export function EmployeePortal({
             if (e.target === e.currentTarget) setDownloadModalOpen(false);
           }}
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto overscroll-contain shadow-2xl">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-lg w-full min-w-0 max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
             <div className="px-5 py-4 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3">
               <div>
                 <h2
@@ -3025,8 +3028,8 @@ export function EmployeePortal({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
                     Dal
                   </label>
@@ -3039,10 +3042,10 @@ export function EmployeePortal({
                       setDlStart(next);
                       if (next && dlEnd < next) setDlEnd(next);
                     }}
-                    className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-[#2D251F] dark:text-[#F5F3EE] mb-1">
                     Al
                   </label>
@@ -3052,7 +3055,7 @@ export function EmployeePortal({
                     min={dlStart || undefined}
                     onClick={openNativeDatePicker}
                     onChange={(e) => setDlEnd(e.target.value)}
-                    className="w-full min-h-[42px] px-3 py-2 text-xs sm:text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#26221E] border border-[#E4E2DD] dark:border-[#332D27] rounded-xl text-[#2D251F] dark:text-[#F5F3EE]"
                   />
                 </div>
               </div>
@@ -3275,14 +3278,14 @@ export function EmployeePortal({
       {/* TOP 3-DOTS MENU MODALS (BADGE, FACE ID, PASSWORD, PRIVACY, CONTRACT) */}
       {activeMenuModal && (
         <div
-          className="fixed inset-0 z-[70] bg-[#2D251F]/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4 overscroll-contain"
+          className="fixed inset-0 z-[70] bg-[#2D251F]/70 backdrop-blur-xs overflow-y-auto overflow-x-auto flex items-end sm:items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) onCloseMenuModal?.();
           }}
         >
-          <div className="bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+          <div className="my-auto bg-white dark:bg-[#1D1A17] border border-[#E4E2DD] dark:border-[#332D27] rounded-2xl max-w-md w-full min-w-0 shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
             <div className="px-5 py-3.5 border-b border-[#EFEFED] dark:border-[#332D27] flex items-center justify-between gap-3 shrink-0">
               <h2 className="text-sm font-bold text-[#2D251F] dark:text-[#F5F3EE]">
                 {activeMenuModal === 'badge' || activeMenuModal === 'contract'
